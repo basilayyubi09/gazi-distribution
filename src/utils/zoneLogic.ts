@@ -199,22 +199,34 @@ export function autoSuggestZonesForDistrict(
     district.center[1] + 0.35,
   ];
   const [minX, minY, maxX, maxY] = bbox;
-  const cols = Math.ceil(Math.sqrt(count));
-  const rows = Math.ceil(count / cols);
-  const cellW = (maxX - minX) / cols;
+  const rows = Math.max(1, Math.round(Math.sqrt(count)));
+  const basePerRow = Math.floor(count / rows);
+  const extra = count % rows;
+  const rowCounts: number[] = [];
+  for (let r = 0; r < rows; r++) {
+    rowCounts.push(basePerRow + (r < extra ? 1 : 0));
+  }
   const cellH = (maxY - minY) / rows;
+
+  const boxes: [number, number, number, number][] = [];
+  for (let r = 0; r < rows; r++) {
+    const cCount = rowCounts[r];
+    const cellW = (maxX - minX) / cCount;
+    const y1 = maxY - (r + 1) * cellH;
+    const y2 = maxY - r * cellH;
+    for (let c = 0; c < cCount; c++) {
+      const x1 = minX + c * cellW;
+      const x2 = minX + (c + 1) * cellW;
+      boxes.push([x1, y1, x2, y2]);
+    }
+  }
 
   const distCode = district.name.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || 'DST';
   const zones: ZoneRecord[] = [];
   const cityPool: CityGeo[] = district.cities || [];
 
   for (let i = 0; i < count; i++) {
-    const r = Math.floor(i / cols);
-    const c = i % cols;
-    const x1 = minX + c * cellW;
-    const x2 = minX + (c + 1) * cellW;
-    const y1 = maxY - (r + 1) * cellH;
-    const y2 = maxY - r * cellH;
+    const [x1, y1, x2, y2] = boxes[i];
 
     let polygon: [number, number][] = [
       [Number(x1.toFixed(4)), Number(y1.toFixed(4))],

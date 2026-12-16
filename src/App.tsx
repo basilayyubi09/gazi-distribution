@@ -934,6 +934,17 @@ export function App() {
           <span className="hidden sm:inline">Untapped Market</span>
         </button>
 
+        {/* 1-Tap Divide Plain District directly on Map */}
+        {level === 'district' && selectedDistrict && districtZones.length === 0 && (currentUser.role === 'super_admin' || currentUser.role === 'admin') && (
+          <button
+            onClick={() => handleAutoSuggestZones(selectedDistrict, 600000)}
+            className="rounded-2xl px-3.5 py-2 text-xs font-extrabold flex items-center gap-1.5 bg-sky-400 text-slate-950 shadow-lg cursor-pointer shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Divide {selectedDistrict.name} ({Math.max(1, Math.min(20, Math.round(selectedDistrict.population / 600000)))} Zones)</span>
+          </button>
+        )}
+
         {/* Contextual Details / Quick Edit Pill when drilled in */}
         {level !== 'india' && (
           <button

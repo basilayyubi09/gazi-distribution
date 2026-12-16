@@ -35,6 +35,9 @@ interface IndiaMap3DProps {
   whitespaceMode: boolean;
   myAssignedOnly: boolean;
   currentUserName: string;
+  cityBuilderMode: boolean;
+  selectedBuilderCityIds: string[];
+  onToggleBuilderCity: (cityId: string) => void;
   onSelectState: (stateId: string) => void;
   onSelectDistrict: (districtId: string) => void;
   onSelectZone: (zoneId: string) => void;
@@ -140,6 +143,9 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
   whitespaceMode,
   myAssignedOnly,
   currentUserName,
+  cityBuilderMode,
+  selectedBuilderCityIds,
+  onToggleBuilderCity,
   onSelectState,
   onSelectDistrict,
   onSelectZone,
@@ -159,6 +165,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
     onSelectZone,
     onSelectCity,
     onSelectPincode,
+    onToggleBuilderCity,
   });
   callbacksRef.current = {
     onSelectState,
@@ -166,6 +173,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
     onSelectZone,
     onSelectCity,
     onSelectPincode,
+    onToggleBuilderCity,
   };
 
   const { districtStatusMap, stateStatusMap, assignedMap } = useMemo(() => {
@@ -677,91 +685,66 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
         }
 
         if (level === 'district') {
-          if (zoneFeatures.length === 0) {
-            // Plain District: Plot clickable Cities with Population & Pincodes + District Header
-            const dInfo = document.createElement('div');
-            dInfo.className = 'rounded-2xl px-3 py-1.5 shadow-2xl border border-white/40 bg-slate-950/90 text-center pointer-events-none';
-            dInfo.innerHTML = `
-              <div style="font-size:12px;font-weight:800;color:#fff;">${selectedDistrict.name} · ${formatLakhs(selectedDistrict.population)}</div>
-              <div style="font-size:9.5px;color:#34d399;font-weight:700;">
-                ${selectedDistrict.citiesCount} Cities · ${selectedDistrict.pincodesCount} Pins · ${formatIN(selectedDistrict.villagesCount)} Villages
+          // 1. Collect ALL unique Cities in this district (from both Zones & District catalog)
+          const cityZoneMap = new Map<string, ZoneComputed[]>();
+          const allCitiesMap = new Map<string, CityGeo>();
+          selectedDistrict.cities.forEach((c) => allCitiesMap.set(c.id, c));
+          distZones.forEach((cz) => {
+            cz.zone.cities.forEach((c) => {
+              if (!allCitiesMap.has(c.id)) allCitiesMap.set(c.id, c);
+              const list = cityZoneMap.get(c.id) || [];
+              list.push(cz);
+              cityZoneMap.set(c.id, list);
+            });
+          });
+
+          // 2. Render EVERY City on the District map (City Name + Population + Zone/Distributor Status!)
+          Array.from(allCitiesMap.values()).forEach((city) => {
+            const zonesForCity = cityZoneMap.get(city.id) || [];
+            const primaryZone = zonesForCity[0];
+            const isPicked = selectedBuilderCityIds.includes(city.id);
+            const stColor = primaryZone ? STATUS_COLORS[primaryZone.status].hex : '#64748b';
+            const el = document.createElement('button');
+
+            el.className = `rounded-xl px-2.5 py-1.5 shadow-xl border-2 transition-transform hover:scale-105 cursor-pointer text-left ${
+              isPicked ? 'ring-2 ring-emerald-300 scale-105' : ''
+            } ${primaryZone?.status === 'red' ? 'pulse-red-dot' : ''}`;
+            el.style.background = isPicked ? 'rgba(6, 78, 59, 0.94)' : 'rgba(2, 6, 23, 0.86)';
+            el.style.backdropFilter = 'blur(8px)';
+            el.style.borderColor = isPicked ? '#34d399' : stColor;
+            el.style.maxWidth = '185px';
+
+            const zoneSubtitle = primaryZone
+              ? primaryZone.zone.distributor
+                ? `${primaryZone.zone.id.split('-').pop()} · ${primaryZone.zone.distributor.firmName.slice(0, 16)} (${primaryZone.daysLeft}d)`
+                : `${primaryZone.zone.id.split('-').pop()} · AVAILABLE`
+              : `${city.pincodes.length} Pins · Unzoned`;
+
+            el.innerHTML = `
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:5px;">
+                <span style="font-size:11px;font-weight:800;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${isPicked ? '✓ ' : ''}${city.name}</span>
+                <span style="font-size:9.5px;font-weight:800;color:#34d399;flex-shrink:0;">${formatLakhs(city.population)}</span>
+              </div>
+              <div style="font-size:9.5px;font-weight:700;color:${primaryZone ? stColor : '#93c5fd'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px;">
+                ${zonesForCity.length > 1 ? `${zonesForCity.length} Zones` : zoneSubtitle}
               </div>
             `;
+
+            el.onclick = (ev) => {
+              ev.stopPropagation();
+              if (cityBuilderMode) {
+                callbacksRef.current.onToggleBuilderCity(city.id);
+              } else {
+                callbacksRef.current.onSelectCity(city.id);
+              }
+            };
+
             markersRef.current.push(
-              new maplibregl.Marker({ element: dInfo, anchor: 'bottom' })
-                .setLngLat([selectedDistrict.center[0], selectedDistrict.center[1] + 0.04])
+              new maplibregl.Marker({ element: el, anchor: 'center' })
+                .setLngLat([city.lng, city.lat])
                 .addTo(map)
             );
-
-            selectedDistrict.cities.forEach((city) => {
-              const cEl = document.createElement('button');
-              cEl.className = 'rounded-xl px-2.5 py-1 shadow-lg border border-sky-400/70 bg-slate-950/90 hover:scale-105 transition cursor-pointer text-left';
-              cEl.innerHTML = `
-                <div style="font-size:10.5px;font-weight:800;color:#fff;">${city.name}</div>
-                <div style="font-size:9.5px;color:#38bdf8;font-weight:700;">Pop: ${formatLakhs(city.population)} · ${city.pincodes.length} Pins</div>
-              `;
-              cEl.onclick = (ev) => {
-                ev.stopPropagation();
-                callbacksRef.current.onSelectCity(city.id);
-              };
-              markersRef.current.push(
-                new maplibregl.Marker({ element: cEl, anchor: 'center' })
-                  .setLngLat([city.lng, city.lat])
-                  .addTo(map)
-              );
-            });
-          } else {
-            zoneFeatures.forEach((zf) => {
-              const cz = zf._cz;
-              if (filterStatus !== 'all' && cz.status !== filterStatus) return;
-              const el = document.createElement('button');
-              const m = STATUS_COLORS[cz.status];
-              const shortId = cz.zone.id.split('-').pop() || cz.zone.id;
-              const citiesLine = cz.zone.cities
-                .slice(0, 2)
-                .map((c) => `${c.name.split(' ')[0]} (${formatLakhs(c.population)})`)
-                .join(' + ');
-
-              el.className = `rounded-xl px-2.5 py-1.5 shadow-xl border transition-transform hover:scale-105 cursor-pointer text-left ${
-                cz.status === 'red' ? 'pulse-red-dot' : ''
-              }`;
-              el.style.background = 'rgba(2, 6, 23, 0.80)';
-              el.style.backdropFilter = 'blur(8px)';
-              el.style.borderColor = m.hex;
-              el.style.maxWidth = '182px';
-              el.innerHTML = `
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-                  <span style="font-family:monospace;font-size:10px;font-weight:800;color:#fff;">${shortId}</span>
-                  <span style="font-size:9.5px;font-weight:800;padding:1px 6px;border-radius:999px;background:${m.hex};color:${cz.status==='red'?'#fff':'#06110e'};">
-                    ${cz.zone.distributor ? `${cz.daysLeft}d left` : 'AVAILABLE'}
-                  </span>
-                </div>
-                ${cz.zone.distributor ? `
-                  <div style="font-size:10.5px;font-weight:800;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;">
-                    ${cz.zone.distributor.firmName}
-                  </div>
-                  <div style="font-size:9.5px;color:#34d399;font-weight:700;">
-                    ${formatIN(cz.zone.activeOrder?.packets || 0)} pkts · By ${cz.zone.managedBy.split(' ')[0]}
-                  </div>
-                ` : `
-                  <div style="font-size:10px;color:#cbd5e1;font-weight:700;margin-top:2px;">
-                    By ${cz.zone.managedBy.split(' ')[0]} · ${formatLakhs(cz.zone.population)}
-                  </div>
-                `}
-                <div style="font-size:9.5px;color:#93c5fd;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px;">
-                  ${citiesLine}
-                </div>
-              `;
-              el.onclick = (ev) => {
-                ev.stopPropagation();
-                callbacksRef.current.onSelectZone(cz.zone.id);
-              };
-              const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
-                .setLngLat(zf._centroid || cz.zone.center)
-                .addTo(map);
-              markersRef.current.push(marker);
-            });
-          }
+          });
 
           const bbox = selectedDistrict.bbox;
           if (bbox) {
@@ -802,8 +785,48 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
           return;
         }
 
-        // LEVEL 5: CITY -> SHOW ONLY THAT CITY & ITS PINCODES
+        // LEVEL 5: CITY -> SHOW CITY'S ZONE(S) (DISTRIBUTOR + VALIDITY + COLORS) AND ITS PINCODES TOGETHER!
         if (level === 'city' && selectedCity) {
+          const cityZones = distZones.filter(
+            (cz) =>
+              cz.zone.cityIds.includes(selectedCity.id) ||
+              cz.zone.cities.some((c) => c.id === selectedCity.id || c.name.toLowerCase() === selectedCity.name.toLowerCase())
+          );
+
+          cityZones.forEach((cz, idx) => {
+            const zEl = document.createElement('button');
+            const m = STATUS_COLORS[cz.status];
+            zEl.className = `rounded-2xl px-3 py-2 shadow-2xl border-2 text-left cursor-pointer hover:scale-105 transition ${
+              cz.status === 'red' ? 'pulse-red-dot' : ''
+            }`;
+            zEl.style.background = 'rgba(2, 6, 23, 0.92)';
+            zEl.style.borderColor = m.hex;
+            zEl.innerHTML = `
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <span style="font-family:monospace;font-size:11px;font-weight:900;color:#fff;">${cz.zone.id}</span>
+                <span style="font-size:10px;font-weight:800;padding:1px 7px;border-radius:999px;background:${m.hex};color:${cz.status==='red'?'#fff':'#06110e'};">
+                  ${cz.zone.distributor ? `${cz.daysLeft}d left` : 'AVAILABLE'}
+                </span>
+              </div>
+              <div style="font-size:11.5px;font-weight:800;color:#fff;margin-top:2px;">
+                ${cz.zone.distributor ? cz.zone.distributor.firmName : cz.zone.name}
+              </div>
+              <div style="font-size:10px;color:#34d399;font-weight:700;margin-top:1px;">
+                ${cz.zone.distributor ? `${formatIN(cz.zone.activeOrder?.packets || 0)} pkts · ` : ''}By ${cz.zone.managedBy}
+              </div>
+            `;
+            zEl.onclick = (ev) => {
+              ev.stopPropagation();
+              callbacksRef.current.onSelectZone(cz.zone.id);
+            };
+            const offsetLat = selectedCity.lat + 0.03 + idx * 0.025;
+            markersRef.current.push(
+              new maplibregl.Marker({ element: zEl, anchor: 'bottom' })
+                .setLngLat([selectedCity.lng, offsetLat])
+                .addTo(map)
+            );
+          });
+
           selectedCity.pincodes.forEach((pin) => {
             const pEl = document.createElement('button');
             const vCount = pin.villageCount || pin.villages.length;
@@ -818,7 +841,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
               callbacksRef.current.onSelectPincode(pin.code);
             };
             markersRef.current.push(
-              new maplibregl.Marker({ element: pEl, anchor: 'center' })
+              new maplibregl.Marker({ element: pEl, anchor: 'top' })
                 .setLngLat([pin.lng, pin.lat])
                 .addTo(map)
             );
@@ -883,6 +906,8 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
     whitespaceMode,
     myAssignedOnly,
     currentUserName,
+    cityBuilderMode,
+    selectedBuilderCityIds,
   ]);
 
   return (

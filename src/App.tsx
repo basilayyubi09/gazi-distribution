@@ -43,11 +43,13 @@ import type {
 } from './types';
 import {
   autoSuggestZonesForDistrict,
+  buildZoneFromCities,
   computeZoneMetrics,
   detectDeviceLabel,
   formatIN,
   formatLakhs,
   getOrCreateDeviceId,
+  splitCityIntoZones,
   STATUS_COLORS,
 } from './utils/zoneLogic';
 
@@ -89,6 +91,9 @@ export function App() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [cityBuilderMode, setCityBuilderMode] = useState(false);
+  const [selectedBuilderCityIds, setSelectedBuilderCityIds] = useState<string[]>([]);
+  const [splitParts, setSplitParts] = useState(2);
   const [toast, setToast] = useState<string | null>(null);
 
   // Modals
@@ -356,12 +361,8 @@ export function App() {
     });
   };
 
-  // Business Actions
-  const handleAutoSuggestZones = async (district: DistrictRecord, targetPop: number, overrideCount?: number) => {
-    if (!currentUser || currentUser.role === 'telecaller') return;
-    const owner = db.assignments.find((a) => a.districtId === district.id)?.telecallerName || 'Unassigned';
-
-    let districtRing: [number, number][] | undefined;
+  // Helper: fetch District GeoJSON outer ring
+  const fetchDistrictRing = async (district: DistrictRecord): Promise<[number, number][] | undefined> => {
     try {
       const st = states.find((s) => s.id === district.stateId) as any;
       if (st?.slug) {
@@ -372,18 +373,25 @@ export function App() {
             String(f.properties?.district || f.properties?.dt_nm || '').toLowerCase() ===
             district.name.toLowerCase()
         );
-        if (feat?.geometry?.type === 'Polygon') {
-          districtRing = feat.geometry.coordinates[0];
-        } else if (feat?.geometry?.type === 'MultiPolygon') {
-          districtRing = feat.geometry.coordinates.reduce(
+        if (feat?.geometry?.type === 'Polygon') return feat.geometry.coordinates[0];
+        if (feat?.geometry?.type === 'MultiPolygon') {
+          return feat.geometry.coordinates.reduce(
             (best: any[], poly: any[]) => (poly[0].length > best.length ? poly[0] : best),
             feat.geometry.coordinates[0][0]
           );
         }
       }
     } catch {
-      // fallback to bbox
+      // fallback
     }
+    return undefined;
+  };
+
+  // Business Actions
+  const handleAutoSuggestZones = async (district: DistrictRecord, targetPop: number, overrideCount?: number) => {
+    if (!currentUser || currentUser.role === 'telecaller') return;
+    const owner = db.assignments.find((a) => a.districtId === district.id)?.telecallerName || 'Unassigned';
+    const districtRing = await fetchDistrictRing(district);
 
     const newZones = autoSuggestZonesForDistrict(district, targetPop, owner, districtRing, overrideCount);
 
@@ -395,7 +403,53 @@ export function App() {
     for (const z of newZones) {
       await pushToGoogleSheets('saveZone', currentUser.role, deviceId, z);
     }
-    showToast(`Created ${newZones.length} 3D Zones in ${district.name}!`);
+    showToast(`Created ${newZones.length} Zones in ${district.name}!`);
+  };
+
+  const handleSaveCitiesAsZone = async () => {
+    if (!currentUser || currentUser.role === 'telecaller' || !selectedDistrict || selectedBuilderCityIds.length === 0) return;
+    const existing = db.zones.filter((z) => z.districtId === selectedDistrict.id);
+    const allDistrictCities = [
+      ...selectedDistrict.cities,
+      ...existing.flatMap((z) => z.cities),
+    ];
+    const pickedCities = selectedBuilderCityIds
+      .map((id) => allDistrictCities.find((c) => c.id === id))
+      .filter((c): c is CityGeo => Boolean(c));
+    if (pickedCities.length === 0) return;
+
+    const owner = db.assignments.find((a) => a.districtId === selectedDistrict.id)?.telecallerName || 'Unassigned';
+    const districtRing = await fetchDistrictRing(selectedDistrict);
+    const newZone = buildZoneFromCities(selectedDistrict, pickedCities, existing, owner, districtRing);
+
+    updateDb((prev) => ({
+      ...prev,
+      zones: [...prev.zones, newZone],
+    }));
+    setCityBuilderMode(false);
+    setSelectedBuilderCityIds([]);
+    await pushToGoogleSheets('saveZone', currentUser.role, deviceId, newZone);
+    showToast(`Saved ${newZone.id} (${pickedCities.map((c) => c.name).join(' + ')})!`);
+  };
+
+  const handleSplitCity = async (city: CityGeo, parts: number) => {
+    if (!currentUser || currentUser.role === 'telecaller' || !selectedDistrict) return;
+    const existing = db.zones.filter((z) => z.districtId === selectedDistrict.id);
+    const owner = db.assignments.find((a) => a.districtId === selectedDistrict.id)?.telecallerName || 'Unassigned';
+    const districtRing = await fetchDistrictRing(selectedDistrict);
+    const newParts = splitCityIntoZones(selectedDistrict, city, parts, existing, owner, districtRing);
+
+    updateDb((prev) => ({
+      ...prev,
+      zones: [
+        ...prev.zones.filter((z) => !(z.districtId === selectedDistrict.id && z.cityIds.includes(city.id))),
+        ...newParts,
+      ],
+    }));
+    for (const z of newParts) {
+      await pushToGoogleSheets('saveZone', currentUser.role, deviceId, z);
+    }
+    showToast(`Split ${city.name} into ${newParts.length} Zones!`);
   };
 
   const handleSaveDistributor = async (form: {
@@ -604,6 +658,13 @@ export function App() {
           whitespaceMode={whitespaceMode}
           myAssignedOnly={myAssignedOnly}
           currentUserName={currentUser.name}
+          cityBuilderMode={cityBuilderMode}
+          selectedBuilderCityIds={selectedBuilderCityIds}
+          onToggleBuilderCity={(cId) =>
+            setSelectedBuilderCityIds((prev) =>
+              prev.includes(cId) ? prev.filter((x) => x !== cId) : [...prev, cId]
+            )
+          }
           onSelectState={handleSelectState}
           onSelectDistrict={handleSelectDistrict}
           onSelectZone={handleSelectZone}
@@ -894,6 +955,71 @@ export function App() {
         </div>
       )}
 
+      {/* CITY BUILDER BAR WHEN TAPPING CITIES TO MERGE INTO A ZONE */}
+      {level === 'district' && selectedDistrict && cityBuilderMode && (
+        <div className="fixed bottom-16 left-2.5 right-14 sm:right-auto sm:max-w-lg z-20 hud-glass rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs border border-emerald-400/50">
+          <div>
+            <div className="font-bold text-emerald-300">Tap Cities on Map to Group into 1 Zone</div>
+            <div className="text-slate-300">
+              {selectedBuilderCityIds.length} selected · Combined Pop:{' '}
+              <b className="text-white">
+                {formatLakhs(
+                  selectedBuilderCityIds.reduce((sum, id) => {
+                    const c = selectedDistrict.cities.find((x) => x.id === id);
+                    return sum + (c?.population || 0);
+                  }, 0)
+                )}
+              </b>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={() => {
+                setCityBuilderMode(false);
+                setSelectedBuilderCityIds([]);
+              }}
+              className="px-3 py-1.5 rounded-xl bg-white/10 text-white font-semibold cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              disabled={selectedBuilderCityIds.length === 0}
+              onClick={handleSaveCitiesAsZone}
+              className="px-3.5 py-1.5 rounded-xl bg-emerald-500 disabled:opacity-40 text-slate-950 font-extrabold cursor-pointer"
+            >
+              Save Zone
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* CITY VIEW BAR: SHOWS CITY STATS + SPLIT CITY INTO ZONES + APPOINT */}
+      {level === 'city' && selectedCity && selectedDistrict && !inspectorOpen && (
+        <div className="fixed bottom-16 left-2.5 right-14 sm:right-auto sm:max-w-xl z-20 hud-glass rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs border border-white/15">
+          <div className="min-w-0">
+            <div className="font-extrabold text-white text-sm">{selectedCity.name}</div>
+            <div className="text-[11px] text-slate-300">
+              Pop: <b className="text-emerald-300">{formatLakhs(selectedCity.population)}</b> · {selectedCity.areaKm2} km² · {selectedCity.pincodes.length} Pincodes
+            </div>
+          </div>
+          {(currentUser.role === 'super_admin' || currentUser.role === 'admin') && (
+            <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1 bg-slate-950 rounded-xl p-0.5 border border-white/15">
+                <button type="button" onClick={() => setSplitParts((p) => Math.max(2, p - 1))} className="w-6 h-6 rounded-lg bg-white/10 text-white font-bold cursor-pointer">-</button>
+                <span className="px-1.5 font-bold text-white">{splitParts}Z</span>
+                <button type="button" onClick={() => setSplitParts((p) => Math.min(10, p + 1))} className="w-6 h-6 rounded-lg bg-white/10 text-white font-bold cursor-pointer">+</button>
+              </div>
+              <button
+                onClick={() => handleSplitCity(selectedCity, splitParts)}
+                className="px-3 py-1.5 rounded-xl bg-sky-400 text-slate-950 font-extrabold cursor-pointer"
+              >
+                Split City
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* COMPACT ZONE DISTRIBUTOR BANNER WHEN INSIDE A ZONE (Never blocks map!) */}
       {level === 'zone' && selectedZone && !inspectorOpen && (
         <div className="fixed bottom-16 left-2.5 right-14 sm:right-auto sm:max-w-lg z-20 hud-glass rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs border border-white/15">
@@ -972,15 +1098,28 @@ export function App() {
           <span className="hidden sm:inline">Untapped Market</span>
         </button>
 
-        {/* 1-Tap Divide Plain District directly on Map */}
-        {level === 'district' && selectedDistrict && districtZones.length === 0 && (currentUser.role === 'super_admin' || currentUser.role === 'admin') && (
-          <button
-            onClick={() => handleAutoSuggestZones(selectedDistrict, 600000)}
-            className="rounded-2xl px-3.5 py-2 text-xs font-extrabold flex items-center gap-1.5 bg-sky-400 text-slate-950 shadow-lg cursor-pointer shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Divide {selectedDistrict.name} ({Math.max(1, Math.min(20, Math.round(selectedDistrict.population / 600000)))} Zones)</span>
-          </button>
+        {/* District-Level City-to-Zone Builders directly on Map */}
+        {level === 'district' && selectedDistrict && (currentUser.role === 'super_admin' || currentUser.role === 'admin') && (
+          <>
+            <button
+              onClick={() => {
+                setCityBuilderMode((v) => !v);
+                setSelectedBuilderCityIds([]);
+              }}
+              className={`rounded-2xl px-3 py-2 text-xs font-extrabold flex items-center gap-1.5 shadow-lg cursor-pointer shrink-0 ${
+                cityBuilderMode ? 'bg-amber-400 text-slate-950' : 'bg-emerald-500 text-slate-950'
+              }`}
+            >
+              <Plus className="w-4 h-4" />
+              <span>{cityBuilderMode ? 'Picking Cities...' : 'Tap Cities → Zone'}</span>
+            </button>
+            <button
+              onClick={() => handleAutoSuggestZones(selectedDistrict, 600000)}
+              className="rounded-2xl px-3 py-2 text-xs font-extrabold flex items-center gap-1 bg-sky-400 text-slate-950 shadow-lg cursor-pointer shrink-0"
+            >
+              <span>Auto ({Math.max(1, Math.min(20, Math.round(selectedDistrict.population / 600000)))}Z)</span>
+            </button>
+          </>
         )}
 
         {/* Contextual Details / Quick Edit Pill when drilled in */}

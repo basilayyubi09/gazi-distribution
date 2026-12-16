@@ -249,23 +249,32 @@ export function autoSuggestZonesForDistrict(
     }
 
     const assignedCities = cityPool.filter((_, idx) => idx % count === i);
-    const fallbackCity: CityGeo = assignedCities[0] || {
-      id: `${district.id}-ZC-${i + 1}`,
-      name: `${district.name} Sector ${i + 1}`,
-      areaKm2: Math.max(10, Math.round(district.areaKm2 / count)),
-      population: Math.round(district.population / count),
-      lat: center[1],
-      lng: center[0],
-      pincodes: [
-        {
-          code: String(400001 + i * 11),
+    const parentCity = cityPool.length > 0 ? cityPool[i % cityPool.length] : null;
+    const fallbackCity: CityGeo = assignedCities[0] || (parentCity
+      ? {
+          ...parentCity,
+          id: `${parentCity.id}-P${i + 1}`,
+          name: `${parentCity.name} (Part ${Math.floor(i / cityPool.length) + 1})`,
+          areaKm2: Math.max(8, Math.round(district.areaKm2 / count)),
+          population: Math.round(district.population / count),
+        }
+      : {
+          id: `${district.id}-ZC-${i + 1}`,
+          name: `${district.name} Part ${i + 1}`,
+          areaKm2: Math.max(10, Math.round(district.areaKm2 / count)),
+          population: Math.round(district.population / count),
           lat: center[1],
           lng: center[0],
-          villageCount: Math.max(8, Math.round(district.villagesCount / count)),
-          villages: [`Sector ${i + 1} Main`, `Market Yard ${i + 1}`, `Gram Cluster ${i + 1}`],
-        },
-      ],
-    };
+          pincodes: [
+            {
+              code: String(400001 + i * 11),
+              lat: center[1],
+              lng: center[0],
+              villageCount: Math.max(8, Math.round(district.villagesCount / count)),
+              villages: [`Main Ward ${i + 1}`, `Market Yard ${i + 1}`, `Cluster ${i + 1}`],
+            },
+          ],
+        });
 
     const zoneCities = assignedCities.length > 0 ? assignedCities : [fallbackCity];
     const zPop = Math.round(district.population / count);
@@ -295,6 +304,167 @@ export function autoSuggestZonesForDistrict(
   }
 
   return zones;
+}
+
+/**
+ * Merges 1 or more Cities tapped on the District map into a single Zone.
+ */
+export function buildZoneFromCities(
+  district: DistrictRecord,
+  selectedCities: CityGeo[],
+  existingZones: ZoneRecord[],
+  managedByOverride?: string,
+  districtRing?: [number, number][]
+): ZoneRecord {
+  const distCode = district.name.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || 'DST';
+  const nextNum = existingZones.length + 1;
+  const zId = `${district.stateId}-${distCode}-Z${String(nextNum).padStart(2, '0')}`;
+
+  const lngs = selectedCities.map((c) => c.lng);
+  const lats = selectedCities.map((c) => c.lat);
+  const pad = 0.08;
+  const minX = Math.min(...lngs) - pad;
+  const maxX = Math.max(...lngs) + pad;
+  const minY = Math.min(...lats) - pad;
+  const maxY = Math.max(...lats) + pad;
+
+  let polygon: [number, number][] = [
+    [Number(minX.toFixed(4)), Number(minY.toFixed(4))],
+    [Number(maxX.toFixed(4)), Number(minY.toFixed(4))],
+    [Number(maxX.toFixed(4)), Number(maxY.toFixed(4))],
+    [Number(minX.toFixed(4)), Number(maxY.toFixed(4))],
+    [Number(minX.toFixed(4)), Number(minY.toFixed(4))],
+  ];
+  let center: [number, number] = [
+    Number(((minX + maxX) / 2).toFixed(4)),
+    Number(((minY + maxY) / 2).toFixed(4)),
+  ];
+
+  if (districtRing && districtRing.length >= 4) {
+    const clipped = clipPolygonToBox(districtRing, [minX, minY, maxX, maxY]);
+    if (clipped.length >= 4) {
+      polygon = clipped;
+      center = computePolygonCentroid(clipped);
+    }
+  }
+
+  const totalPop = selectedCities.reduce((s, c) => s + c.population, 0);
+  const totalArea = selectedCities.reduce((s, c) => s + c.areaKm2, 0);
+
+  return {
+    id: zId,
+    stateId: district.stateId,
+    stateName: district.stateName,
+    districtId: district.id,
+    districtName: district.name,
+    name: `Zone ${nextNum} · ${selectedCities.map((c) => c.name).join(' & ')}`,
+    areaKm2: Math.max(10, totalArea),
+    population: totalPop,
+    targetPackets: Math.max(4000, Math.round(totalPop / 100000) * 1000),
+    defaultValidityDays: 90,
+    alertDaysThreshold: 15,
+    managedBy: managedByOverride || district.managedBy || 'Unassigned',
+    cityIds: selectedCities.map((c) => c.id),
+    cities: selectedCities,
+    polygon,
+    center,
+    distributor: null,
+    activeOrder: null,
+    history: [],
+  };
+}
+
+/**
+ * Splits a single large City into N Zones (e.g., Pune City or Mysuru City into 3–6 zones).
+ */
+export function splitCityIntoZones(
+  district: DistrictRecord,
+  city: CityGeo,
+  parts: number,
+  existingZones: ZoneRecord[],
+  managedByOverride?: string,
+  districtRing?: [number, number][]
+): ZoneRecord[] {
+  const count = Math.max(2, Math.min(12, parts));
+  const distCode = district.name.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || 'DST';
+  const span = 0.12;
+  const minX = city.lng - span;
+  const maxX = city.lng + span;
+  const minY = city.lat - span;
+  const maxY = city.lat + span;
+
+  const rows = Math.max(1, Math.round(Math.sqrt(count)));
+  const basePerRow = Math.floor(count / rows);
+  const extra = count % rows;
+  const cellH = (maxY - minY) / rows;
+  const out: ZoneRecord[] = [];
+  let seq = existingZones.filter((z) => !z.cityIds.includes(city.id)).length;
+
+  for (let r = 0; r < rows; r++) {
+    const cCount = basePerRow + (r < extra ? 1 : 0);
+    const cellW = (maxX - minX) / cCount;
+    const y1 = maxY - (r + 1) * cellH;
+    const y2 = maxY - r * cellH;
+    for (let c = 0; c < cCount; c++) {
+      seq++;
+      const x1 = minX + c * cellW;
+      const x2 = minX + (c + 1) * cellW;
+      let polygon: [number, number][] = [
+        [Number(x1.toFixed(4)), Number(y1.toFixed(4))],
+        [Number(x2.toFixed(4)), Number(y1.toFixed(4))],
+        [Number(x2.toFixed(4)), Number(y2.toFixed(4))],
+        [Number(x1.toFixed(4)), Number(y2.toFixed(4))],
+        [Number(x1.toFixed(4)), Number(y1.toFixed(4))],
+      ];
+      let center: [number, number] = [
+        Number(((x1 + x2) / 2).toFixed(4)),
+        Number(((y1 + y2) / 2).toFixed(4)),
+      ];
+      if (districtRing && districtRing.length >= 4) {
+        const clipped = clipPolygonToBox(districtRing, [x1, y1, x2, y2]);
+        if (clipped.length >= 4) {
+          polygon = clipped;
+          center = computePolygonCentroid(clipped);
+        }
+      }
+      const partPop = Math.round(city.population / count);
+      const partArea = Math.max(5, Math.round(city.areaKm2 / count));
+      const zNum = out.length + 1;
+      const subCity: CityGeo = {
+        ...city,
+        id: `${city.id}-S${zNum}`,
+        name: `${city.name} (Zone ${zNum})`,
+        population: partPop,
+        areaKm2: partArea,
+        lat: center[1],
+        lng: center[0],
+        pincodes: city.pincodes.filter((_, pIdx) => pIdx % count === out.length),
+      };
+
+      out.push({
+        id: `${district.stateId}-${distCode}-Z${String(seq).padStart(2, '0')}`,
+        stateId: district.stateId,
+        stateName: district.stateName,
+        districtId: district.id,
+        districtName: district.name,
+        name: `${city.name} · Part ${zNum}`,
+        areaKm2: partArea,
+        population: partPop,
+        targetPackets: Math.max(4000, Math.round(partPop / 100000) * 1000),
+        defaultValidityDays: 90,
+        alertDaysThreshold: 15,
+        managedBy: managedByOverride || district.managedBy || 'Unassigned',
+        cityIds: [city.id],
+        cities: [subCity.pincodes.length > 0 ? subCity : { ...subCity, pincodes: city.pincodes }],
+        polygon,
+        center,
+        distributor: null,
+        activeOrder: null,
+        history: [],
+      });
+    }
+  }
+  return out;
 }
 
 export function formatIN(num: number): string {

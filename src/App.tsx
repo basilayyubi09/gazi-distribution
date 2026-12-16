@@ -295,7 +295,7 @@ export function App() {
     setCityId(null);
     setPincodeCode(null);
     setLevel('district');
-    setInspectorOpen(false);
+    setInspectorOpen(typeof window !== 'undefined' && window.innerWidth >= 768);
   };
 
   const handleSelectZone = (id: string) => {
@@ -1122,6 +1122,16 @@ export function App() {
           </>
         )}
 
+        {level === 'district' && selectedDistrict && districtZones.length > 0 && (
+          <button
+            onClick={() => setPosterDistrict(selectedDistrict)}
+            className="rounded-2xl px-3 py-2 text-xs font-extrabold flex items-center gap-1.5 bg-amber-400 text-slate-950 shadow-lg cursor-pointer shrink-0"
+          >
+            <Sparkles className="w-4 h-4" />
+            <span>Poster PNG</span>
+          </button>
+        )}
+
         {/* Contextual Details / Quick Edit Pill when drilled in */}
         {level !== 'india' && (
           <button
@@ -1224,6 +1234,7 @@ export function App() {
       {posterDistrict && (
         <PosterModal
           district={posterDistrict}
+          stateSlug={(states.find((s) => s.id === posterDistrict.stateId) as any)?.slug}
           zones={computedZones.filter((c) => c.zone.districtId === posterDistrict.id)}
           onClose={() => setPosterDistrict(null)}
         />

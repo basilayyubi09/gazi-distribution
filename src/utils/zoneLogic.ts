@@ -166,11 +166,24 @@ export function clipPolygonToBox(
   return closed;
 }
 
+export const ZONE_VISUAL_PALETTE = [
+  '#7c3aed',
+  '#16a34a',
+  '#ea580c',
+  '#0284c7',
+  '#eab308',
+  '#db2777',
+  '#0d9488',
+  '#4f46e5',
+  '#dc2626',
+  '#65a30d',
+];
+
 export function computePolygonCentroid(ring: [number, number][]): [number, number] {
   if (!ring || ring.length === 0) return [78.96, 20.59];
   let sx = 0;
   let sy = 0;
-  const n = ring.length > 1 && ring[0][0] === ring[ring.length - 1][0] ? ring.length - 1 : ring.length;
+  const n = ring.length > 1 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1] ? ring.length - 1 : ring.length;
   for (let i = 0; i < n; i++) {
     sx += ring[i][0];
     sy += ring[i][1];
@@ -179,8 +192,163 @@ export function computePolygonCentroid(ring: [number, number][]): [number, numbe
 }
 
 /**
- * Generates clean polygon sectors fitted inside a district's real shape/bbox
- * divided according to the 5–7 Lakh population target rule.
+ * Clips polygon ring to the half-plane closer to seed `a` than seed `b`
+ * (weighted Voronoi bisector in latitude-corrected coordinates).
+ */
+export function clipPolygonToHalfPlane(
+  ring: [number, number][],
+  a: [number, number],
+  b: [number, number]
+): [number, number][] {
+  if (!ring || ring.length < 3) return [];
+  const mx = (a[0] + b[0]) * 0.5;
+  const my = (a[1] + b[1]) * 0.5;
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const cosLat = Math.cos((my * Math.PI) / 180);
+  const cos2 = cosLat * cosLat;
+
+  const evalFn = (p: [number, number]) => (p[0] - mx) * cos2 * dx + (p[1] - my) * dy;
+
+  const openPts =
+    ring.length > 1 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1]
+      ? ring.slice(0, -1)
+      : ring;
+
+  const out: [number, number][] = [];
+  for (let i = 0; i < openPts.length; i++) {
+    const curr = openPts[i];
+    const prev = openPts[(i + openPts.length - 1) % openPts.length];
+    const fCurr = evalFn(curr);
+    const fPrev = evalFn(prev);
+    const cIn = fCurr <= 0;
+    const pIn = fPrev <= 0;
+
+    if (cIn) {
+      if (!pIn) {
+        const denom = fPrev - fCurr;
+        const t = Math.abs(denom) < 1e-12 ? 0.5 : fPrev / denom;
+        out.push([prev[0] + t * (curr[0] - prev[0]), prev[1] + t * (curr[1] - prev[1])]);
+      }
+      out.push(curr);
+    } else if (pIn) {
+      const denom = fPrev - fCurr;
+      const t = Math.abs(denom) < 1e-12 ? 0.5 : fPrev / denom;
+      out.push([prev[0] + t * (curr[0] - prev[0]), prev[1] + t * (curr[1] - prev[1])]);
+    }
+  }
+
+  if (out.length < 3) return [];
+  const closed = out.map((p) => [Number(p[0].toFixed(4)), Number(p[1].toFixed(4))] as [number, number]);
+  closed.push(closed[0]);
+  return closed;
+}
+
+/**
+ * Partitions a parent District polygon into seamless interlocking organic Voronoi zones
+ * with zero gaps and zero overlaps.
+ */
+export function partitionPolygonVoronoi(
+  districtRing: [number, number][],
+  seeds: [number, number][]
+): [number, number][][] {
+  if (!districtRing || districtRing.length < 4 || seeds.length === 0) return [];
+  if (seeds.length === 1) return [districtRing];
+
+  // Ensure every seed is slightly unique so bisectors never collapse
+  const uniqueSeeds: [number, number][] = seeds.map((s, idx) => {
+    const dupIdx = seeds.slice(0, idx).filter((o) => Math.hypot(o[0] - s[0], o[1] - s[1]) < 0.004).length;
+    if (dupIdx === 0) return s;
+    const angle = (idx * 2.39996) % (Math.PI * 2);
+    return [s[0] + Math.cos(angle) * 0.015 * dupIdx, s[1] + Math.sin(angle) * 0.015 * dupIdx];
+  });
+
+  return uniqueSeeds.map((seedA, i) => {
+    let poly = districtRing;
+    for (let j = 0; j < uniqueSeeds.length; j++) {
+      if (i === j) continue;
+      const next = clipPolygonToHalfPlane(poly, seedA, uniqueSeeds[j]);
+      if (next.length >= 4) {
+        poly = next;
+      }
+    }
+    return poly;
+  });
+}
+
+function buildDistrictFallbackRing(district: DistrictRecord): [number, number][] {
+  const bbox = district.bbox || [
+    district.center[0] - 0.35,
+    district.center[1] - 0.35,
+    district.center[0] + 0.35,
+    district.center[1] + 0.35,
+  ];
+  const [minX, minY, maxX, maxY] = bbox;
+  return [
+    [minX, minY],
+    [maxX, minY],
+    [maxX, maxY],
+    [minX, maxY],
+    [minX, minY],
+  ];
+}
+
+function generateSeedsInRing(
+  ring: [number, number][],
+  count: number,
+  districtCenter: [number, number]
+): [number, number][] {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const [x, y] of ring) {
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  }
+  const w = Math.max(0.08, maxX - minX);
+  const h = Math.max(0.08, maxY - minY);
+  const seeds: [number, number][] = [];
+
+  if (count === 1) return [districtCenter];
+
+  // Golden-angle spiral + boundary pull produces natural organic Mysuru/Hyderabad-style wedges
+  const cx = (minX + maxX) * 0.5;
+  const cy = (minY + maxY) * 0.5;
+  for (let i = 0; i < count; i++) {
+    const r = count <= 5 && i === count - 1 ? 0.06 : 0.24 + 0.14 * Math.sqrt((i + 0.5) / count);
+    const angle = i * ((Math.PI * 2) / (count <= 5 && i === count - 1 ? 1 : count - (count <= 5 ? 1 : 0))) - Math.PI * 0.65;
+    seeds.push([cx + Math.cos(angle) * w * r, cy + Math.sin(angle) * h * r]);
+  }
+  return seeds;
+}
+
+/**
+ * Computes organic Voronoi cells for an existing list of District Zones inside a District GeoJSON ring.
+ */
+export function computeDistrictVoronoiPolygons(
+  zones: ZoneRecord[],
+  districtRing?: [number, number][]
+): [number, number][][] {
+  if (!districtRing || districtRing.length < 4 || zones.length === 0) {
+    return zones.map((z) => z.polygon || []);
+  }
+  const seeds: [number, number][] = zones.map((z) => {
+    if (z.cities && z.cities.length > 0) {
+      const lng = z.cities.reduce((s, c) => s + c.lng, 0) / z.cities.length;
+      const lat = z.cities.reduce((s, c) => s + c.lat, 0) / z.cities.length;
+      return [lng, lat];
+    }
+    return z.center;
+  });
+  return partitionPolygonVoronoi(districtRing, seeds);
+}
+
+/**
+ * Generates seamless organic Voronoi polygon Zones fitted inside a district's real boundary
+ * grouped geographically by city location & balanced by 5–7 Lakh population target.
  */
 export function autoSuggestZonesForDistrict(
   district: DistrictRecord,
@@ -192,93 +360,109 @@ export function autoSuggestZonesForDistrict(
   const count = overrideCount
     ? Math.max(1, Math.min(20, overrideCount))
     : Math.max(1, Math.min(20, Math.round(district.population / targetPopPerZone)));
-  const bbox = district.bbox || [
-    district.center[0] - 0.35,
-    district.center[1] - 0.35,
-    district.center[0] + 0.35,
-    district.center[1] + 0.35,
-  ];
-  const [minX, minY, maxX, maxY] = bbox;
-  const rows = Math.max(1, Math.round(Math.sqrt(count)));
-  const basePerRow = Math.floor(count / rows);
-  const extra = count % rows;
-  const rowCounts: number[] = [];
-  for (let r = 0; r < rows; r++) {
-    rowCounts.push(basePerRow + (r < extra ? 1 : 0));
-  }
-  const cellH = (maxY - minY) / rows;
 
-  const boxes: [number, number, number, number][] = [];
-  for (let r = 0; r < rows; r++) {
-    const cCount = rowCounts[r];
-    const cellW = (maxX - minX) / cCount;
-    const y1 = maxY - (r + 1) * cellH;
-    const y2 = maxY - r * cellH;
-    for (let c = 0; c < cCount; c++) {
-      const x1 = minX + c * cellW;
-      const x2 = minX + (c + 1) * cellW;
-      boxes.push([x1, y1, x2, y2]);
-    }
-  }
-
-  const distCode = district.name.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || 'DST';
-  const zones: ZoneRecord[] = [];
+  const ring = districtRing && districtRing.length >= 4 ? districtRing : buildDistrictFallbackRing(district);
   const cityPool: CityGeo[] = district.cities || [];
 
-  for (let i = 0; i < count; i++) {
-    const [x1, y1, x2, y2] = boxes[i];
-
-    let polygon: [number, number][] = [
-      [Number(x1.toFixed(4)), Number(y1.toFixed(4))],
-      [Number(x2.toFixed(4)), Number(y1.toFixed(4))],
-      [Number(x2.toFixed(4)), Number(y2.toFixed(4))],
-      [Number(x1.toFixed(4)), Number(y2.toFixed(4))],
-      [Number(x1.toFixed(4)), Number(y1.toFixed(4))],
-    ];
-    let center: [number, number] = [
-      Number(((x1 + x2) / 2).toFixed(4)),
-      Number(((y1 + y2) / 2).toFixed(4)),
-    ];
-
-    if (districtRing && districtRing.length >= 4) {
-      const clipped = clipPolygonToBox(districtRing, [x1, y1, x2, y2]);
-      if (clipped.length >= 4) {
-        polygon = clipped;
-        center = computePolygonCentroid(clipped);
-      }
-    }
-
-    const assignedCities = cityPool.filter((_, idx) => idx % count === i);
-    const parentCity = cityPool.length > 0 ? cityPool[i % cityPool.length] : null;
-    const fallbackCity: CityGeo = assignedCities[0] || (parentCity
-      ? {
-          ...parentCity,
-          id: `${parentCity.id}-P${i + 1}`,
-          name: `${parentCity.name} (Part ${Math.floor(i / cityPool.length) + 1})`,
-          areaKm2: Math.max(8, Math.round(district.areaKm2 / count)),
-          population: Math.round(district.population / count),
+  // Initialize seeds: pick spaced-out representative city locations or spiral seeds inside the ring
+  let seeds: [number, number][] = [];
+  if (cityPool.length >= count) {
+    // Farthest-point sampling from city pool so Zones naturally cover separate regions of the District
+    seeds.push([cityPool[0].lng, cityPool[0].lat]);
+    while (seeds.length < count) {
+      let bestCity = cityPool[0];
+      let bestMinDist = -1;
+      for (const ct of cityPool) {
+        const minD = Math.min(...seeds.map((s) => Math.hypot(ct.lng - s[0], ct.lat - s[1])));
+        if (minD > bestMinDist) {
+          bestMinDist = minD;
+          bestCity = ct;
         }
-      : {
-          id: `${district.id}-ZC-${i + 1}`,
-          name: `${district.name} Part ${i + 1}`,
-          areaKm2: Math.max(10, Math.round(district.areaKm2 / count)),
-          population: Math.round(district.population / count),
-          lat: center[1],
-          lng: center[0],
-          pincodes: [
-            {
-              code: String(400001 + i * 11),
-              lat: center[1],
-              lng: center[0],
-              villageCount: Math.max(8, Math.round(district.villagesCount / count)),
-              villages: [`Main Ward ${i + 1}`, `Market Yard ${i + 1}`, `Cluster ${i + 1}`],
-            },
-          ],
-        });
+      }
+      if (bestMinDist < 0.005) break;
+      seeds.push([bestCity.lng, bestCity.lat]);
+    }
+  }
+  if (seeds.length < count) {
+    seeds = generateSeedsInRing(ring, count, district.center);
+  }
+
+  // Group every city into its nearest Zone seed so grouped cities stay contiguous on the map
+  const groupedCities: CityGeo[][] = Array.from({ length: count }, () => []);
+  cityPool.forEach((ct) => {
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    seeds.forEach((s, idx) => {
+      const d = Math.hypot(ct.lng - s[0], ct.lat - s[1]);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = idx;
+      }
+    });
+    groupedCities[bestIdx].push(ct);
+  });
+
+  // Refine Voronoi seeds from grouped city centroids where present
+  const refinedSeeds: [number, number][] = seeds.map((s, idx) => {
+    const grp = groupedCities[idx];
+    if (grp.length > 0) {
+      return [
+        grp.reduce((sum, c) => sum + c.lng, 0) / grp.length,
+        grp.reduce((sum, c) => sum + c.lat, 0) / grp.length,
+      ];
+    }
+    return s;
+  });
+
+  const voronoiPolys = partitionPolygonVoronoi(ring, refinedSeeds);
+  const distCode = district.name.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || 'DST';
+  const zones: ZoneRecord[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const polygon = voronoiPolys[i] && voronoiPolys[i].length >= 4 ? voronoiPolys[i] : ring;
+    const center = computePolygonCentroid(polygon);
+
+    const assignedCities = groupedCities[i];
+    const parentCity = cityPool.length > 0 ? cityPool[i % cityPool.length] : null;
+    const fallbackCity: CityGeo =
+      assignedCities[0] ||
+      (parentCity
+        ? {
+            ...parentCity,
+            id: `${parentCity.id}-P${i + 1}`,
+            name: `${parentCity.name} (Zone ${i + 1})`,
+            areaKm2: Math.max(8, Math.round(district.areaKm2 / count)),
+            population: Math.round(district.population / count),
+            lat: center[1],
+            lng: center[0],
+          }
+        : {
+            id: `${district.id}-ZC-${i + 1}`,
+            name: `${district.name} Zone ${i + 1}`,
+            areaKm2: Math.max(10, Math.round(district.areaKm2 / count)),
+            population: Math.round(district.population / count),
+            lat: center[1],
+            lng: center[0],
+            pincodes: [
+              {
+                code: String(400001 + i * 11),
+                lat: center[1],
+                lng: center[0],
+                villageCount: Math.max(8, Math.round(district.villagesCount / count)),
+                villages: [`Main Ward ${i + 1}`, `Market Yard ${i + 1}`, `Cluster ${i + 1}`],
+              },
+            ],
+          });
 
     const zoneCities = assignedCities.length > 0 ? assignedCities : [fallbackCity];
-    const zPop = Math.round(district.population / count);
-    const zArea = Math.max(10, Math.round(district.areaKm2 / count));
+    const zPop =
+      assignedCities.length > 0
+        ? assignedCities.reduce((s, c) => s + c.population, 0)
+        : Math.round(district.population / count);
+    const zArea =
+      assignedCities.length > 0
+        ? Math.max(10, assignedCities.reduce((s, c) => s + c.areaKm2, 0))
+        : Math.max(10, Math.round(district.areaKm2 / count));
 
     zones.push({
       id: `${district.stateId}-${distCode}-Z${String(i + 1).padStart(2, '0')}`,
@@ -307,7 +491,7 @@ export function autoSuggestZonesForDistrict(
 }
 
 /**
- * Merges 1 or more Cities tapped on the District map into a single Zone.
+ * Merges 1 or more Cities tapped on the District map into a single Zone, using Voronoi inside the district ring.
  */
 export function buildZoneFromCities(
   district: DistrictRecord,
@@ -320,33 +504,17 @@ export function buildZoneFromCities(
   const nextNum = existingZones.length + 1;
   const zId = `${district.stateId}-${distCode}-Z${String(nextNum).padStart(2, '0')}`;
 
-  const lngs = selectedCities.map((c) => c.lng);
-  const lats = selectedCities.map((c) => c.lat);
-  const pad = 0.08;
-  const minX = Math.min(...lngs) - pad;
-  const maxX = Math.max(...lngs) + pad;
-  const minY = Math.min(...lats) - pad;
-  const maxY = Math.max(...lats) + pad;
+  const avgLng = selectedCities.reduce((s, c) => s + c.lng, 0) / selectedCities.length;
+  const avgLat = selectedCities.reduce((s, c) => s + c.lat, 0) / selectedCities.length;
 
-  let polygon: [number, number][] = [
-    [Number(minX.toFixed(4)), Number(minY.toFixed(4))],
-    [Number(maxX.toFixed(4)), Number(minY.toFixed(4))],
-    [Number(maxX.toFixed(4)), Number(maxY.toFixed(4))],
-    [Number(minX.toFixed(4)), Number(maxY.toFixed(4))],
-    [Number(minX.toFixed(4)), Number(minY.toFixed(4))],
+  const ring = districtRing && districtRing.length >= 4 ? districtRing : buildDistrictFallbackRing(district);
+  const allSeeds: [number, number][] = [
+    ...existingZones.map((z) => z.center),
+    [avgLng, avgLat],
   ];
-  let center: [number, number] = [
-    Number(((minX + maxX) / 2).toFixed(4)),
-    Number(((minY + maxY) / 2).toFixed(4)),
-  ];
-
-  if (districtRing && districtRing.length >= 4) {
-    const clipped = clipPolygonToBox(districtRing, [minX, minY, maxX, maxY]);
-    if (clipped.length >= 4) {
-      polygon = clipped;
-      center = computePolygonCentroid(clipped);
-    }
-  }
+  const cells = partitionPolygonVoronoi(ring, allSeeds);
+  const polygon = cells[cells.length - 1] && cells[cells.length - 1].length >= 4 ? cells[cells.length - 1] : ring;
+  const center = computePolygonCentroid(polygon);
 
   const totalPop = selectedCities.reduce((s, c) => s + c.population, 0);
   const totalArea = selectedCities.reduce((s, c) => s + c.areaKm2, 0);
@@ -375,7 +543,7 @@ export function buildZoneFromCities(
 }
 
 /**
- * Splits a single large City into N Zones (e.g., Pune City or Mysuru City into 3–6 zones).
+ * Splits a single large City into N organic Voronoi Zones (e.g., Mysuru Taluk or Pune City into 3–6 zones).
  */
 export function splitCityIntoZones(
   district: DistrictRecord,
@@ -387,82 +555,60 @@ export function splitCityIntoZones(
 ): ZoneRecord[] {
   const count = Math.max(2, Math.min(12, parts));
   const distCode = district.name.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || 'DST';
-  const span = 0.12;
-  const minX = city.lng - span;
-  const maxX = city.lng + span;
-  const minY = city.lat - span;
-  const maxY = city.lat + span;
+  const span = 0.14;
+  const cityRing: [number, number][] = [
+    [city.lng - span, city.lat - span],
+    [city.lng + span, city.lat - span],
+    [city.lng + span, city.lat + span],
+    [city.lng - span, city.lat + span],
+    [city.lng - span, city.lat - span],
+  ];
+  const parentRing = districtRing && districtRing.length >= 4 ? districtRing : cityRing;
+  const seeds = generateSeedsInRing(cityRing, count, [city.lng, city.lat]);
+  const cells = partitionPolygonVoronoi(parentRing, seeds);
 
-  const rows = Math.max(1, Math.round(Math.sqrt(count)));
-  const basePerRow = Math.floor(count / rows);
-  const extra = count % rows;
-  const cellH = (maxY - minY) / rows;
   const out: ZoneRecord[] = [];
   let seq = existingZones.filter((z) => !z.cityIds.includes(city.id)).length;
 
-  for (let r = 0; r < rows; r++) {
-    const cCount = basePerRow + (r < extra ? 1 : 0);
-    const cellW = (maxX - minX) / cCount;
-    const y1 = maxY - (r + 1) * cellH;
-    const y2 = maxY - r * cellH;
-    for (let c = 0; c < cCount; c++) {
-      seq++;
-      const x1 = minX + c * cellW;
-      const x2 = minX + (c + 1) * cellW;
-      let polygon: [number, number][] = [
-        [Number(x1.toFixed(4)), Number(y1.toFixed(4))],
-        [Number(x2.toFixed(4)), Number(y1.toFixed(4))],
-        [Number(x2.toFixed(4)), Number(y2.toFixed(4))],
-        [Number(x1.toFixed(4)), Number(y2.toFixed(4))],
-        [Number(x1.toFixed(4)), Number(y1.toFixed(4))],
-      ];
-      let center: [number, number] = [
-        Number(((x1 + x2) / 2).toFixed(4)),
-        Number(((y1 + y2) / 2).toFixed(4)),
-      ];
-      if (districtRing && districtRing.length >= 4) {
-        const clipped = clipPolygonToBox(districtRing, [x1, y1, x2, y2]);
-        if (clipped.length >= 4) {
-          polygon = clipped;
-          center = computePolygonCentroid(clipped);
-        }
-      }
-      const partPop = Math.round(city.population / count);
-      const partArea = Math.max(5, Math.round(city.areaKm2 / count));
-      const zNum = out.length + 1;
-      const subCity: CityGeo = {
-        ...city,
-        id: `${city.id}-S${zNum}`,
-        name: `${city.name} (Zone ${zNum})`,
-        population: partPop,
-        areaKm2: partArea,
-        lat: center[1],
-        lng: center[0],
-        pincodes: city.pincodes.filter((_, pIdx) => pIdx % count === out.length),
-      };
+  for (let idx = 0; idx < count; idx++) {
+    seq++;
+    const polygon = cells[idx] && cells[idx].length >= 4 ? cells[idx] : parentRing;
+    const center = computePolygonCentroid(polygon);
+    const partPop = Math.round(city.population / count);
+    const partArea = Math.max(5, Math.round(city.areaKm2 / count));
+    const zNum = idx + 1;
+    const subCity: CityGeo = {
+      ...city,
+      id: `${city.id}-S${zNum}`,
+      name: `${city.name} (Zone ${zNum})`,
+      population: partPop,
+      areaKm2: partArea,
+      lat: center[1],
+      lng: center[0],
+      pincodes: city.pincodes.filter((_, pIdx) => pIdx % count === idx),
+    };
 
-      out.push({
-        id: `${district.stateId}-${distCode}-Z${String(seq).padStart(2, '0')}`,
-        stateId: district.stateId,
-        stateName: district.stateName,
-        districtId: district.id,
-        districtName: district.name,
-        name: `${city.name} · Part ${zNum}`,
-        areaKm2: partArea,
-        population: partPop,
-        targetPackets: Math.max(4000, Math.round(partPop / 100000) * 1000),
-        defaultValidityDays: 90,
-        alertDaysThreshold: 15,
-        managedBy: managedByOverride || district.managedBy || 'Unassigned',
-        cityIds: [city.id],
-        cities: [subCity.pincodes.length > 0 ? subCity : { ...subCity, pincodes: city.pincodes }],
-        polygon,
-        center,
-        distributor: null,
-        activeOrder: null,
-        history: [],
-      });
-    }
+    out.push({
+      id: `${district.stateId}-${distCode}-Z${String(seq).padStart(2, '0')}`,
+      stateId: district.stateId,
+      stateName: district.stateName,
+      districtId: district.id,
+      districtName: district.name,
+      name: `${city.name} · Part ${zNum}`,
+      areaKm2: partArea,
+      population: partPop,
+      targetPackets: Math.max(4000, Math.round(partPop / 100000) * 1000),
+      defaultValidityDays: 90,
+      alertDaysThreshold: 15,
+      managedBy: managedByOverride || district.managedBy || 'Unassigned',
+      cityIds: [city.id],
+      cities: [subCity.pincodes.length > 0 ? subCity : { ...subCity, pincodes: city.pincodes }],
+      polygon,
+      center,
+      distributor: null,
+      activeOrder: null,
+      history: [],
+    });
   }
   return out;
 }

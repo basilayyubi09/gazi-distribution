@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Download, Lock, Printer, ShieldAlert, X } from 'lucide-react';
 import type {
   ApprovedDevice,
@@ -7,7 +7,16 @@ import type {
   UserAccount,
   ZoneComputed,
 } from '../types';
-import { addDaysISO, formatIN, formatLakhs, STATUS_COLORS, todayISO } from '../utils/zoneLogic';
+import {
+  addDaysISO,
+  computeDistrictVoronoiPolygons,
+  computePolygonCentroid,
+  formatIN,
+  formatLakhs,
+  STATUS_COLORS,
+  todayISO,
+  ZONE_VISUAL_PALETTE,
+} from '../utils/zoneLogic';
 import { getSheetsApiUrl, pushToGoogleSheets } from '../services/sheetsApi';
 
 interface LoginGateProps {
@@ -325,161 +334,448 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
 
 interface PosterModalProps {
   district: DistrictRecord | null;
+  stateSlug?: string;
   zones: ZoneComputed[];
   onClose: () => void;
 }
 
-const ZONE_POSTER_PALETTE = ['#7c3aed', '#16a34a', '#ea580c', '#0284c7', '#ca8a04', '#dc2626', '#0d9488', '#4f46e5'];
+export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, zones, onClose }) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [districtRing, setDistrictRing] = useState<[number, number][] | undefined>(undefined);
+  const [colorMode, setColorMode] = useState<'poster' | 'status'>('poster');
 
-export const PosterModal: React.FC<PosterModalProps> = ({ district, zones, onClose }) => {
-  if (!district) return null;
-  const avgPop = zones.length ? Math.round(district.population / zones.length) : district.population;
+  useEffect(() => {
+    let cancelled = false;
+    if (!district || !stateSlug) return;
+    fetch(`./data/geo/states/${stateSlug}.geojson`)
+      .then((r) => r.json())
+      .then((geo) => {
+        if (cancelled) return;
+        const feat = geo.features?.find(
+          (f: any) =>
+            String(f.properties?.district || f.properties?.dt_nm || '').toLowerCase() ===
+            district.name.toLowerCase()
+        );
+        if (feat?.geometry?.type === 'Polygon') {
+          setDistrictRing(feat.geometry.coordinates[0]);
+        } else if (feat?.geometry?.type === 'MultiPolygon') {
+          setDistrictRing(
+            feat.geometry.coordinates.reduce(
+              (best: any[], poly: any[]) => (poly[0].length > best.length ? poly[0] : best),
+              feat.geometry.coordinates[0][0]
+            )
+          );
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [district?.id, stateSlug]);
 
-  const downloadPng = () => {
-    const W = 1200;
-    const rowH = 74;
-    const H = 370 + zones.length * rowH + 130;
-    const canvas = document.createElement('canvas');
+  const drawPoster = React.useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !district) return;
+    const W = 1600;
+    const rowCount = Math.max(1, zones.length);
+    const dynamicRowH = rowCount <= 5 ? 104 : Math.max(70, Math.floor(540 / rowCount));
+    const tableHeight = 60 + rowCount * (dynamicRowH + 10) + 125;
+    const H = Math.max(960, 210 + tableHeight + 64);
+
     canvas.width = W;
     canvas.height = H;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    // Clean bright background
-    ctx.fillStyle = '#f8fafc';
+    const avgPop = zones.length ? Math.round(district.population / zones.length) : district.population;
+
+    // 1. Sky-tinted crisp light poster background
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, H);
+    bgGrad.addColorStop(0, '#eaf4fb');
+    bgGrad.addColorStop(0.55, '#f8fafc');
+    bgGrad.addColorStop(1, '#e2eef8');
+    ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, W, H);
 
-    // Top Header Banner (Dark Forest Emerald like Mysuru poster)
-    ctx.fillStyle = '#062c22';
-    ctx.fillRect(0, 0, W, 118);
-    ctx.fillStyle = '#10b981';
-    ctx.fillRect(0, 114, W, 4);
+    // Subtle soft sun halo behind map
+    const mapGlow = ctx.createRadialGradient(410, 490, 40, 410, 490, 440);
+    mapGlow.addColorStop(0, 'rgba(255,255,255,0.92)');
+    mapGlow.addColorStop(1, 'rgba(234,244,251,0)');
+    ctx.fillStyle = mapGlow;
+    ctx.fillRect(0, 120, 820, H - 170);
 
-    ctx.fillStyle = '#fde047';
-    ctx.font = 'bold 18px sans-serif';
-    ctx.fillText('GAZI TALBINA PRIVATE LIMITED', 48, 42);
+    // 2. Top Rounded Banner (<DISTRICT> DISTRICT – <N> DISTRIBUTOR ZONES)
+    ctx.fillStyle = '#062c22';
+    ctx.strokeStyle = '#eab308';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.roundRect(48, 22, W - 96, 84, 42);
+    ctx.fill();
+    ctx.stroke();
 
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 34px sans-serif';
-    ctx.fillText(`${district.name.toUpperCase()} DISTRICT — ${zones.length} DISTRIBUTOR ZONES`, 48, 86);
+    ctx.font = '900 40px sans-serif';
+    ctx.textAlign = 'center';
+    const titlePrefix = `${district.name.toUpperCase()} DISTRICT `;
+    const titleRest = `– ${zones.length} DISTRIBUTOR ZONES`;
+    const fullW = ctx.measureText(titlePrefix + titleRest).width;
+    const startX = W / 2 - fullW / 2;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#facc15';
+    ctx.fillText(titlePrefix, startX, 78);
+    const prefixW = ctx.measureText(titlePrefix).width;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(titleRest, startX + prefixW, 78);
 
-    // KPI Strip
-    const kpis = [
-      { label: 'TOTAL POPULATION', val: formatIN(district.population) },
-      { label: 'AVG / DISTRIBUTOR', val: formatIN(avgPop) },
-      { label: 'TOTAL AREA', val: `${formatIN(district.areaKm2)} km²` },
-      { label: 'MANAGED BY', val: zones[0]?.zone.managedBy || district.managedBy || 'Unassigned' },
+    // 3. Sub-header KPIs (Left & Right above Map, Right above Table)
+    const drawKpi = (x: number, y: number, w: number, label: string, val: string) => {
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#062c22';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, 66, 20);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#334155';
+      ctx.font = 'bold 17px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(label, x + 20, y + 26);
+
+      ctx.fillStyle = '#020617';
+      ctx.font = '900 28px sans-serif';
+      ctx.fillText(val, x + 20, y + 56);
+    };
+
+    drawKpi(48, 124, 360, `Total Population (${district.name})`, formatIN(district.population));
+    drawKpi(424, 124, 360, 'Average per Distributor (Approx.)', formatIN(avgPop));
+
+    // 4. LEFT HALF: REAL ORGANIC VORONOI MAP INSIDE DISTRICT GEOJSON
+    const mapBox = { x: 48, y: 214, w: 740, h: H - 290 };
+    const voronoiPolys =
+      districtRing && districtRing.length >= 4 && zones.length > 0
+        ? computeDistrictVoronoiPolygons(
+            zones.map((cz) => cz.zone),
+            districtRing
+          )
+        : zones.map((cz) => cz.zone.polygon || []);
+
+    // Calculate bounding box across polygons (fallback to district.bbox)
+    let minLng = Infinity;
+    let minLat = Infinity;
+    let maxLng = -Infinity;
+    let maxLat = -Infinity;
+    const allPolys = voronoiPolys.filter((p) => p && p.length >= 3);
+    allPolys.forEach((poly) =>
+      poly.forEach(([lng, lat]) => {
+        if (lng < minLng) minLng = lng;
+        if (lat < minLat) minLat = lat;
+        if (lng > maxLng) maxLng = lng;
+        if (lat > maxLat) maxLat = lat;
+      })
+    );
+    if (!Number.isFinite(minLng) && district.bbox) {
+      [minLng, minLat, maxLng, maxLat] = district.bbox;
+    }
+
+    const padX = 28;
+    const padY = 28;
+    const drawW = mapBox.w - padX * 2;
+    const drawH = mapBox.h - padY * 2;
+    const spanLng = Math.max(0.05, maxLng - minLng);
+    const spanLat = Math.max(0.05, maxLat - minLat);
+    const midLat = (minLat + maxLat) * 0.5;
+    const cosLat = Math.cos((midLat * Math.PI) / 180);
+    const scale = Math.min(drawW / (spanLng * cosLat), drawH / spanLat);
+    const renderedW = spanLng * cosLat * scale;
+    const renderedH = spanLat * scale;
+    const offsetX = mapBox.x + padX + (drawW - renderedW) / 2;
+    const offsetY = mapBox.y + padY + (drawH - renderedH) / 2;
+
+    const project = ([lng, lat]: [number, number]): [number, number] => [
+      offsetX + (lng - minLng) * cosLat * scale,
+      offsetY + (maxLat - lat) * scale,
     ];
-    kpis.forEach((k, idx) => {
-      const x = 48 + idx * 280;
+
+    // Drop shadow under whole district map
+    ctx.save();
+    ctx.shadowColor = 'rgba(15, 23, 42, 0.25)';
+    ctx.shadowBlur = 22;
+    ctx.shadowOffsetY = 10;
+
+    zones.forEach((cz, idx) => {
+      const poly = voronoiPolys[idx] || cz.zone.polygon;
+      if (!poly || poly.length < 3) return;
+      const fillHex =
+        colorMode === 'status'
+          ? STATUS_COLORS[cz.status].hex
+          : ZONE_VISUAL_PALETTE[idx % ZONE_VISUAL_PALETTE.length];
+
+      ctx.beginPath();
+      poly.forEach((pt, pIdx) => {
+        const [px, py] = project(pt);
+        if (pIdx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.closePath();
+      ctx.fillStyle = fillHex;
+      ctx.fill();
+    });
+    ctx.restore();
+
+    // Crisp pure white borders separating every Zone polygon
+    zones.forEach((cz, idx) => {
+      const poly = voronoiPolys[idx] || cz.zone.polygon;
+      if (!poly || poly.length < 3) return;
+      ctx.beginPath();
+      poly.forEach((pt, pIdx) => {
+        const [px, py] = project(pt);
+        if (pIdx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.closePath();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 4.5;
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+    });
+
+    // Zone Pill + City / Population labels directly INSIDE each Zone polygon!
+    zones.forEach((cz, idx) => {
+      const poly = voronoiPolys[idx] || cz.zone.polygon;
+      const centroid = poly && poly.length >= 3 ? computePolygonCentroid(poly) : cz.zone.center;
+      const [cx, cy] = project(centroid);
+
+      // ZONE X Pill
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.88)';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(cx - 50, cy - 34, 100, 26, 13);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 14px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`ZONE ${idx + 1}`, cx, cy - 16);
+
+      // Cities label + Population right inside polygon
+      const citySummary = cz.zone.cities.map((c) => c.name).slice(0, 2).join(' & ');
+      ctx.fillStyle = '#020617';
+      ctx.font = 'bold 17px sans-serif';
+      ctx.fillText(citySummary.slice(0, 24), cx + 1, cy + 12);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(citySummary.slice(0, 24), cx, cy + 11);
+
+      const popLine = cz.zone.distributor
+        ? `${cz.zone.distributor.firmName.slice(0, 18)} (${cz.daysLeft}d)`
+        : formatIN(cz.zone.population);
+      ctx.fillStyle = '#020617';
+      ctx.font = '900 17px sans-serif';
+      ctx.fillText(popLine, cx + 1, cy + 34);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillText(popLine, cx, cy + 33);
+    });
+
+    // District title watermark under left map
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#062c22';
+    ctx.font = 'italic 900 30px serif';
+    ctx.fillText(`${district.name} District`, mapBox.x + mapBox.w - 18, mapBox.y + mapBox.h - 14);
+    ctx.textAlign = 'left';
+
+    // 5. RIGHT HALF: MYSURU/HYDERABAD ZONE TABLE + POPULATION SHARE BAR
+    const tx = 816;
+    const tw = W - tx - 48;
+    const ty = 124;
+
+    // Table Header
+    ctx.fillStyle = '#062c22';
+    ctx.beginPath();
+    ctx.roundRect(tx, ty, tw, 48, 12);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 18px sans-serif';
+    ctx.fillText('Zone', tx + 34, ty + 31);
+    ctx.fillText('Taluka / City', tx + 165, ty + 31);
+    ctx.fillText('Population', tx + 430, ty + 31);
+    ctx.fillText('Zone Total', tx + 585, ty + 31);
+
+    let cursorY = ty + 58;
+    zones.forEach((cz, idx) => {
+      const hex =
+        colorMode === 'status'
+          ? STATUS_COLORS[cz.status].hex
+          : ZONE_VISUAL_PALETTE[idx % ZONE_VISUAL_PALETTE.length];
+
       ctx.fillStyle = '#ffffff';
       ctx.strokeStyle = '#cbd5e1';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.roundRect(x, 140, 260, 74, 14);
+      ctx.roundRect(tx, cursorY, tw, dynamicRowH, 16);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = '#64748b';
-      ctx.font = 'bold 13px sans-serif';
-      ctx.fillText(k.label, x + 16, 166);
-      ctx.fillStyle = '#0f172a';
-      ctx.font = 'bold 22px sans-serif';
-      ctx.fillText(k.val, x + 16, 198);
-    });
-
-    // Table Header
-    ctx.fillStyle = '#064e3b';
-    ctx.beginPath();
-    ctx.roundRect(48, 236, W - 96, 44, 10);
-    ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 15px sans-serif';
-    ctx.fillText('ZONE ID', 68, 264);
-    ctx.fillText('TERRITORY / TALUKA', 230, 264);
-    ctx.fillText('DISTRIBUTOR & VALIDITY', 600, 264);
-    ctx.fillText('POPULATION', 920, 264);
-    ctx.fillText('SHARE', 1075, 264);
-
-    // Zone Rows
-    zones.forEach((cz, i) => {
-      const y = 290 + i * rowH;
-      const badgeColor = ZONE_POSTER_PALETTE[i % ZONE_POSTER_PALETTE.length];
+      // Colored ZONE badge on left
+      ctx.fillStyle = hex;
+      ctx.beginPath();
+      ctx.roundRect(tx + 12, cursorY + 12, 130, dynamicRowH - 24, 12);
+      ctx.fill();
       ctx.fillStyle = '#ffffff';
-      ctx.strokeStyle = '#e2e8f0';
+      ctx.font = '900 20px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`ZONE ${idx + 1}`, tx + 77, cursorY + dynamicRowH / 2 + 2);
+      ctx.font = 'bold 12px sans-serif';
+      ctx.fillText(
+        cz.zone.distributor ? `${cz.daysLeft}d left` : `${cz.zone.cities.length} Area(s)`,
+        tx + 77,
+        cursorY + dynamicRowH / 2 + 20
+      );
+
+      // Taluka / Cities & Individual Populations
+      ctx.textAlign = 'left';
+      const cityList = cz.zone.cities.slice(0, 4);
+      const lineStep = Math.min(22, Math.floor((dynamicRowH - 18) / Math.max(1, cityList.length)));
+      const textTop = cursorY + (dynamicRowH - cityList.length * lineStep) / 2 + 14;
+      cityList.forEach((ct, cIdx) => {
+        ctx.fillStyle = '#0f172a';
+        ctx.font = 'bold 16px sans-serif';
+        ctx.fillText(ct.name.slice(0, 22), tx + 160, textTop + cIdx * lineStep);
+
+        ctx.fillStyle = '#1e293b';
+        ctx.font = 'bold 16px sans-serif';
+        ctx.fillText(formatIN(ct.population), tx + 430, textTop + cIdx * lineStep);
+      });
+
+      // Right tinted Zone Total Box
+      ctx.fillStyle = `${hex}22`;
+      ctx.strokeStyle = `${hex}66`;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.roundRect(48, y, W - 96, 64, 12);
+      ctx.roundRect(tx + 566, cursorY + 10, tw - 578, dynamicRowH - 20, 12);
       ctx.fill();
       ctx.stroke();
 
-      // Zone ID Pill
-      ctx.fillStyle = badgeColor;
-      ctx.beginPath();
-      ctx.roundRect(62, y + 14, 145, 36, 8);
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 15px monospace';
-      ctx.fillText(cz.zone.id, 74, y + 37);
-
-      // Territory
+      ctx.textAlign = 'center';
       ctx.fillStyle = '#0f172a';
-      ctx.font = 'bold 16px sans-serif';
-      ctx.fillText(cz.zone.name.slice(0, 32), 230, y + 30);
-      ctx.fillStyle = '#64748b';
-      ctx.font = '13px sans-serif';
-      ctx.fillText(`${formatIN(cz.zone.areaKm2)} km² · ${cz.zone.cities.map((c) => c.name).join(', ').slice(0, 36)}`, 230, y + 50);
-
-      // Distributor & Status
-      const statusHex = STATUS_COLORS[cz.status].hex;
-      ctx.fillStyle = statusHex;
-      ctx.beginPath();
-      ctx.arc(608, y + 26, 6, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#0f172a';
-      ctx.font = 'bold 15px sans-serif';
+      ctx.font = '900 22px sans-serif';
+      ctx.fillText(formatIN(cz.zone.population), tx + 566 + (tw - 578) / 2, cursorY + dynamicRowH / 2 + 2);
+      ctx.fillStyle = '#334155';
+      ctx.font = 'bold 12px sans-serif';
       ctx.fillText(
-        cz.zone.distributor ? cz.zone.distributor.firmName.slice(0, 26) : 'AVAILABLE (VACANT)',
-        622,
-        y + 31
+        cz.zone.distributor ? cz.zone.distributor.firmName.slice(0, 16) : 'AVAILABLE',
+        tx + 566 + (tw - 578) / 2,
+        cursorY + dynamicRowH / 2 + 22
       );
-      ctx.fillStyle = '#475569';
-      ctx.font = '13px sans-serif';
-      ctx.fillText(
-        cz.zone.distributor ? `${cz.daysLeft} days left · ${formatIN(cz.zone.activeOrder?.packets || 0)} pkts` : `Target MOQ: ${formatIN(cz.zone.targetPackets)} pkts`,
-        622,
-        y + 50
-      );
+      ctx.textAlign = 'left';
 
-      // Population & Share
-      ctx.fillStyle = '#0f172a';
-      ctx.font = 'bold 17px sans-serif';
-      ctx.fillText(formatIN(cz.zone.population), 920, y + 38);
-      ctx.fillStyle = '#059669';
-      ctx.font = 'bold 18px sans-serif';
-      ctx.fillText(`${cz.populationSharePct}%`, 1075, y + 38);
+      cursorY += dynamicRowH + 10;
     });
 
-    // Footer
-    const fy = H - 56;
-    ctx.fillStyle = '#062c22';
-    ctx.fillRect(0, fy, W, 56);
-    ctx.fillStyle = '#a7f3d0';
-    ctx.font = '14px sans-serif';
-    ctx.fillText(`Gazi Talbina Private Limited · Commercial Distributor Zone Map (${district.name}, ${district.stateName})`, 48, fy + 34);
+    // Zone-wise Population Share Bottom Box
+    const shareY = cursorY + 8;
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#062c22';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(tx, shareY, tw, 114, 16);
+    ctx.fill();
+    ctx.stroke();
 
+    ctx.fillStyle = '#062c22';
+    ctx.beginPath();
+    ctx.roundRect(tx + 10, shareY + 8, tw - 20, 34, 10);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 17px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Zone-wise Population Share', tx + tw / 2, shareY + 31);
+
+    const pillW = Math.min(134, (tw - 28) / Math.max(1, zones.length));
+    zones.forEach((cz, idx) => {
+      const hex =
+        colorMode === 'status'
+          ? STATUS_COLORS[cz.status].hex
+          : ZONE_VISUAL_PALETTE[idx % ZONE_VISUAL_PALETTE.length];
+      const px = tx + 16 + idx * ((tw - 32) / Math.max(1, zones.length));
+      ctx.fillStyle = hex;
+      ctx.beginPath();
+      ctx.roundRect(px, shareY + 50, pillW - 6, 26, 8);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 13px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`Zone ${idx + 1}`, px + (pillW - 6) / 2, shareY + 68);
+
+      ctx.fillStyle = '#020617';
+      ctx.font = '900 18px sans-serif';
+      ctx.fillText(`${cz.populationSharePct}%`, px + (pillW - 6) / 2, shareY + 100);
+    });
+    ctx.textAlign = 'left';
+
+    // 6. Footer Banner
+    const fy = H - 44;
+    ctx.fillStyle = '#062c22';
+    ctx.fillRect(0, fy, W, 44);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = '15px sans-serif';
+    ctx.fillText(
+      `ⓘ Gazi Talbina Private Limited · 2026 Commercial Distributor Planning (${district.name}, ${district.stateName}) · Managed By: ${zones[0]?.zone.managedBy || district.managedBy || 'Team'}`,
+      48,
+      fy + 28
+    );
+  }, [district, districtRing, zones, colorMode]);
+
+  useEffect(() => {
+    drawPoster();
+  }, [drawPoster]);
+
+  if (!district) return null;
+
+  const downloadPng = () => {
+    drawPoster();
+    const canvas = canvasRef.current;
+    if (!canvas) return;
     const a = document.createElement('a');
-    a.download = `${district.name.toLowerCase()}-gazi-zones.png`;
+    a.download = `${district.name.toLowerCase()}-gazi-distributor-zones.png`;
     a.href = canvas.toDataURL('image/png');
     a.click();
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-      <div className="w-full max-w-3xl bg-slate-900 border border-white/15 rounded-3xl p-4 sm:p-6 space-y-4 text-xs my-auto">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto">
+      <div className="w-full max-w-5xl bg-slate-900 border border-white/15 rounded-3xl p-3.5 sm:p-5 space-y-3 text-xs my-auto">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-bold text-white">Zone Infographic Card (Ready to Share)</h3>
-          <div className="flex items-center gap-2">
+          <div>
+            <h3 className="text-sm sm:text-base font-extrabold text-white">
+              {district.name} District — Distributor Zones Infographic
+            </h3>
+            <p className="text-[11px] text-slate-400">
+              High-Res PNG matching Mysuru / Hyderabad commercial pitch layout
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex bg-slate-950 rounded-xl p-0.5 border border-white/15">
+              <button
+                type="button"
+                onClick={() => setColorMode('poster')}
+                className={`px-2.5 py-1.5 rounded-lg font-bold cursor-pointer ${
+                  colorMode === 'poster' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300'
+                }`}
+              >
+                Zone Colors
+              </button>
+              <button
+                type="button"
+                onClick={() => setColorMode('status')}
+                className={`px-2.5 py-1.5 rounded-lg font-bold cursor-pointer ${
+                  colorMode === 'status' ? 'bg-sky-400 text-slate-950' : 'text-slate-300'
+                }`}
+              >
+                Live Status Colors
+              </button>
+            </div>
             <button
               onClick={downloadPng}
               className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold flex items-center gap-1.5 cursor-pointer"
@@ -490,7 +786,7 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, zones, onClo
               onClick={() => window.print()}
               className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-bold flex items-center gap-1.5 cursor-pointer"
             >
-              <Printer className="w-4 h-4" /> Print / PDF
+              <Printer className="w-4 h-4" /> Print
             </button>
             <button onClick={onClose} className="p-2 rounded-xl hover:bg-white/10 text-slate-300 cursor-pointer">
               <X className="w-4 h-4" />
@@ -498,66 +794,9 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, zones, onClo
           </div>
         </div>
 
-        {/* Crisp Light Infographic Card Preview (matching Mysuru & Hyderabad maps) */}
-        <div className="rounded-2xl overflow-hidden border border-slate-200 bg-slate-50 text-slate-900 shadow-xl">
-          <div className="bg-emerald-950 px-5 py-4 border-b-4 border-emerald-500 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <img src="./gazi-logo.jpg" alt="Gazi Logo" className="w-11 h-11 rounded-full border-2 border-emerald-400 object-cover bg-white" />
-              <div>
-                <div className="text-amber-300 font-extrabold tracking-wider uppercase text-[10px]">Gazi Talbina Private Limited</div>
-                <div className="text-base sm:text-lg font-black text-white">
-                  {district.name.toUpperCase()} DISTRICT — {zones.length} DISTRIBUTOR ZONES
-                </div>
-              </div>
-            </div>
-            <div className="text-right text-emerald-100">
-              <div>Total Pop: <b className="text-white">{formatIN(district.population)}</b></div>
-              <div>Avg / Zone: <b className="text-amber-300">{formatIN(avgPop)}</b></div>
-            </div>
-          </div>
-
-          <div className="p-4 space-y-2.5">
-            {zones.map((cz, i) => {
-              const badgeColor = ZONE_POSTER_PALETTE[i % ZONE_POSTER_PALETTE.length];
-              const m = STATUS_COLORS[cz.status];
-              return (
-                <div key={cz.zone.id} className="p-2.5 rounded-xl bg-white border border-slate-200 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 shadow-xs">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="font-mono font-bold px-2.5 py-1 rounded-lg text-white shrink-0" style={{ background: badgeColor }}>
-                      {cz.zone.id}
-                    </span>
-                    <div className="min-w-0">
-                      <div className="font-bold text-slate-900 truncate">{cz.zone.name}</div>
-                      <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full inline-block" style={{ background: m.hex }} />
-                        <span>
-                          {cz.zone.distributor ? `${cz.zone.distributor.firmName} (${cz.daysLeft}d left)` : 'AVAILABLE'} · By {cz.zone.managedBy}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="text-right shrink-0 ml-auto">
-                    <div className="font-bold text-slate-900">{formatIN(cz.zone.population)}</div>
-                    <div className="text-[11px] font-bold text-emerald-700">{cz.populationSharePct}% share</div>
-                  </div>
-                </div>
-              );
-            })}
-
-            {/* Stacked Share Bar */}
-            <div className="pt-2">
-              <div className="text-[11px] font-bold text-slate-600 mb-1.5">Zone-wise Population Share</div>
-              <div className="w-full h-3 rounded-full overflow-hidden flex bg-slate-200">
-                {zones.map((cz, i) => (
-                  <div
-                    key={cz.zone.id}
-                    style={{ width: `${Math.max(4, cz.populationSharePct)}%`, background: ZONE_POSTER_PALETTE[i % ZONE_POSTER_PALETTE.length] }}
-                    title={`${cz.zone.id}: ${cz.populationSharePct}%`}
-                  />
-                ))}
-              </div>
-            </div>
-          </div>
+        {/* Live High-Res Canvas Poster Preview */}
+        <div className="rounded-2xl overflow-hidden border border-white/20 bg-slate-100 shadow-2xl">
+          <canvas ref={canvasRef} className="w-full h-auto block" />
         </div>
       </div>
     </div>

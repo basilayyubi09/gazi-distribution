@@ -12,7 +12,7 @@ import type {
   ZoneStatus,
 } from '../types';
 import {
-  clipPolygonToBox,
+  computeDistrictVoronoiPolygons,
   computePolygonCentroid,
   formatIN,
   formatLakhs,
@@ -623,34 +623,38 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
         const zonesToRender =
           level === 'district' ? distZones : selectedZone ? [selectedZone] : distZones;
 
+        // Compute seamless organic Voronoi cells inside the real District GeoJSON ring
+        const voronoiPolyById = new Map<string, [number, number][]>();
+        if (selectedDistrictRing && selectedDistrictRing.length >= 4 && distZones.length > 0) {
+          const voronoiCells = computeDistrictVoronoiPolygons(
+            distZones.map((cz) => cz.zone),
+            selectedDistrictRing
+          );
+          distZones.forEach((cz, idx) => {
+            if (voronoiCells[idx] && voronoiCells[idx].length >= 4) {
+              voronoiPolyById.set(cz.zone.id, voronoiCells[idx]);
+            }
+          });
+        }
+
         const zoneFeatures = zonesToRender
-          .filter((cz) => cz.zone.polygon && cz.zone.polygon.length >= 4)
           .map((cz) => {
             const visible = filterStatus === 'all' || cz.status === filterStatus;
-            let poly = cz.zone.polygon!;
-            if (selectedDistrictRing && selectedDistrictRing.length >= 4 && poly.length <= 6) {
-              const xs = poly.map((p) => p[0]);
-              const ys = poly.map((p) => p[1]);
-              const clipped = clipPolygonToBox(selectedDistrictRing, [
-                Math.min(...xs),
-                Math.min(...ys),
-                Math.max(...xs),
-                Math.max(...ys),
-              ]);
-              if (clipped.length >= 4) poly = clipped;
-            }
+            const poly = voronoiPolyById.get(cz.zone.id) || cz.zone.polygon;
+            if (!poly || poly.length < 4) return null;
             return {
               type: 'Feature',
               geometry: { type: 'Polygon', coordinates: [poly] },
               properties: {
                 zoneId: cz.zone.id,
                 fillColor: STATUS_COLORS[cz.status].hex,
-                opacity: level === 'district' ? (visible ? 0.72 : 0.12) : 0.34,
+                opacity: level === 'district' ? (visible ? 0.76 : 0.14) : 0.36,
               },
               _centroid: computePolygonCentroid(poly),
               _cz: cz,
             };
-          });
+          })
+          .filter(Boolean) as Array<any>;
 
         if (zoneFeatures.length > 0) {
           map.addSource('zone-src', {
@@ -671,20 +675,51 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             },
           });
 
-          // Crisp white borders separating Zones just like the Mysuru reference map!
+          // Crisp white borders separating Zones just like the Mysuru & Hyderabad maps!
           map.addLayer({
             id: 'zone-line',
             type: 'line',
             source: 'zone-src',
             paint: {
               'line-color': '#ffffff',
-              'line-width': 2.8,
-              'line-opacity': 0.95,
+              'line-width': 3.0,
+              'line-opacity': 0.96,
             },
           });
         }
 
         if (level === 'district') {
+          // 0. Render clean Zone pill badge at each Zone polygon centroid (Mysuru/Hyderabad style!)
+          zoneFeatures.forEach((zf, zIdx) => {
+            const cz: ZoneComputed = zf._cz;
+            const [cx, cy] = zf._centroid as [number, number];
+            const zLabelEl = document.createElement('button');
+            const zoneNumMatch = cz.zone.id.match(/Z(\d+)$/i);
+            const zoneTitle = zoneNumMatch ? `ZONE ${Number(zoneNumMatch[1])}` : `ZONE ${zIdx + 1}`;
+            const m = STATUS_COLORS[cz.status];
+            zLabelEl.className = `rounded-full px-2.5 py-0.5 shadow-lg border border-white/80 transition-transform hover:scale-105 cursor-pointer flex items-center gap-1.5 ${
+              cz.status === 'red' ? 'pulse-red-dot' : ''
+            }`;
+            zLabelEl.style.background = 'rgba(2, 6, 23, 0.88)';
+            zLabelEl.style.backdropFilter = 'blur(4px)';
+            zLabelEl.innerHTML = `
+              <span style="width:7px;height:7px;border-radius:999px;background:${m.hex};flex-shrink:0;"></span>
+              <span style="font-size:10px;font-weight:900;color:#ffffff;letter-spacing:0.03em;">${zoneTitle}</span>
+              <span style="font-size:9.5px;font-weight:700;color:${cz.zone.distributor ? '#fde047' : '#7dd3fc'};">
+                ${cz.zone.distributor ? `${cz.daysLeft}d` : formatLakhs(cz.zone.population)}
+              </span>
+            `;
+            zLabelEl.onclick = (ev) => {
+              ev.stopPropagation();
+              callbacksRef.current.onSelectZone(cz.zone.id);
+            };
+            markersRef.current.push(
+              new maplibregl.Marker({ element: zLabelEl, anchor: 'bottom' })
+                .setLngLat([cx, cy])
+                .addTo(map)
+            );
+          });
+
           // 1. Collect ALL unique Cities in this district (from both Zones & District catalog)
           const cityZoneMap = new Map<string, ZoneComputed[]>();
           const allCitiesMap = new Map<string, CityGeo>();
@@ -698,35 +733,27 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             });
           });
 
-          // 2. Render EVERY City on the District map (City Name + Population + Zone/Distributor Status!)
+          // 2. Render EVERY City cleanly (compact pill: City Name + Population + status dot) so Zones & white borders stay crisp!
           Array.from(allCitiesMap.values()).forEach((city) => {
             const zonesForCity = cityZoneMap.get(city.id) || [];
             const primaryZone = zonesForCity[0];
             const isPicked = selectedBuilderCityIds.includes(city.id);
-            const stColor = primaryZone ? STATUS_COLORS[primaryZone.status].hex : '#64748b';
+            const stColor = primaryZone ? STATUS_COLORS[primaryZone.status].hex : '#94a3b8';
             const el = document.createElement('button');
 
-            el.className = `rounded-xl px-2.5 py-1.5 shadow-xl border-2 transition-transform hover:scale-105 cursor-pointer text-left ${
+            el.className = `rounded-lg px-2 py-0.5 shadow-md border transition-transform hover:scale-105 cursor-pointer text-center ${
               isPicked ? 'ring-2 ring-emerald-300 scale-105' : ''
-            } ${primaryZone?.status === 'red' ? 'pulse-red-dot' : ''}`;
-            el.style.background = isPicked ? 'rgba(6, 78, 59, 0.94)' : 'rgba(2, 6, 23, 0.86)';
-            el.style.backdropFilter = 'blur(8px)';
-            el.style.borderColor = isPicked ? '#34d399' : stColor;
-            el.style.maxWidth = '185px';
-
-            const zoneSubtitle = primaryZone
-              ? primaryZone.zone.distributor
-                ? `${primaryZone.zone.id.split('-').pop()} · ${primaryZone.zone.distributor.firmName.slice(0, 16)} (${primaryZone.daysLeft}d)`
-                : `${primaryZone.zone.id.split('-').pop()} · AVAILABLE`
-              : `${city.pincodes.length} Pins · Unzoned`;
+            }`;
+            el.style.background = isPicked ? 'rgba(6, 78, 59, 0.94)' : 'rgba(2, 6, 23, 0.72)';
+            el.style.borderColor = isPicked ? '#34d399' : 'rgba(255,255,255,0.4)';
 
             el.innerHTML = `
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:5px;">
-                <span style="font-size:11px;font-weight:800;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${isPicked ? '✓ ' : ''}${city.name}</span>
-                <span style="font-size:9.5px;font-weight:800;color:#34d399;flex-shrink:0;">${formatLakhs(city.population)}</span>
+              <div style="display:flex;align-items:center;justify-content:center;gap:4px;">
+                <span style="width:6px;height:6px;border-radius:999px;background:${stColor};flex-shrink:0;"></span>
+                <span style="font-size:10.5px;font-weight:800;color:#ffffff;white-space:nowrap;">${isPicked ? '✓ ' : ''}${city.name}</span>
               </div>
-              <div style="font-size:9.5px;font-weight:700;color:${primaryZone ? stColor : '#93c5fd'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px;">
-                ${zonesForCity.length > 1 ? `${zonesForCity.length} Zones` : zoneSubtitle}
+              <div style="font-size:9.5px;font-weight:700;color:#e2e8f0;line-height:1.1;">
+                ${formatIN(city.population)}
               </div>
             `;
 
@@ -740,7 +767,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             };
 
             markersRef.current.push(
-              new maplibregl.Marker({ element: el, anchor: 'center' })
+              new maplibregl.Marker({ element: el, anchor: 'top' })
                 .setLngLat([city.lng, city.lat])
                 .addTo(map)
             );
@@ -748,9 +775,9 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
 
           const bbox = selectedDistrict.bbox;
           if (bbox) {
-            map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding: pad, pitch: 34, duration: 900, maxZoom: 11.3 });
+            map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding: pad, pitch: 24, duration: 900, maxZoom: 11.4 });
           } else {
-            map.flyTo({ center: selectedDistrict.center, zoom: 9.2, pitch: 34, duration: 900 });
+            map.flyTo({ center: selectedDistrict.center, zoom: 9.2, pitch: 24, duration: 900 });
           }
           return;
         }

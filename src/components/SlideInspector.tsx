@@ -31,6 +31,7 @@ import {
   formatIN,
   formatLakhs,
   STATUS_COLORS,
+  ZONE_VISUAL_PALETTE,
 } from '../utils/zoneLogic';
 
 interface SlideInspectorProps {
@@ -187,22 +188,30 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
           </>
         )}
 
-        {/* ================= DISTRICT LEVEL ================= */}
+        {/* ================= DISTRICT LEVEL (Mysuru / Hyderabad Style Summary Table) ================= */}
         {level === 'district' && selectedDistrict && (
           <>
-            <div className="grid grid-cols-3 gap-2">
-              <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
-                <div className="text-slate-400">Population</div>
-                <div className="font-bold text-white mt-0.5">{formatLakhs(selectedDistrict.population)}</div>
+            {/* Top 2 Summary KPI Cards matching Mysuru/Hyderabad Poster */}
+            <div className="grid grid-cols-2 gap-2">
+              <div className="p-2.5 rounded-xl bg-emerald-950/60 border border-emerald-500/30">
+                <div className="text-[10px] uppercase tracking-wide text-emerald-300 font-semibold">
+                  Total Population ({selectedDistrict.name})
+                </div>
+                <div className="text-sm font-black text-white mt-0.5">
+                  {formatIN(selectedDistrict.population)}
+                </div>
               </div>
-              <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
-                <div className="text-slate-400">Area</div>
-                <div className="font-bold text-white mt-0.5">{formatIN(selectedDistrict.areaKm2)} km²</div>
-              </div>
-              <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
-                <div className="text-slate-400">Villages / Pins</div>
-                <div className="font-bold text-white mt-0.5">
-                  {formatIN(selectedDistrict.villagesCount)} / {selectedDistrict.pincodesCount}
+              <div className="p-2.5 rounded-xl bg-sky-950/50 border border-sky-500/30">
+                <div className="text-[10px] uppercase tracking-wide text-sky-300 font-semibold">
+                  Avg per Distributor
+                </div>
+                <div className="text-sm font-black text-white mt-0.5">
+                  {formatIN(
+                    Math.round(
+                      selectedDistrict.population /
+                        Math.max(1, districtZones.length || Math.round(selectedDistrict.population / 600000))
+                    )
+                  )}
                 </div>
               </div>
             </div>
@@ -210,16 +219,16 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
             {districtZones.length > 0 && (
               <button
                 onClick={() => onOpenPoster(selectedDistrict)}
-                className="w-full py-2.5 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 font-semibold flex items-center justify-center gap-2 transition"
+                className="w-full py-2.5 px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-200 font-bold flex items-center justify-center gap-2 transition cursor-pointer"
               >
-                <Sparkles className="w-4 h-4" />
-                Download Zone Infographic Poster
+                <Sparkles className="w-4 h-4 text-emerald-300" />
+                Open Mysuru-Style Map Poster (PNG)
               </button>
             )}
 
             {/* Simple - / + Zone Builder */}
             {canEdit && (
-              <div className="p-3 rounded-xl bg-emerald-950/40 border border-emerald-500/30 space-y-2.5">
+              <div className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-emerald-300">Divide District into Zones</span>
                   <span className="text-[11px] text-slate-300">
@@ -254,40 +263,108 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
               </div>
             )}
 
-            {/* Zone List inside District */}
+            {/* Zone Table: Zone | City/Taluka & Pop | Zone Total */}
             <div className="space-y-2">
-              <div className="font-semibold text-slate-300">
-                Distributor Zones ({districtZones.length})
+              <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-400 px-1">
+                <span>Zone</span>
+                <span>Cities & Population</span>
+                <span>Zone Total</span>
               </div>
+
               {districtZones.length === 0 ? (
                 <div className="p-4 rounded-xl bg-white/5 border border-white/10 text-slate-400 text-center">
-                  Plain District — No zones created yet. {canEdit ? 'Use the 5–7L builder above to divide into 3D zones.' : ''}
+                  Plain District — No zones created yet. {canEdit ? 'Tap Create Zones above or Tap Cities → Zone on map.' : ''}
                 </div>
               ) : (
-                districtZones.map((cz) => {
-                  const m = STATUS_COLORS[cz.status];
-                  return (
-                    <button
-                      key={cz.zone.id}
-                      onClick={() => onSelectZone(cz.zone.id)}
-                      className="w-full text-left p-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 space-y-1.5 transition"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono font-bold text-white">{cz.zone.id}</span>
-                        <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${m.badgeClass}`}>
-                          {cz.zone.distributor ? `${cz.daysLeft}d left` : 'AVAILABLE'}
-                        </span>
+                <div className="space-y-2">
+                  {districtZones.map((cz, zIdx) => {
+                    const m = STATUS_COLORS[cz.status];
+                    const zonePillColor = ZONE_VISUAL_PALETTE[zIdx % ZONE_VISUAL_PALETTE.length];
+                    return (
+                      <div
+                        key={cz.zone.id}
+                        className="rounded-xl bg-white/5 border border-white/10 overflow-hidden"
+                      >
+                        <div className="p-2.5 flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <button
+                                type="button"
+                                onClick={() => onSelectZone(cz.zone.id)}
+                                className="px-2 py-0.5 rounded-md text-[10.5px] font-black text-white shadow cursor-pointer hover:opacity-90"
+                                style={{ background: zonePillColor }}
+                              >
+                                ZONE {zIdx + 1}
+                              </button>
+                              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${m.badgeClass}`}>
+                                {cz.zone.distributor ? `${cz.daysLeft}d` : 'AVAILABLE'}
+                              </span>
+                            </div>
+
+                            {/* Individual Cities & their Population (clickable to open City -> Pincodes!) */}
+                            <div className="space-y-0.5">
+                              {cz.zone.cities.map((ct) => (
+                                <button
+                                  type="button"
+                                  key={ct.id}
+                                  onClick={() => onSelectCity(ct.id)}
+                                  className="w-full flex items-center justify-between gap-2 text-left py-0.5 px-1 rounded hover:bg-white/10 transition cursor-pointer"
+                                >
+                                  <span className="text-[11px] font-semibold text-slate-100 truncate underline decoration-white/25">
+                                    {ct.name}
+                                  </span>
+                                  <span className="text-[11px] font-mono text-slate-300 shrink-0">
+                                    {formatIN(ct.population)}
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          {/* Right Zone Total + Distributor */}
+                          <button
+                            type="button"
+                            onClick={() => onSelectZone(cz.zone.id)}
+                            className="text-right shrink-0 pl-2 border-l border-white/10 min-w-[82px] cursor-pointer hover:opacity-90"
+                          >
+                            <div className="text-xs font-black text-white">{formatIN(cz.zone.population)}</div>
+                            <div className="text-[10px] font-bold text-emerald-400">{cz.populationSharePct}%</div>
+                            <div className="text-[10px] text-slate-400 truncate max-w-[90px] mt-0.5">
+                              {cz.zone.distributor ? cz.zone.distributor.firmName : 'Tap Zone'}
+                            </div>
+                          </button>
+                        </div>
                       </div>
-                      <div className="font-semibold text-slate-100 truncate">
-                        {cz.zone.distributor ? cz.zone.distributor.firmName : cz.zone.name}
-                      </div>
-                      <div className="flex items-center justify-between text-[11px] text-slate-400">
-                        <span>{formatLakhs(cz.zone.population)} ({cz.populationSharePct}%) · {cz.zone.areaKm2} km²</span>
-                        <span className="text-slate-300">By {cz.zone.managedBy}</span>
-                      </div>
-                    </button>
-                  );
-                })
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Zone-wise Population Share Strip */}
+              {districtZones.length > 0 && (
+                <div className="p-2.5 rounded-xl bg-white/5 border border-white/10 space-y-1.5">
+                  <div className="text-[11px] font-bold text-slate-300">Zone-wise Population Share</div>
+                  <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
+                    {districtZones.map((cz, idx) => (
+                      <button
+                        type="button"
+                        key={cz.zone.id}
+                        onClick={() => onSelectZone(cz.zone.id)}
+                        className="rounded-lg p-1.5 text-center border border-white/10 bg-slate-900/80 hover:bg-slate-800 cursor-pointer"
+                      >
+                        <div
+                          className="text-[9.5px] font-black text-white rounded px-1 py-0.5"
+                          style={{ background: ZONE_VISUAL_PALETTE[idx % ZONE_VISUAL_PALETTE.length] }}
+                        >
+                          Z{idx + 1}
+                        </div>
+                        <div className="text-[11px] font-extrabold text-white mt-0.5">
+                          {cz.populationSharePct}%
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
               )}
             </div>
           </>

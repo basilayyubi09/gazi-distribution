@@ -46,6 +46,7 @@ interface DashboardViewProps {
   assignments: DistrictAssignment[];
   computedZones: ZoneComputed[];
   onJumpToZoneOnMap: (zone: ZoneComputed) => void;
+  onJumpToDistrictOnMap?: (district: DistrictRecord) => void;
   onOpenQuickAdd: () => void;
   onOpenDistributorModal: (zone: ZoneComputed, mode: 'appoint' | 'reorder') => void;
   onRemoveDistributor: (zoneId: string) => void;
@@ -69,6 +70,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   assignments,
   computedZones,
   onJumpToZoneOnMap,
+  onJumpToDistrictOnMap,
   onOpenQuickAdd,
   onOpenDistributorModal,
   onRemoveDistributor,
@@ -132,12 +134,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         if (statusFilter !== 'all' && cz.status !== statusFilter) return false;
         if (stateFilter && cz.zone.stateId !== stateFilter) return false;
         if (!q) return true;
+        const matchesCityPinVillage = cz.zone.cities.some(
+          (ct) =>
+            ct.name.toLowerCase().includes(q) ||
+            ct.pincodes.some(
+              (p) =>
+                p.code.toLowerCase().includes(q) ||
+                p.villages.some((v) => v.toLowerCase().includes(q))
+            )
+        );
         return (
+          matchesCityPinVillage ||
           cz.zone.id.toLowerCase().includes(q) ||
           cz.zone.name.toLowerCase().includes(q) ||
           cz.zone.districtName.toLowerCase().includes(q) ||
           cz.zone.stateName.toLowerCase().includes(q) ||
+          cz.zone.managedBy.toLowerCase().includes(q) ||
           (cz.zone.distributor?.firmName || '').toLowerCase().includes(q) ||
+          (cz.zone.distributor?.ownerName || '').toLowerCase().includes(q) ||
           (cz.zone.distributor?.phone || '').includes(q)
         );
       })
@@ -146,6 +160,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         return rank[a.status] - rank[b.status];
       });
   }, [computedZones, statusFilter, stateFilter, query, role, currentUserName]);
+
+  const catalogFallbackHits = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q || filteredZones.length > 0) return [];
+    const out: Array<{ district: DistrictRecord; cityName?: string; pincode?: string }> = [];
+    for (const d of districts) {
+      if (stateFilter && d.stateId !== stateFilter) continue;
+      for (const ct of d.cities) {
+        const pinHit = ct.pincodes.find(
+          (p) => p.code.includes(q) || p.villages.some((v) => v.toLowerCase().includes(q))
+        );
+        if (ct.name.toLowerCase().includes(q) || pinHit) {
+          out.push({ district: d, cityName: ct.name, pincode: pinHit?.code });
+          if (out.length >= 6) return out;
+        }
+      }
+      if (d.name.toLowerCase().includes(q)) {
+        out.push({ district: d });
+        if (out.length >= 6) return out;
+      }
+    }
+    return out;
+  }, [query, filteredZones.length, districts, stateFilter]);
 
   const assignStateDists = useMemo(
     () => districts.filter((d) => d.stateId === assignStateId),
@@ -254,7 +291,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <input
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search Zone ID, Distributor, City, District, or Phone..."
+                  placeholder="Search Pincode (e.g. 423203), City, Zone ID, Distributor, Owner, or Phone..."
                   className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-900 border border-white/15 text-white"
                 />
               </div>
@@ -289,6 +326,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         </div>
                         <div className="text-slate-400">
                           {cz.zone.districtName}, {cz.zone.stateName} · {formatLakhs(cz.zone.population)} · By <b className="text-slate-200">{cz.zone.managedBy}</b>
+                        </div>
+                        <div className="text-[11px] text-sky-300/90 truncate mt-0.5">
+                          Areas: {cz.zone.cities.map((ct) => `${ct.name} (${ct.pincodes.map((p) => p.code).join(', ')})`).join(' · ')}
                         </div>
                       </div>
                     </div>
@@ -348,6 +388,61 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 );
               })}
             </div>
+
+            {filteredZones.length === 0 && (
+              <div className="p-5 rounded-2xl border border-white/10 bg-slate-900/60 space-y-3 text-xs">
+                <div className="text-slate-300 font-semibold">
+                  No existing zone matched <span className="text-amber-300 font-mono">"{query}"</span>
+                  {statusFilter !== 'all' ? ` under filter "${STATUS_COLORS[statusFilter].short}"` : ''}.
+                </div>
+                {catalogFallbackHits.length > 0 ? (
+                  <div className="space-y-2">
+                    <div className="text-[11px] text-emerald-300 font-bold">
+                      Found in All-India Directory (Zones not created yet for this district — tap to open on Map or Create Zones):
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {catalogFallbackHits.map((hit, idx) => (
+                        <div key={`${hit.district.id}-${idx}`} className="p-3 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="font-bold text-white truncate">
+                              {hit.pincode ? `PIN ${hit.pincode} · ` : ''}
+                              {hit.cityName || hit.district.name}
+                            </div>
+                            <div className="text-[11px] text-slate-400">
+                              {hit.district.name}, {hit.district.stateName} · Pop: {formatLakhs(hit.district.population)}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {onJumpToDistrictOnMap && (
+                              <button
+                                type="button"
+                                onClick={() => onJumpToDistrictOnMap(hit.district)}
+                                className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold cursor-pointer"
+                              >
+                                Open Map
+                              </button>
+                            )}
+                            {canEdit && (
+                              <button
+                                type="button"
+                                onClick={() => onAutoSuggestZones(hit.district, 600000)}
+                                className="px-2.5 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-extrabold cursor-pointer"
+                              >
+                                Create Zones
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="text-slate-400">
+                    Tip: Check if a status/state filter is active above, or create zones for that district in Tab 2 first.
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 

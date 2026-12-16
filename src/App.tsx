@@ -269,6 +269,36 @@ export function App() {
           center: d.center,
         });
       }
+      if (hits.length < 14) {
+        for (const ct of d.cities) {
+          if (ct.name.toLowerCase().includes(q) && !hits.some((h) => h.cityId === ct.id)) {
+            hits.push({
+              type: 'city',
+              title: `${ct.name} (${d.name})`,
+              subtitle: `${d.stateName} · Pop: ${formatLakhs(ct.population)}`,
+              stateId: d.stateId,
+              districtId: d.id,
+              cityId: ct.id,
+              center: [ct.lng, ct.lat],
+            });
+          }
+          for (const pin of ct.pincodes) {
+            if (pin.code.includes(q) && !hits.some((h) => h.pincode === pin.code)) {
+              hits.push({
+                type: 'pincode',
+                title: `PIN ${pin.code} (${ct.name})`,
+                subtitle: `${d.name}, ${d.stateName} · ${pin.villageCount || pin.villages.length} villages`,
+                stateId: d.stateId,
+                districtId: d.id,
+                cityId: ct.id,
+                pincode: pin.code,
+                center: [pin.lng, pin.lat],
+              });
+            }
+          }
+          if (hits.length >= 14) break;
+        }
+      }
       if (hits.length >= 14) break;
     }
 
@@ -686,6 +716,10 @@ export function App() {
             setViewMode('map');
             handleSelectZone(cz.zone.id);
           }}
+          onJumpToDistrictOnMap={(d) => {
+            setViewMode('map');
+            handleSelectDistrict(d.id);
+          }}
           onOpenQuickAdd={() => setQuickAddOpen(true)}
           onOpenDistributorModal={(z, mode) => setDistModalState({ zone: z, mode })}
           onRemoveDistributor={handleRemoveDistributor}
@@ -819,18 +853,18 @@ export function App() {
                       if (hit.type === 'state') handleSelectState(hit.stateId);
                       else if (hit.type === 'district' && hit.districtId) handleSelectDistrict(hit.districtId);
                       else if (hit.type === 'zone' && hit.zoneId) handleSelectZone(hit.zoneId);
-                      else if (hit.type === 'city' && hit.zoneId && hit.cityId) {
+                      else if (hit.type === 'city' && hit.cityId) {
                         setStateId(hit.stateId);
                         setDistrictId(hit.districtId || null);
-                        setZoneId(hit.zoneId);
+                        setZoneId(hit.zoneId || null);
                         setCityId(hit.cityId);
                         setPincodeCode(null);
                         setLevel('city');
-                        setInspectorOpen(true);
-                      } else if (hit.type === 'pincode' && hit.zoneId && hit.cityId && hit.pincode) {
+                        setInspectorOpen(false);
+                      } else if (hit.type === 'pincode' && hit.cityId && hit.pincode) {
                         setStateId(hit.stateId);
                         setDistrictId(hit.districtId || null);
-                        setZoneId(hit.zoneId);
+                        setZoneId(hit.zoneId || null);
                         setCityId(hit.cityId);
                         setPincodeCode(hit.pincode);
                         setLevel('pincode');

@@ -42,7 +42,7 @@ interface IndiaMap3DProps {
   onSelectDistrict: (districtId: string) => void;
   onSelectZone: (zoneId: string) => void;
   onSelectCity: (cityId: string) => void;
-  onSelectPincode: (code: string) => void;
+  onSelectPincode: (code: string, parentCityId?: string) => void;
 }
 
 // Distinct vibrant state fill colors (inspired by the Mysuru reference infographic!)
@@ -154,6 +154,9 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
   const stateGeoCacheRef = useRef<Record<string, any>>({});
   const [mapReady, setMapReady] = useState(false);
 
+  const cityBuilderModeRef = useRef(cityBuilderMode);
+  cityBuilderModeRef.current = cityBuilderMode;
+
   const callbacksRef = useRef({
     onSelectState,
     onSelectDistrict,
@@ -264,41 +267,67 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
         }
       }
 
-      ['india-fill', 'state-labels-layer'].forEach((layer) => {
-        map.on('mousemove', layer, () => {
-          map.getCanvas().style.cursor = 'pointer';
-        });
-        map.on('mouseleave', layer, () => {
+      const clickableLayers = [
+        'pincode-dots',
+        'pincode-labels-layer',
+        'city-dots',
+        'city-labels-layer',
+        'zone-labels-layer',
+        'zone-fill',
+        'dist-labels-layer',
+        'dist-fill',
+        'state-labels-layer',
+        'india-fill',
+      ];
+
+      map.on('mousemove', (e) => {
+        const present = clickableLayers.filter((id) => Boolean(map.getLayer(id)));
+        if (present.length === 0) {
           map.getCanvas().style.cursor = '';
-        });
-        map.on('click', layer, (e) => {
-          const stId = e.features?.[0]?.properties?.stateId;
-          if (stId) callbacksRef.current.onSelectState(String(stId));
-        });
+          return;
+        }
+        const hits = map.queryRenderedFeatures(e.point, { layers: present });
+        map.getCanvas().style.cursor = hits.length > 0 ? 'pointer' : '';
       });
 
-      ['dist-fill', 'dist-labels-layer'].forEach((layer) => {
-        map.on('mousemove', layer, () => {
-          map.getCanvas().style.cursor = 'pointer';
-        });
-        map.on('mouseleave', layer, () => {
-          map.getCanvas().style.cursor = '';
-        });
-        map.on('click', layer, (e) => {
-          const dId = e.features?.[0]?.properties?.districtId;
-          if (dId) callbacksRef.current.onSelectDistrict(String(dId));
-        });
-      });
+      map.on('click', (e) => {
+        const present = clickableLayers.filter((id) => Boolean(map.getLayer(id)));
+        if (present.length === 0) return;
+        const hits = map.queryRenderedFeatures(e.point, { layers: present });
+        if (hits.length === 0) return;
 
-      map.on('click', 'zone-fill', (e) => {
-        const zId = e.features?.[0]?.properties?.zoneId;
-        if (zId) callbacksRef.current.onSelectZone(String(zId));
-      });
-      map.on('mousemove', 'zone-fill', () => {
-        map.getCanvas().style.cursor = 'pointer';
-      });
-      map.on('mouseleave', 'zone-fill', () => {
-        map.getCanvas().style.cursor = '';
+        // Pick highest-priority layer hit
+        for (const layerId of clickableLayers) {
+          const hit = hits.find((h) => h.layer.id === layerId);
+          if (!hit) continue;
+          const p = hit.properties || {};
+          if (layerId === 'pincode-dots' || layerId === 'pincode-labels-layer') {
+            if (p.pincode) callbacksRef.current.onSelectPincode(String(p.pincode), p.cityId ? String(p.cityId) : undefined);
+            return;
+          }
+          if (layerId === 'city-dots' || layerId === 'city-labels-layer') {
+            if (p.cityId) {
+              if (cityBuilderModeRef.current) {
+                callbacksRef.current.onToggleBuilderCity(String(p.cityId));
+              } else {
+                callbacksRef.current.onSelectCity(String(p.cityId));
+              }
+            }
+            return;
+          }
+          if (layerId === 'zone-labels-layer' || layerId === 'zone-fill') {
+            if (p.zoneId) callbacksRef.current.onSelectZone(String(p.zoneId));
+            return;
+          }
+          if (layerId === 'dist-labels-layer' || layerId === 'dist-fill') {
+            if (p.districtId) callbacksRef.current.onSelectDistrict(String(p.districtId));
+            return;
+          }
+          if (layerId === 'state-labels-layer' || layerId === 'india-fill') {
+            if (p.stateId) callbacksRef.current.onSelectState(String(p.stateId));
+            return;
+          }
+        }
       });
 
       setMapReady(true);
@@ -346,11 +375,28 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
         'dist-labels-layer',
         'zone-fill',
         'zone-line',
+        'zone-labels-layer',
+        'city-dots',
+        'city-labels-layer',
+        'pincode-dots',
+        'pincode-labels-layer',
+        'village-dots',
+        'village-labels-layer',
       ];
       layerIds.forEach((id) => {
         if (map.getLayer(id)) map.removeLayer(id);
       });
-      ['india-src', 'state-labels-src', 'dist-src', 'dist-labels-src', 'zone-src'].forEach((id) => {
+      [
+        'india-src',
+        'state-labels-src',
+        'dist-src',
+        'dist-labels-src',
+        'zone-src',
+        'zone-labels-src',
+        'city-src',
+        'pincode-src',
+        'village-src',
+      ].forEach((id) => {
         if (map.getSource(id)) map.removeSource(id);
       });
 
@@ -694,38 +740,47 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
         }
 
         if (level === 'district') {
-          // 0. Render clean Zone pill badge at each Zone polygon centroid (Name + Pop + Area km² + Days)
-          zoneFeatures.forEach((zf, zIdx) => {
-            const cz: ZoneComputed = zf._cz;
-            const [cx, cy] = zf._centroid as [number, number];
-            const zLabelEl = document.createElement('button');
-            const zoneNumMatch = cz.zone.id.match(/Z(\d+)$/i);
-            const zoneTitle = zoneNumMatch ? `ZONE ${Number(zoneNumMatch[1])}` : `ZONE ${zIdx + 1}`;
-            const m = STATUS_COLORS[cz.status];
-            zLabelEl.className = `rounded-full px-2.5 py-0.5 shadow-lg border border-white/80 transition-transform hover:scale-105 cursor-pointer flex items-center gap-1.5 ${
-              cz.status === 'red' ? 'pulse-red-dot' : ''
-            }`;
-            zLabelEl.style.background = 'rgba(2, 6, 23, 0.9)';
-            zLabelEl.style.backdropFilter = 'blur(4px)';
-            zLabelEl.innerHTML = `
-              <span style="width:7px;height:7px;border-radius:999px;background:${m.hex};flex-shrink:0;"></span>
-              <span style="font-size:10px;font-weight:900;color:#ffffff;letter-spacing:0.03em;">${zoneTitle}</span>
-              <span style="font-size:9.5px;font-weight:700;color:${cz.zone.distributor ? '#fde047' : '#7dd3fc'};">
-                ${cz.zone.distributor ? `${cz.daysLeft}d · ` : ''}${formatLakhs(cz.zone.population)} · ${formatIN(cz.zone.areaKm2)}km²
-              </span>
-            `;
-            zLabelEl.onclick = (ev) => {
-              ev.stopPropagation();
-              callbacksRef.current.onSelectZone(cz.zone.id);
-            };
-            markersRef.current.push(
-              new maplibregl.Marker({ element: zLabelEl, anchor: 'bottom' })
-                .setLngLat([cx, cy])
-                .addTo(map)
-            );
-          });
+          // 0. Native Haloed Zone Labels (just like State & District appearance!)
+          if (zoneFeatures.length > 0) {
+            const zoneLabelFeatures = zoneFeatures.map((zf, zIdx) => {
+              const cz: ZoneComputed = zf._cz;
+              const [cx, cy] = zf._centroid as [number, number];
+              const zoneNumMatch = cz.zone.id.match(/Z(\d+)$/i);
+              const zoneTitle = zoneNumMatch ? `ZONE ${Number(zoneNumMatch[1])}` : `ZONE ${zIdx + 1}`;
+              return {
+                type: 'Feature',
+                geometry: { type: 'Point', coordinates: [cx, cy] },
+                properties: {
+                  zoneId: cz.zone.id,
+                  label: `${zoneTitle}${cz.zone.distributor ? ` (${cz.daysLeft}d)` : ' · OPEN'}\n${formatLakhs(cz.zone.population)} · ${formatIN(cz.zone.areaKm2)} km²`,
+                },
+              };
+            });
 
-          // 1. Collect ALL unique Cities in this district (from both Zones & District catalog)
+            map.addSource('zone-labels-src', {
+              type: 'geojson',
+              data: { type: 'FeatureCollection', features: zoneLabelFeatures as any },
+            });
+            map.addLayer({
+              id: 'zone-labels-layer',
+              type: 'symbol',
+              source: 'zone-labels-src',
+              layout: {
+                'text-field': ['get', 'label'],
+                'text-size': 11.5,
+                'text-font': ['Open Sans Semibold'],
+                'text-allow-overlap': true,
+                'text-padding': 4,
+              },
+              paint: {
+                'text-color': '#fef08a',
+                'text-halo-color': 'rgba(2, 6, 23, 0.96)',
+                'text-halo-width': 2.2,
+              },
+            });
+          }
+
+          // 1. Collect ALL unique Cities & Pincodes in this District
           const cityZoneMap = new Map<string, ZoneComputed[]>();
           const allCitiesMap = new Map<string, CityGeo>();
           selectedDistrict.cities.forEach((c) => allCitiesMap.set(c.id, c));
@@ -738,115 +793,193 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             });
           });
 
-          // 2. Render EVERY City (Name + Pop + Area km²) AND EVERY Pincode right on the District map!
+          const cityPointFeatures: any[] = [];
+          const pinPointFeatures: any[] = [];
           const seenPincodes = new Set<string>();
+
           Array.from(allCitiesMap.values()).forEach((city) => {
             const zonesForCity = cityZoneMap.get(city.id) || [];
             const primaryZone = zonesForCity[0];
             const isPicked = selectedBuilderCityIds.includes(city.id);
-            const stColor = primaryZone ? STATUS_COLORS[primaryZone.status].hex : '#94a3b8';
-            const el = document.createElement('button');
+            const dotColor = isPicked
+              ? '#10b981'
+              : primaryZone
+                ? STATUS_COLORS[primaryZone.status].hex
+                : '#ffffff';
 
-            el.className = `rounded-lg px-2 py-0.5 shadow-md border transition-transform hover:scale-105 cursor-pointer text-center ${
-              isPicked ? 'ring-2 ring-emerald-300 scale-105' : ''
-            }`;
-            el.style.background = isPicked ? 'rgba(6, 78, 59, 0.94)' : 'rgba(2, 6, 23, 0.78)';
-            el.style.borderColor = isPicked ? '#34d399' : 'rgba(255,255,255,0.45)';
+            cityPointFeatures.push({
+              type: 'Feature',
+              geometry: { type: 'Point', coordinates: [city.lng, city.lat] },
+              properties: {
+                cityId: city.id,
+                dotColor,
+                strokeColor: isPicked ? '#a7f3d0' : '#020617',
+                radius: isPicked ? 8 : 5.5,
+                label: `${isPicked ? '✓ ' : ''}${city.name}\n${formatLakhs(city.population)} · ${formatIN(city.areaKm2)} km²`,
+              },
+            });
 
-            el.innerHTML = `
-              <div style="display:flex;align-items:center;justify-content:center;gap:4px;">
-                <span style="width:6px;height:6px;border-radius:999px;background:${stColor};flex-shrink:0;"></span>
-                <span style="font-size:10.5px;font-weight:800;color:#ffffff;white-space:nowrap;">${isPicked ? '✓ ' : ''}${city.name}</span>
-              </div>
-              <div style="font-size:9px;font-weight:700;color:#e2e8f0;line-height:1.15;">
-                ${formatIN(city.population)} · ${formatIN(city.areaKm2)} km²
-              </div>
-            `;
-
-            el.onclick = (ev) => {
-              ev.stopPropagation();
-              if (cityBuilderMode) {
-                callbacksRef.current.onToggleBuilderCity(city.id);
-              } else {
-                callbacksRef.current.onSelectCity(city.id);
-              }
-            };
-
-            markersRef.current.push(
-              new maplibregl.Marker({ element: el, anchor: 'bottom' })
-                .setLngLat([city.lng, city.lat])
-                .addTo(map)
-            );
-
-            // Plot every Pincode of this City on the District map as clickable PIN badges
             city.pincodes.forEach((pin, pIdx) => {
               if (seenPincodes.has(pin.code)) return;
               seenPincodes.add(pin.code);
-              const needsOffset = Math.hypot(pin.lng - city.lng, pin.lat - city.lat) < 0.012;
+              const needsOffset = Math.hypot(pin.lng - city.lng, pin.lat - city.lat) < 0.014;
               const angle = (pIdx / Math.max(1, city.pincodes.length)) * Math.PI * 2 + 0.4;
-              const pLng = needsOffset ? city.lng + Math.cos(angle) * 0.024 : pin.lng;
-              const pLat = needsOffset ? city.lat - 0.014 + Math.sin(angle) * 0.016 : pin.lat;
+              const pLng = needsOffset ? city.lng + Math.cos(angle) * 0.028 : pin.lng;
+              const pLat = needsOffset ? city.lat - 0.015 + Math.sin(angle) * 0.018 : pin.lat;
 
-              const pinEl = document.createElement('button');
-              pinEl.className = 'rounded-md px-1.5 py-0.5 shadow border border-sky-300/70 bg-sky-950/90 hover:bg-sky-500 hover:text-slate-950 text-sky-200 transition-transform hover:scale-105 cursor-pointer';
-              pinEl.style.fontSize = '9px';
-              pinEl.style.fontWeight = '800';
-              pinEl.style.fontFamily = 'monospace';
-              pinEl.textContent = `${pin.code}`;
-              pinEl.title = `${city.name} · PIN ${pin.code} (~${pin.villageCount || pin.villages.length} villages)`;
-              pinEl.onclick = (ev) => {
-                ev.stopPropagation();
-                callbacksRef.current.onSelectCity(city.id);
-                setTimeout(() => callbacksRef.current.onSelectPincode(pin.code), 20);
-              };
-              markersRef.current.push(
-                new maplibregl.Marker({ element: pinEl, anchor: 'top' })
-                  .setLngLat([pLng, pLat])
-                  .addTo(map)
-              );
+              pinPointFeatures.push({
+                type: 'Feature',
+                geometry: { type: 'Point', coordinates: [pLng, pLat] },
+                properties: {
+                  cityId: city.id,
+                  pincode: pin.code,
+                  label: `${pin.code}`,
+                },
+              });
             });
           });
 
+          // 2. Native City Dots + Haloed Text Labels (matching State & District styling!)
+          if (cityPointFeatures.length > 0) {
+            map.addSource('city-src', {
+              type: 'geojson',
+              data: { type: 'FeatureCollection', features: cityPointFeatures },
+            });
+            map.addLayer({
+              id: 'city-dots',
+              type: 'circle',
+              source: 'city-src',
+              paint: {
+                'circle-radius': ['get', 'radius'],
+                'circle-color': ['get', 'dotColor'],
+                'circle-stroke-color': ['get', 'strokeColor'],
+                'circle-stroke-width': 2,
+              },
+            });
+            map.addLayer({
+              id: 'city-labels-layer',
+              type: 'symbol',
+              source: 'city-src',
+              layout: {
+                'text-field': ['get', 'label'],
+                'text-size': 11,
+                'text-font': ['Open Sans Semibold'],
+                'text-offset': [0, 1.35],
+                'text-anchor': 'top',
+                'text-allow-overlap': false,
+                'text-padding': 4,
+              },
+              paint: {
+                'text-color': '#ffffff',
+                'text-halo-color': 'rgba(2, 6, 23, 0.95)',
+                'text-halo-width': 2,
+              },
+            });
+          }
+
+          // 3. Native Pincode Dots + Haloed Labels (clickable straight into Pincode Villages!)
+          if (pinPointFeatures.length > 0) {
+            map.addSource('pincode-src', {
+              type: 'geojson',
+              data: { type: 'FeatureCollection', features: pinPointFeatures },
+            });
+            map.addLayer({
+              id: 'pincode-dots',
+              type: 'circle',
+              source: 'pincode-src',
+              paint: {
+                'circle-radius': 3.5,
+                'circle-color': '#38bdf8',
+                'circle-stroke-color': '#020617',
+                'circle-stroke-width': 1.2,
+              },
+            });
+            map.addLayer({
+              id: 'pincode-labels-layer',
+              type: 'symbol',
+              source: 'pincode-src',
+              layout: {
+                'text-field': ['get', 'label'],
+                'text-size': 9.5,
+                'text-font': ['Open Sans Semibold'],
+                'text-offset': [0, -1.0],
+                'text-anchor': 'bottom',
+                'text-allow-overlap': false,
+                'text-padding': 2,
+              },
+              paint: {
+                'text-color': '#7dd3fc',
+                'text-halo-color': 'rgba(2, 6, 23, 0.95)',
+                'text-halo-width': 1.6,
+              },
+            });
+          }
+
           const bbox = selectedDistrict.bbox;
           if (bbox) {
-            map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding: pad, pitch: 22, duration: 900, maxZoom: 11.4 });
+            map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding: pad, pitch: 20, duration: 900, maxZoom: 11.4 });
           } else {
-            map.flyTo({ center: selectedDistrict.center, zoom: 9.2, pitch: 22, duration: 900 });
+            map.flyTo({ center: selectedDistrict.center, zoom: 9.2, pitch: 20, duration: 900 });
           }
           return;
         }
 
-        // LEVEL 4: ZONE -> SHOW ONLY CITIES IN THAT ZONE
+        // LEVEL 4: ZONE -> SHOW ONLY CITIES IN THAT ZONE (Native haloed style like State & District!)
         if (level === 'zone' && selectedZone) {
-          selectedZone.zone.cities.forEach((city) => {
-            const cEl = document.createElement('button');
+          const zCities = selectedZone.zone.cities.map((city) => {
             const totalVillages = city.pincodes.reduce((s, p) => s + (p.villageCount || p.villages.length), 0);
-            cEl.className = 'text-left rounded-2xl px-3 py-2 shadow-2xl border-2 border-emerald-400 bg-slate-950/92 hover:scale-105 transition cursor-pointer';
-            cEl.innerHTML = `
-              <div style="font-size:12.5px;font-weight:800;color:#fff;">${city.name}</div>
-              <div style="font-size:10.5px;color:#34d399;font-weight:700;margin-top:2px;">
-                ${city.pincodes.length} Pincodes · ~${totalVillages} Villages
-              </div>
-              <div style="font-size:10px;color:#cbd5e1;margin-top:1px;">
-                Pop: ${formatLakhs(city.population)} · ${city.areaKm2} km²
-              </div>
-            `;
-            cEl.onclick = (ev) => {
-              ev.stopPropagation();
-              callbacksRef.current.onSelectCity(city.id);
+            return {
+              type: 'Feature',
+              geometry: { type: 'Point', coordinates: [city.lng, city.lat] },
+              properties: {
+                cityId: city.id,
+                dotColor: STATUS_COLORS[selectedZone.status].hex,
+                strokeColor: '#ffffff',
+                radius: 6.5,
+                label: `${city.name}\n${formatLakhs(city.population)} · ${city.areaKm2} km²\n${city.pincodes.length} Pins · ~${totalVillages} Villages`,
+              },
             };
-            markersRef.current.push(
-              new maplibregl.Marker({ element: cEl, anchor: 'center' })
-                .setLngLat([city.lng, city.lat])
-                .addTo(map)
-            );
+          });
+          map.addSource('city-src', {
+            type: 'geojson',
+            data: { type: 'FeatureCollection', features: zCities as any },
+          });
+          map.addLayer({
+            id: 'city-dots',
+            type: 'circle',
+            source: 'city-src',
+            paint: {
+              'circle-radius': ['get', 'radius'],
+              'circle-color': ['get', 'dotColor'],
+              'circle-stroke-color': ['get', 'strokeColor'],
+              'circle-stroke-width': 2,
+            },
+          });
+          map.addLayer({
+            id: 'city-labels-layer',
+            type: 'symbol',
+            source: 'city-src',
+            layout: {
+              'text-field': ['get', 'label'],
+              'text-size': 11.5,
+              'text-font': ['Open Sans Semibold'],
+              'text-offset': [0, 1.4],
+              'text-anchor': 'top',
+              'text-allow-overlap': true,
+              'text-padding': 4,
+            },
+            paint: {
+              'text-color': '#ffffff',
+              'text-halo-color': 'rgba(2, 6, 23, 0.96)',
+              'text-halo-width': 2,
+            },
           });
 
-          map.flyTo({ center: selectedZone.zone.center, zoom: 10.1, pitch: 40, duration: 900 });
+          map.flyTo({ center: selectedZone.zone.center, zoom: 10.1, pitch: 28, duration: 900 });
           return;
         }
 
-        // LEVEL 5: CITY -> SHOW CITY'S ZONE(S) (DISTRIBUTOR + VALIDITY + COLORS) AND ITS PINCODES TOGETHER!
+        // LEVEL 5: CITY -> SHOW CITY + COVERING ZONE(S) + ITS PINCODES (Native MapLibre style!)
         if (level === 'city' && selectedCity) {
           const cityZones = distZones.filter(
             (cz) =>
@@ -854,101 +987,237 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
               cz.zone.cities.some((c) => c.id === selectedCity.id || c.name.toLowerCase() === selectedCity.name.toLowerCase())
           );
 
-          cityZones.forEach((cz, idx) => {
-            const zEl = document.createElement('button');
-            const m = STATUS_COLORS[cz.status];
-            zEl.className = `rounded-2xl px-3 py-2 shadow-2xl border-2 text-left cursor-pointer hover:scale-105 transition ${
-              cz.status === 'red' ? 'pulse-red-dot' : ''
-            }`;
-            zEl.style.background = 'rgba(2, 6, 23, 0.92)';
-            zEl.style.borderColor = m.hex;
-            zEl.innerHTML = `
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                <span style="font-family:monospace;font-size:11px;font-weight:900;color:#fff;">${cz.zone.id}</span>
-                <span style="font-size:10px;font-weight:800;padding:1px 7px;border-radius:999px;background:${m.hex};color:${cz.status==='red'?'#fff':'#06110e'};">
-                  ${cz.zone.distributor ? `${cz.daysLeft}d left` : 'AVAILABLE'}
-                </span>
-              </div>
-              <div style="font-size:11.5px;font-weight:800;color:#fff;margin-top:2px;">
-                ${cz.zone.distributor ? cz.zone.distributor.firmName : cz.zone.name}
-              </div>
-              <div style="font-size:10px;color:#34d399;font-weight:700;margin-top:1px;">
-                ${formatLakhs(cz.zone.population)} · ${formatIN(cz.zone.areaKm2)} km² · By ${cz.zone.managedBy}
-              </div>
-              <div style="font-size:9.5px;color:#cbd5e1;margin-top:1px;">
-                ${cz.zone.distributor ? `${formatIN(cz.zone.activeOrder?.packets || 0)} pkts` : `Target ${formatIN(cz.zone.targetPackets)} pkts`}
-              </div>
-            `;
-            zEl.onclick = (ev) => {
-              ev.stopPropagation();
-              callbacksRef.current.onSelectZone(cz.zone.id);
-            };
-            const offsetLat = selectedCity.lat + 0.03 + idx * 0.025;
-            markersRef.current.push(
-              new maplibregl.Marker({ element: zEl, anchor: 'bottom' })
-                .setLngLat([selectedCity.lng, offsetLat])
-                .addTo(map)
-            );
+          // City center label + covering Zone label
+          const cityCenterFeats: any[] = [
+            {
+              type: 'Feature',
+              geometry: { type: 'Point', coordinates: [selectedCity.lng, selectedCity.lat] },
+              properties: {
+                cityId: selectedCity.id,
+                dotColor: cityZones[0] ? STATUS_COLORS[cityZones[0].status].hex : '#38bdf8',
+                strokeColor: '#ffffff',
+                radius: 7.5,
+                label: `${selectedCity.name}\n${formatIN(selectedCity.population)} · ${formatIN(selectedCity.areaKm2)} km²`,
+              },
+            },
+          ];
+          map.addSource('city-src', {
+            type: 'geojson',
+            data: { type: 'FeatureCollection', features: cityCenterFeats },
+          });
+          map.addLayer({
+            id: 'city-dots',
+            type: 'circle',
+            source: 'city-src',
+            paint: {
+              'circle-radius': ['get', 'radius'],
+              'circle-color': ['get', 'dotColor'],
+              'circle-stroke-color': ['get', 'strokeColor'],
+              'circle-stroke-width': 2.5,
+            },
+          });
+          map.addLayer({
+            id: 'city-labels-layer',
+            type: 'symbol',
+            source: 'city-src',
+            layout: {
+              'text-field': ['get', 'label'],
+              'text-size': 12.5,
+              'text-font': ['Open Sans Semibold'],
+              'text-offset': [0, 1.4],
+              'text-anchor': 'top',
+              'text-allow-overlap': true,
+            },
+            paint: {
+              'text-color': '#ffffff',
+              'text-halo-color': 'rgba(2, 6, 23, 0.96)',
+              'text-halo-width': 2.2,
+            },
           });
 
-          selectedCity.pincodes.forEach((pin, pIdx) => {
-            const pEl = document.createElement('button');
+          if (cityZones.length > 0) {
+            const zLabels = cityZones.map((cz, idx) => ({
+              type: 'Feature',
+              geometry: { type: 'Point', coordinates: [selectedCity.lng, selectedCity.lat + 0.032 + idx * 0.024] },
+              properties: {
+                zoneId: cz.zone.id,
+                label: `${cz.zone.name} (${cz.zone.distributor ? `${cz.zone.distributor.firmName} · ${cz.daysLeft}d` : 'AVAILABLE'})\nBy ${cz.zone.managedBy} · ${formatLakhs(cz.zone.population)} · ${formatIN(cz.zone.areaKm2)} km²`,
+              },
+            }));
+            map.addSource('zone-labels-src', {
+              type: 'geojson',
+              data: { type: 'FeatureCollection', features: zLabels as any },
+            });
+            map.addLayer({
+              id: 'zone-labels-layer',
+              type: 'symbol',
+              source: 'zone-labels-src',
+              layout: {
+                'text-field': ['get', 'label'],
+                'text-size': 11,
+                'text-font': ['Open Sans Semibold'],
+                'text-allow-overlap': true,
+              },
+              paint: {
+                'text-color': '#fef08a',
+                'text-halo-color': 'rgba(2, 6, 23, 0.96)',
+                'text-halo-width': 2,
+              },
+            });
+          }
+
+          const cityPinFeats = selectedCity.pincodes.map((pin, pIdx) => {
             const vCount = pin.villageCount || pin.villages.length;
-            const tooClose = selectedCity.pincodes.slice(0, pIdx).some((o) => Math.hypot(o.lng - pin.lng, o.lat - pin.lat) < 0.008);
+            const tooClose = selectedCity.pincodes.slice(0, pIdx).some((o) => Math.hypot(o.lng - pin.lng, o.lat - pin.lat) < 0.01);
             const pAngle = (pIdx / Math.max(1, selectedCity.pincodes.length)) * Math.PI * 2;
-            const pLng = tooClose ? pin.lng + Math.cos(pAngle) * 0.022 : pin.lng;
-            const pLat = tooClose ? pin.lat + Math.sin(pAngle) * 0.016 : pin.lat;
-
-            pEl.className = 'text-left rounded-2xl px-3 py-2 shadow-2xl border-2 border-sky-400 bg-slate-950/92 hover:scale-105 transition cursor-pointer';
-            pEl.innerHTML = `
-              <div style="font-family:monospace;font-size:13px;font-weight:900;color:#38bdf8;">PIN ${pin.code}</div>
-              <div style="font-size:10.5px;color:#fde047;font-weight:700;margin-top:1px;">~${vCount} Villages</div>
-              <div style="font-size:10px;color:#cbd5e1;margin-top:1px;">${pin.villages.slice(0, 2).join(', ')}</div>
-            `;
-            pEl.onclick = (ev) => {
-              ev.stopPropagation();
-              callbacksRef.current.onSelectPincode(pin.code);
+            const pLng = tooClose ? pin.lng + Math.cos(pAngle) * 0.026 : pin.lng;
+            const pLat = tooClose ? pin.lat - 0.012 + Math.sin(pAngle) * 0.018 : pin.lat;
+            return {
+              type: 'Feature',
+              geometry: { type: 'Point', coordinates: [pLng, pLat] },
+              properties: {
+                cityId: selectedCity.id,
+                pincode: pin.code,
+                label: `PIN ${pin.code}\n~${vCount} Villages`,
+              },
             };
-            markersRef.current.push(
-              new maplibregl.Marker({ element: pEl, anchor: 'top' })
-                .setLngLat([pLng, pLat])
-                .addTo(map)
-            );
           });
+          if (cityPinFeats.length > 0) {
+            map.addSource('pincode-src', {
+              type: 'geojson',
+              data: { type: 'FeatureCollection', features: cityPinFeats as any },
+            });
+            map.addLayer({
+              id: 'pincode-dots',
+              type: 'circle',
+              source: 'pincode-src',
+              paint: {
+                'circle-radius': 5,
+                'circle-color': '#38bdf8',
+                'circle-stroke-color': '#ffffff',
+                'circle-stroke-width': 1.8,
+              },
+            });
+            map.addLayer({
+              id: 'pincode-labels-layer',
+              type: 'symbol',
+              source: 'pincode-src',
+              layout: {
+                'text-field': ['get', 'label'],
+                'text-size': 11,
+                'text-font': ['Open Sans Semibold'],
+                'text-offset': [0, 1.3],
+                'text-anchor': 'top',
+                'text-allow-overlap': true,
+              },
+              paint: {
+                'text-color': '#7dd3fc',
+                'text-halo-color': 'rgba(2, 6, 23, 0.95)',
+                'text-halo-width': 1.8,
+              },
+            });
+          }
 
-          map.flyTo({ center: [selectedCity.lng, selectedCity.lat], zoom: 11.4, pitch: 44, duration: 900 });
+          map.flyTo({ center: [selectedCity.lng, selectedCity.lat], zoom: 11.4, pitch: 30, duration: 900 });
           return;
         }
 
-        // LEVEL 6: PINCODE -> SHOW ONLY THAT PINCODE & ITS VILLAGES
+        // LEVEL 6: PINCODE -> SHOW ONLY THAT PINCODE & ITS VILLAGES (Native MapLibre style!)
         if (level === 'pincode' && selectedPincode) {
-          const centerEl = document.createElement('div');
-          centerEl.className = 'rounded-2xl px-3 py-1.5 shadow-2xl border-2 border-sky-400 bg-slate-950/95 text-center';
-          centerEl.innerHTML = `
-            <div style="font-family:monospace;font-size:13px;font-weight:900;color:#38bdf8;">PIN ${selectedPincode.code}</div>
-            <div style="font-size:10.5px;color:#fff;font-weight:700;">${selectedCity?.name || ''} · ${selectedPincode.villages.length} Villages</div>
-          `;
-          markersRef.current.push(
-            new maplibregl.Marker({ element: centerEl, anchor: 'center' })
-              .setLngLat([selectedPincode.lng, selectedPincode.lat])
-              .addTo(map)
-          );
+          map.addSource('pincode-src', {
+            type: 'geojson',
+            data: {
+              type: 'FeatureCollection',
+              features: [
+                {
+                  type: 'Feature',
+                  geometry: { type: 'Point', coordinates: [selectedPincode.lng, selectedPincode.lat] },
+                  properties: {
+                    cityId: selectedCity?.id || '',
+                    pincode: selectedPincode.code,
+                    label: `PIN ${selectedPincode.code}\n${selectedCity?.name || ''} · ${selectedPincode.villages.length} Villages`,
+                  },
+                },
+              ] as any,
+            },
+          });
+          map.addLayer({
+            id: 'pincode-dots',
+            type: 'circle',
+            source: 'pincode-src',
+            paint: {
+              'circle-radius': 7,
+              'circle-color': '#38bdf8',
+              'circle-stroke-color': '#ffffff',
+              'circle-stroke-width': 2.2,
+            },
+          });
+          map.addLayer({
+            id: 'pincode-labels-layer',
+            type: 'symbol',
+            source: 'pincode-src',
+            layout: {
+              'text-field': ['get', 'label'],
+              'text-size': 12.5,
+              'text-font': ['Open Sans Semibold'],
+              'text-offset': [0, -1.4],
+              'text-anchor': 'bottom',
+              'text-allow-overlap': true,
+            },
+            paint: {
+              'text-color': '#7dd3fc',
+              'text-halo-color': 'rgba(2, 6, 23, 0.96)',
+              'text-halo-width': 2,
+            },
+          });
 
-          selectedPincode.villages.forEach((vName, idx) => {
+          const vFeatures = selectedPincode.villages.map((vName, idx) => {
             const angle = (idx / Math.max(1, selectedPincode.villages.length)) * Math.PI * 2;
             const vLng = selectedPincode.lng + Math.cos(angle) * 0.022;
             const vLat = selectedPincode.lat + Math.sin(angle) * 0.018;
-            const vEl = document.createElement('div');
-            vEl.className = 'px-2.5 py-1 rounded-xl text-[11px] font-bold bg-amber-400 text-slate-950 shadow-xl border border-white';
-            vEl.textContent = vName;
-            markersRef.current.push(
-              new maplibregl.Marker({ element: vEl, anchor: 'center' })
-                .setLngLat([vLng, vLat])
-                .addTo(map)
-            );
+            return {
+              type: 'Feature',
+              geometry: { type: 'Point', coordinates: [vLng, vLat] },
+              properties: { label: vName },
+            };
           });
+          if (vFeatures.length > 0) {
+            map.addSource('village-src', {
+              type: 'geojson',
+              data: { type: 'FeatureCollection', features: vFeatures as any },
+            });
+            map.addLayer({
+              id: 'village-dots',
+              type: 'circle',
+              source: 'village-src',
+              paint: {
+                'circle-radius': 4.5,
+                'circle-color': '#facc15',
+                'circle-stroke-color': '#020617',
+                'circle-stroke-width': 1.5,
+              },
+            });
+            map.addLayer({
+              id: 'village-labels-layer',
+              type: 'symbol',
+              source: 'village-src',
+              layout: {
+                'text-field': ['get', 'label'],
+                'text-size': 11,
+                'text-font': ['Open Sans Semibold'],
+                'text-offset': [0, 1.2],
+                'text-anchor': 'top',
+                'text-allow-overlap': true,
+              },
+              paint: {
+                'text-color': '#fef08a',
+                'text-halo-color': 'rgba(2, 6, 23, 0.95)',
+                'text-halo-width': 1.8,
+              },
+            });
+          }
 
-          map.flyTo({ center: [selectedPincode.lng, selectedPincode.lat], zoom: 12.6, pitch: 46, duration: 900 });
+          map.flyTo({ center: [selectedPincode.lng, selectedPincode.lat], zoom: 12.6, pitch: 34, duration: 900 });
         }
       }
     };

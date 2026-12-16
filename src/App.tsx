@@ -353,7 +353,8 @@ export function App() {
     setInspectorOpen(false);
   };
 
-  const handleSelectPincode = (code: string) => {
+  const handleSelectPincode = (code: string, parentCityId?: string) => {
+    if (parentCityId) setCityId(parentCityId);
     setPincodeCode(code);
     setLevel('pincode');
     setInspectorOpen(false);

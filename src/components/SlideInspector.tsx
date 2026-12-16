@@ -86,8 +86,12 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
   return (
     <aside
       aria-label="Territory Inspector"
-      className="fixed z-20 right-3 left-3 bottom-20 md:left-auto md:top-20 md:bottom-6 md:w-[390px] hud-glass rounded-2xl flex flex-col max-h-[62vh] md:max-h-none overflow-hidden transition-all"
+      className="fixed z-30 right-0 left-0 bottom-0 md:left-auto md:right-3 md:top-20 md:bottom-6 md:w-[390px] hud-glass rounded-t-3xl md:rounded-2xl flex flex-col max-h-[70vh] md:max-h-none overflow-hidden transition-all"
     >
+      {/* Mobile Drag Handle */}
+      <div className="md:hidden flex justify-center pt-2 pb-0.5">
+        <span className="w-10 h-1 rounded-full bg-white/25" />
+      </div>
       {/* Header */}
       <div className="px-4 py-3 border-b border-white/10 flex items-start justify-between gap-3">
         <div className="min-w-0">

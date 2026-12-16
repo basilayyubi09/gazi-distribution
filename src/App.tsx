@@ -657,26 +657,28 @@ export function App() {
       )}
 
       {/* FLOATING HUD 1: TOP BAR (Brand + 3D Map/Dashboard Switcher + Search) */}
-      <header className="fixed top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2.5 pointer-events-none">
+      <header className="fixed top-2.5 left-2.5 right-2.5 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
         {/* Left: Brand & Mode Switcher */}
-        <div className="pointer-events-auto flex items-center gap-1.5 hud-glass rounded-2xl px-2 py-1.5">
-          <button
-            onClick={() => setDrawerOpen(true)}
-            aria-label="Open Command Center Menu"
-            className="relative p-2 rounded-xl hover:bg-white/10 text-white transition cursor-pointer"
-          >
-            <Menu className="w-4 h-4" />
-            {summaryCounts.red > 0 && (
-              <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-red-500 pulse-red-dot" />
-            )}
-          </button>
-          <button onClick={() => { setViewMode('map'); handleResetIndia(); }} className="flex items-center gap-2 pr-1 cursor-pointer">
-            <img src="./gazi-logo.jpg" alt="Gazi Talbina" className="w-7 h-7 rounded-full object-cover border border-emerald-500/40" />
-          </button>
-          <div className="flex items-center bg-slate-950/70 rounded-xl p-0.5 border border-white/10 text-xs">
+        <div className="pointer-events-auto flex items-center gap-1.5 hud-glass rounded-2xl px-1.5 py-1 flex-1 sm:flex-initial justify-between sm:justify-start">
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() => setDrawerOpen(true)}
+              aria-label="Open Command Center Menu"
+              className="relative p-2 rounded-xl hover:bg-white/10 text-white transition cursor-pointer"
+            >
+              <Menu className="w-4 h-4" />
+              {summaryCounts.red > 0 && (
+                <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-red-500 pulse-red-dot" />
+              )}
+            </button>
+            <button onClick={() => { setViewMode('map'); handleResetIndia(); }} className="flex items-center gap-2 pr-1 cursor-pointer">
+              <img src="./gazi-logo.jpg" alt="Gazi Talbina" className="w-7 h-7 rounded-full object-cover border border-emerald-500/40" />
+            </button>
+          </div>
+          <div className="flex items-center bg-slate-950/70 rounded-xl p-0.5 border border-white/10 text-[11px] sm:text-xs">
             <button
               onClick={() => setViewMode('map')}
-              className={`px-2.5 py-1.5 rounded-lg font-bold flex items-center gap-1.5 cursor-pointer transition ${
+              className={`px-2.5 py-1.5 rounded-lg font-bold flex items-center gap-1 cursor-pointer transition ${
                 viewMode === 'map' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'
               }`}
             >
@@ -685,19 +687,29 @@ export function App() {
             </button>
             <button
               onClick={() => setViewMode('dashboard')}
-              className={`px-2.5 py-1.5 rounded-lg font-bold flex items-center gap-1.5 cursor-pointer transition ${
+              className={`px-2.5 py-1.5 rounded-lg font-bold flex items-center gap-1 cursor-pointer transition ${
                 viewMode === 'dashboard' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'
               }`}
             >
               <LayoutDashboard className="w-3.5 h-3.5" />
-              <span>Dashboard & Entry</span>
+              <span>Dashboard</span>
             </button>
           </div>
+          <button
+            onClick={() => {
+              setCurrentUser(null);
+              saveSessionUser(null);
+            }}
+            aria-label="Sign out"
+            className="sm:hidden p-2 rounded-xl hover:bg-white/10 text-slate-300 cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
         </div>
 
         {/* Center: Spotlight Search & Clickable Breadcrumb (Shown on 3D Map) */}
         {viewMode === 'map' && (
-          <div className="pointer-events-auto flex-1 max-w-xl min-w-[230px] space-y-1.5">
+          <div className="pointer-events-auto w-full sm:flex-1 sm:max-w-xl sm:min-w-[230px] space-y-1.5 order-3 sm:order-2">
           <div className="relative">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
             <input
@@ -807,8 +819,8 @@ export function App() {
         </div>
         )}
 
-        {/* Right: Role Pill + My Zones + Sign Out */}
-        <div className="pointer-events-auto flex items-center gap-2 hud-glass rounded-2xl px-3 py-1.5 text-xs">
+        {/* Right: Role Pill + My Zones + Sign Out (Desktop) */}
+        <div className="hidden sm:flex pointer-events-auto items-center gap-2 hud-glass rounded-2xl px-3 py-1.5 text-xs order-2 sm:order-3">
           {currentUser.role === 'telecaller' && (
             <button
               onClick={() => setMyAssignedOnly((v) => !v)}
@@ -841,8 +853,8 @@ export function App() {
       {/* FLOATING HUD 2: BOTTOM-LEFT STATUS DOCK (Only on 3D Map) */}
       {viewMode === 'map' && (
       <>
-      <div className="fixed bottom-4 left-3 z-20 flex flex-wrap items-center gap-1.5 max-w-[calc(100vw-80px)]">
-        <div className="hud-glass rounded-2xl p-1.5 flex flex-wrap items-center gap-1 text-xs">
+      <div className="fixed bottom-3 left-2.5 right-14 sm:right-auto z-20 flex items-center gap-1.5 overflow-x-auto thin-scroll">
+        <div className="hud-glass rounded-2xl p-1 sm:p-1.5 flex items-center gap-1 text-xs shrink-0">
           {(['green', 'orange', 'red', 'available', 'plain'] as ZoneStatus[]).map((k) => {
             const m = STATUS_COLORS[k];
             const active = filterStatus === k;

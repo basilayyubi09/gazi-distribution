@@ -159,7 +159,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   );
 
   return (
-    <div className="w-full h-full overflow-y-auto thin-scroll bg-slate-950 pt-20 pb-10 px-3 sm:px-6">
+    <div className="w-full h-full overflow-y-auto thin-scroll bg-slate-950 pt-24 sm:pt-20 pb-12 px-3 sm:px-6">
       <div className="max-w-7xl mx-auto space-y-5">
         {/* Top Action & Summary Header */}
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -302,8 +302,60 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </select>
             </div>
 
-            {/* Clean Responsive Table */}
-            <div className="rounded-2xl border border-white/10 bg-slate-900/60 overflow-hidden">
+            {/* Mobile Native Stacked Cards */}
+            <div className="md:hidden space-y-2.5">
+              {filteredZones.map((cz) => {
+                const m = STATUS_COLORS[cz.status];
+                return (
+                  <div key={cz.zone.id} className="p-3.5 rounded-2xl border border-white/10 bg-slate-900/80 space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-bold text-emerald-400">{cz.zone.id}</span>
+                      <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${m.badgeClass}`}>
+                        {cz.zone.distributor ? `${cz.daysLeft}d left` : 'AVAILABLE'}
+                      </span>
+                    </div>
+                    <div>
+                      <div className="font-bold text-white">{cz.zone.name}</div>
+                      <div className="text-[11px] text-slate-400">{cz.zone.districtName}, {cz.zone.stateName} · {formatLakhs(cz.zone.population)}</div>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between">
+                      <div className="min-w-0">
+                        <div className="font-bold text-white truncate">{cz.zone.distributor ? cz.zone.distributor.firmName : 'Vacant Zone'}</div>
+                        <div className="text-[11px] text-slate-400">By {cz.zone.managedBy}</div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="font-bold text-white">{formatIN(cz.zone.activeOrder?.packets || cz.zone.targetPackets)} pkts</div>
+                        <div className="text-[11px] text-slate-400">{cz.zone.activeOrder?.endDate || 'MOQ'}</div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button onClick={() => onJumpToZoneOnMap(cz)} className="flex-1 py-2 rounded-xl bg-white/10 text-white font-bold flex items-center justify-center gap-1">
+                        <MapPin className="w-3.5 h-3.5 text-emerald-400" /> Map
+                      </button>
+                      <a
+                        href={cz.zone.distributor ? buildWhatsAppRenewalUrl(cz.zone, cz.daysLeft) : buildWhatsAppPitchUrl(cz.zone)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex-1 py-2 rounded-xl bg-emerald-500/15 text-emerald-300 font-bold flex items-center justify-center gap-1"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
+                      </a>
+                      {canEdit && (
+                        <button
+                          onClick={() => onOpenDistributorModal(cz, cz.zone.distributor ? 'reorder' : 'appoint')}
+                          className="flex-1 py-2 rounded-xl bg-emerald-500 text-slate-950 font-extrabold"
+                        >
+                          {cz.zone.distributor ? 'Reorder' : 'Appoint'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Responsive Table */}
+            <div className="hidden md:block rounded-2xl border border-white/10 bg-slate-900/60 overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-white/5 text-slate-300 border-b border-white/10">

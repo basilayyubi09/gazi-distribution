@@ -678,31 +678,32 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
 
         if (level === 'district') {
           if (zoneFeatures.length === 0) {
-            // Plain District (not yet divided into zones): NEVER show empty! Plot Cities + District Info directly on map
+            // Plain District: Plot clickable Cities with Population & Pincodes + District Header
             const dInfo = document.createElement('div');
-            dInfo.className = 'rounded-2xl px-3.5 py-2 shadow-2xl border border-white/40 bg-slate-950/90 text-center pointer-events-none';
+            dInfo.className = 'rounded-2xl px-3 py-1.5 shadow-2xl border border-white/40 bg-slate-950/90 text-center pointer-events-none';
             dInfo.innerHTML = `
-              <div style="font-size:13px;font-weight:800;color:#fff;">${selectedDistrict.name} District</div>
-              <div style="font-size:11px;color:#34d399;font-weight:700;margin-top:2px;">
-                ${formatLakhs(selectedDistrict.population)} · ${formatIN(selectedDistrict.areaKm2)} km²
-              </div>
-              <div style="font-size:10px;color:#cbd5e1;margin-top:1px;">
-                ${selectedDistrict.citiesCount} Cities · ${selectedDistrict.pincodesCount} Pincodes · ${formatIN(selectedDistrict.villagesCount)} Villages
+              <div style="font-size:12px;font-weight:800;color:#fff;">${selectedDistrict.name} · ${formatLakhs(selectedDistrict.population)}</div>
+              <div style="font-size:9.5px;color:#34d399;font-weight:700;">
+                ${selectedDistrict.citiesCount} Cities · ${selectedDistrict.pincodesCount} Pins · ${formatIN(selectedDistrict.villagesCount)} Villages
               </div>
             `;
             markersRef.current.push(
-              new maplibregl.Marker({ element: dInfo, anchor: 'center' })
-                .setLngLat(selectedDistrict.center)
+              new maplibregl.Marker({ element: dInfo, anchor: 'bottom' })
+                .setLngLat([selectedDistrict.center[0], selectedDistrict.center[1] + 0.04])
                 .addTo(map)
             );
 
             selectedDistrict.cities.forEach((city) => {
-              const cEl = document.createElement('div');
-              cEl.className = 'rounded-xl px-2.5 py-1 shadow-lg border border-sky-400/60 bg-slate-900/90 text-left';
+              const cEl = document.createElement('button');
+              cEl.className = 'rounded-xl px-2.5 py-1 shadow-lg border border-sky-400/70 bg-slate-950/90 hover:scale-105 transition cursor-pointer text-left';
               cEl.innerHTML = `
-                <div style="font-size:11px;font-weight:700;color:#fff;">${city.name}</div>
-                <div style="font-size:9.5px;color:#38bdf8;">${city.pincodes.length} Pins · ${formatLakhs(city.population)}</div>
+                <div style="font-size:10.5px;font-weight:800;color:#fff;">${city.name}</div>
+                <div style="font-size:9.5px;color:#38bdf8;font-weight:700;">Pop: ${formatLakhs(city.population)} · ${city.pincodes.length} Pins</div>
               `;
+              cEl.onclick = (ev) => {
+                ev.stopPropagation();
+                callbacksRef.current.onSelectCity(city.id);
+              };
               markersRef.current.push(
                 new maplibregl.Marker({ element: cEl, anchor: 'center' })
                   .setLngLat([city.lng, city.lat])
@@ -716,17 +717,40 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
               const el = document.createElement('button');
               const m = STATUS_COLORS[cz.status];
               const shortId = cz.zone.id.split('-').pop() || cz.zone.id;
-              const shortCity = cz.zone.cities[0]?.name?.split(' ')[0] || `${cz.zone.cities.length}C`;
-              el.className = `rounded-full px-2.5 py-1 shadow-xl border border-white/80 transition-transform hover:scale-110 cursor-pointer flex items-center gap-1.5 ${
+              const citiesLine = cz.zone.cities
+                .slice(0, 2)
+                .map((c) => `${c.name.split(' ')[0]} (${formatLakhs(c.population)})`)
+                .join(' + ');
+
+              el.className = `rounded-xl px-2.5 py-1.5 shadow-xl border transition-transform hover:scale-105 cursor-pointer text-left ${
                 cz.status === 'red' ? 'pulse-red-dot' : ''
               }`;
-              el.style.background = 'rgba(2, 6, 23, 0.88)';
+              el.style.background = 'rgba(2, 6, 23, 0.80)';
+              el.style.backdropFilter = 'blur(8px)';
+              el.style.borderColor = m.hex;
+              el.style.maxWidth = '182px';
               el.innerHTML = `
-                <span style="width:7px;height:7px;border-radius:999px;background:${m.hex};flex-shrink:0;"></span>
-                <span style="font-family:monospace;font-size:10.5px;font-weight:800;color:#fff;">${shortId}</span>
-                <span style="font-size:10px;font-weight:700;color:${cz.zone.distributor ? m.hex : '#38bdf8'};">
-                  ${cz.zone.distributor ? `${cz.daysLeft}d` : shortCity}
-                </span>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                  <span style="font-family:monospace;font-size:10px;font-weight:800;color:#fff;">${shortId}</span>
+                  <span style="font-size:9.5px;font-weight:800;padding:1px 6px;border-radius:999px;background:${m.hex};color:${cz.status==='red'?'#fff':'#06110e'};">
+                    ${cz.zone.distributor ? `${cz.daysLeft}d left` : 'AVAILABLE'}
+                  </span>
+                </div>
+                ${cz.zone.distributor ? `
+                  <div style="font-size:10.5px;font-weight:800;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;">
+                    ${cz.zone.distributor.firmName}
+                  </div>
+                  <div style="font-size:9.5px;color:#34d399;font-weight:700;">
+                    ${formatIN(cz.zone.activeOrder?.packets || 0)} pkts · By ${cz.zone.managedBy.split(' ')[0]}
+                  </div>
+                ` : `
+                  <div style="font-size:10px;color:#cbd5e1;font-weight:700;margin-top:2px;">
+                    By ${cz.zone.managedBy.split(' ')[0]} · ${formatLakhs(cz.zone.population)}
+                  </div>
+                `}
+                <div style="font-size:9.5px;color:#93c5fd;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px;">
+                  ${citiesLine}
+                </div>
               `;
               el.onclick = (ev) => {
                 ev.stopPropagation();

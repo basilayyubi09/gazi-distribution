@@ -159,8 +159,11 @@ export function App() {
   const selectedDistrict = useMemo(() => districts.find((d) => d.id === districtId) || null, [districts, districtId]);
   const selectedZone = useMemo(() => computedZones.find((c) => c.zone.id === zoneId) || null, [computedZones, zoneId]);
   const selectedCity: CityGeo | null = useMemo(
-    () => selectedZone?.zone.cities.find((c) => c.id === cityId) || null,
-    [selectedZone, cityId]
+    () =>
+      selectedZone?.zone.cities.find((c) => c.id === cityId) ||
+      selectedDistrict?.cities.find((c) => c.id === cityId) ||
+      null,
+    [selectedZone, selectedDistrict, cityId]
   );
   const selectedPincode: PincodeGeo | null = useMemo(
     () => selectedCity?.pincodes.find((p) => p.code === pincodeCode) || null,
@@ -321,7 +324,7 @@ export function App() {
       setLevel('city');
     } else if (level === 'city') {
       setCityId(null);
-      setLevel('zone');
+      setLevel(zoneId ? 'zone' : 'district');
     } else if (level === 'zone') {
       setZoneId(null);
       setLevel('district');
@@ -888,6 +891,41 @@ export function App() {
           <span className="hud-glass rounded-full px-3 py-1.5 text-[11px] font-bold text-emerald-300 truncate max-w-[210px]">
             {selectedPincode?.code || selectedCity?.name || selectedZone?.zone.id || selectedDistrict?.name || selectedState?.name}
           </span>
+        </div>
+      )}
+
+      {/* COMPACT ZONE DISTRIBUTOR BANNER WHEN INSIDE A ZONE (Never blocks map!) */}
+      {level === 'zone' && selectedZone && !inspectorOpen && (
+        <div className="fixed bottom-16 left-2.5 right-14 sm:right-auto sm:max-w-lg z-20 hud-glass rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs border border-white/15">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="font-mono font-bold text-white">{selectedZone.zone.id}</span>
+              <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${STATUS_COLORS[selectedZone.status].badgeClass}`}>
+                {selectedZone.zone.distributor ? `${selectedZone.daysLeft}d left` : 'AVAILABLE'}
+              </span>
+            </div>
+            <div className="font-bold text-white truncate mt-0.5">
+              {selectedZone.zone.distributor
+                ? `${selectedZone.zone.distributor.firmName} · ${formatIN(selectedZone.zone.activeOrder?.packets || 0)} pkts`
+                : `${selectedZone.zone.name} (Vacant)`}
+            </div>
+            <div className="text-[11px] text-slate-300">
+              Managed By: <b>{selectedZone.zone.managedBy}</b> · Pop: {formatLakhs(selectedZone.zone.population)}
+            </div>
+          </div>
+          {(currentUser.role === 'super_admin' || currentUser.role === 'admin') && (
+            <button
+              onClick={() =>
+                setDistModalState({
+                  zone: selectedZone,
+                  mode: selectedZone.zone.distributor ? 'reorder' : 'appoint',
+                })
+              }
+              className="px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold shrink-0 cursor-pointer"
+            >
+              {selectedZone.zone.distributor ? 'Reorder' : 'Appoint'}
+            </button>
+          )}
         </div>
       )}
 

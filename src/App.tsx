@@ -1,0 +1,931 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  ChevronRight,
+  Compass,
+  Flame,
+  Layers,
+  LogOut,
+  Menu,
+  Search,
+  Sparkles,
+  UserCheck,
+} from 'lucide-react';
+import { IndiaMap3D } from './components/IndiaMap3D';
+import { SlideInspector } from './components/SlideInspector';
+import { AdminDrawer } from './components/AdminDrawer';
+import { DistributorModal, LoginGate, PosterModal } from './components/Modals';
+import {
+  getSavedSessionUser,
+  getSheetsApiUrl,
+  loadLocalDb,
+  pushToGoogleSheets,
+  saveLocalDb,
+  saveSessionUser,
+  syncFromGoogleSheets,
+} from './services/sheetsApi';
+import type { AppDbState } from './services/sheetsApi';
+import type {
+  CityGeo,
+  DistrictRecord,
+  MapLevel,
+  MapTheme,
+  PincodeGeo,
+  SearchHit,
+  StateRecord,
+  UserAccount,
+  ZoneComputed,
+  ZoneRecord,
+  ZoneStatus,
+} from './types';
+import {
+  autoSuggestZonesForDistrict,
+  computeZoneMetrics,
+  detectDeviceLabel,
+  formatIN,
+  formatLakhs,
+  getOrCreateDeviceId,
+  STATUS_COLORS,
+} from './utils/zoneLogic';
+
+interface CatalogData {
+  india: {
+    name: string;
+    areaKm2: number;
+    population: number;
+    statesCount: number;
+    utsCount: number;
+    districtsCount: number;
+  };
+  states: StateRecord[];
+  districts: DistrictRecord[];
+}
+
+export function App() {
+  const [catalog, setCatalog] = useState<CatalogData | null>(null);
+  const [db, setDb] = useState<AppDbState>(() => loadLocalDb());
+  const [currentUser, setCurrentUser] = useState<UserAccount | null>(() => getSavedSessionUser());
+  const [deviceId] = useState(() => getOrCreateDeviceId());
+  const [deviceLabel] = useState(() => detectDeviceLabel());
+
+  // Map & Navigation state
+  const [theme, setTheme] = useState<MapTheme>('satellite');
+  const [level, setLevel] = useState<MapLevel>('india');
+  const [stateId, setStateId] = useState<string | null>(null);
+  const [districtId, setDistrictId] = useState<string | null>(null);
+  const [zoneId, setZoneId] = useState<string | null>(null);
+  const [cityId, setCityId] = useState<string | null>(null);
+  const [pincodeCode, setPincodeCode] = useState<string | null>(null);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+
+  // Filters & Modes
+  const [filterStatus, setFilterStatus] = useState<ZoneStatus | 'all'>('all');
+  const [whitespaceMode, setWhitespaceMode] = useState(false);
+  const [myAssignedOnly, setMyAssignedOnly] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [toast, setToast] = useState<string | null>(null);
+
+  // Modals
+  const [distModalState, setDistModalState] = useState<{ zone: ZoneComputed; mode: 'appoint' | 'reorder' } | null>(null);
+  const [posterDistrict, setPosterDistrict] = useState<DistrictRecord | null>(null);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 3200);
+  };
+
+  // Load All-India Catalog JSON
+  useEffect(() => {
+    fetch('./data/india-catalog.json')
+      .then((r) => r.json())
+      .then((data: CatalogData) => setCatalog(data))
+      .catch((err) => console.error('Failed to load india-catalog.json', err));
+
+    const url = getSheetsApiUrl();
+    if (url) {
+      syncFromGoogleSheets(url).then((res) => {
+        if (res.ok) {
+          setDb((prev) => {
+            const next: AppDbState = {
+              users: res.users?.length ? res.users : prev.users,
+              devices: res.devices?.length ? res.devices : prev.devices,
+              assignments: res.assignments?.length ? res.assignments : prev.assignments,
+              zones: res.zones?.length ? res.zones : prev.zones,
+            };
+            saveLocalDb(next);
+            return next;
+          });
+        }
+      });
+    }
+  }, []);
+
+  // Re-verify device approval continuously if devices list updates
+  const isDeviceStillApproved = useMemo(() => {
+    if (!currentUser) return false;
+    const match = db.devices.find((d) => d.deviceId === deviceId && d.userId === currentUser.id);
+    return match?.status === 'approved';
+  }, [currentUser, db.devices, deviceId]);
+
+  const districts = catalog?.districts || [];
+  const states = catalog?.states || [];
+
+  // Computed Zone Metrics across India
+  const computedZones = useMemo(() => {
+    const distPopMap = new Map(districts.map((d) => [d.id, d.population]));
+    return db.zones.map((z) => computeZoneMetrics(z, distPopMap.get(z.districtId) || z.population));
+  }, [db.zones, districts]);
+
+  // Live Status Counts for Bottom-Left Summary Dock
+  const summaryCounts = useMemo(() => {
+    const zonedDistrictIds = new Set(db.zones.map((z) => z.districtId));
+    return {
+      green: computedZones.filter((c) => c.status === 'green').length,
+      orange: computedZones.filter((c) => c.status === 'orange').length,
+      red: computedZones.filter((c) => c.status === 'red').length,
+      available: computedZones.filter((c) => c.status === 'available').length,
+      plain: Math.max(0, districts.length - zonedDistrictIds.size),
+    };
+  }, [computedZones, db.zones, districts.length]);
+
+  const selectedState = useMemo(() => states.find((s) => s.id === stateId) || null, [states, stateId]);
+  const selectedDistrict = useMemo(() => districts.find((d) => d.id === districtId) || null, [districts, districtId]);
+  const selectedZone = useMemo(() => computedZones.find((c) => c.zone.id === zoneId) || null, [computedZones, zoneId]);
+  const selectedCity: CityGeo | null = useMemo(
+    () => selectedZone?.zone.cities.find((c) => c.id === cityId) || null,
+    [selectedZone, cityId]
+  );
+  const selectedPincode: PincodeGeo | null = useMemo(
+    () => selectedCity?.pincodes.find((p) => p.code === pincodeCode) || null,
+    [selectedCity, pincodeCode]
+  );
+
+  const stateDistricts = useMemo(
+    () => districts.filter((d) => d.stateId === stateId),
+    [districts, stateId]
+  );
+
+  const districtZones = useMemo(
+    () => computedZones.filter((c) => c.zone.districtId === districtId),
+    [computedZones, districtId]
+  );
+
+  const assignedTelecaller = useMemo(() => {
+    if (!selectedDistrict) return 'Unassigned';
+    return db.assignments.find((a) => a.districtId === selectedDistrict.id)?.telecallerName || 'Unassigned';
+  }, [selectedDistrict, db.assignments]);
+
+  // Global Instant Search across States, 737 Districts, Zones, Cities & Pincodes
+  const searchResults: SearchHit[] = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    const hits: SearchHit[] = [];
+
+    for (const cz of computedZones) {
+      if (
+        cz.zone.id.toLowerCase().includes(q) ||
+        cz.zone.name.toLowerCase().includes(q) ||
+        cz.zone.distributor?.firmName.toLowerCase().includes(q)
+      ) {
+        hits.push({
+          type: 'zone',
+          title: `${cz.zone.id} · ${cz.zone.distributor?.firmName || cz.zone.name}`,
+          subtitle: `${cz.zone.districtName}, ${cz.zone.stateId} · By ${cz.zone.managedBy}`,
+          stateId: cz.zone.stateId,
+          districtId: cz.zone.districtId,
+          zoneId: cz.zone.id,
+          status: cz.status,
+          center: cz.zone.center,
+        });
+      }
+      for (const ct of cz.zone.cities) {
+        if (ct.name.toLowerCase().includes(q)) {
+          hits.push({
+            type: 'city',
+            title: `${ct.name} (City) → ${cz.zone.id}`,
+            subtitle: `${cz.zone.districtName}, ${cz.zone.stateName}`,
+            stateId: cz.zone.stateId,
+            districtId: cz.zone.districtId,
+            zoneId: cz.zone.id,
+            cityId: ct.id,
+            status: cz.status,
+            center: [ct.lng, ct.lat],
+          });
+        }
+        for (const pin of ct.pincodes) {
+          if (pin.code.includes(q)) {
+            hits.push({
+              type: 'pincode',
+              title: `PIN ${pin.code} (${ct.name}) → ${cz.zone.id}`,
+              subtitle: `${cz.zone.distributor?.firmName || 'Available'} · ${pin.villageCount || pin.villages.length} villages`,
+              stateId: cz.zone.stateId,
+              districtId: cz.zone.districtId,
+              zoneId: cz.zone.id,
+              cityId: ct.id,
+              pincode: pin.code,
+              status: cz.status,
+              center: [pin.lng, pin.lat],
+            });
+          }
+        }
+      }
+    }
+
+    for (const s of states) {
+      if (s.name.toLowerCase().includes(q)) {
+        hits.push({
+          type: 'state',
+          title: `${s.name} (${s.type})`,
+          subtitle: `Pop: ${formatLakhs(s.population)} · ${s.districtsCount} Districts`,
+          stateId: s.id,
+          center: s.center,
+        });
+      }
+    }
+
+    for (const d of districts) {
+      if (d.name.toLowerCase().includes(q)) {
+        hits.push({
+          type: 'district',
+          title: `${d.name} District`,
+          subtitle: `${d.stateName} · Pop: ${formatLakhs(d.population)}`,
+          stateId: d.stateId,
+          districtId: d.id,
+          center: d.center,
+        });
+      }
+      if (hits.length >= 14) break;
+    }
+
+    return hits.slice(0, 10);
+  }, [searchQuery, computedZones, states, districts]);
+
+  // Navigation Handlers
+  const handleSelectState = (id: string) => {
+    setStateId(id);
+    setDistrictId(null);
+    setZoneId(null);
+    setCityId(null);
+    setPincodeCode(null);
+    setLevel('state');
+    setInspectorOpen(true);
+  };
+
+  const handleSelectDistrict = (id: string) => {
+    const d = districts.find((x) => x.id === id);
+    if (!d) return;
+    setStateId(d.stateId);
+    setDistrictId(d.id);
+    setZoneId(null);
+    setCityId(null);
+    setPincodeCode(null);
+    setLevel('district');
+    setInspectorOpen(true);
+  };
+
+  const handleSelectZone = (id: string) => {
+    const z = db.zones.find((x) => x.id === id);
+    if (!z) return;
+    setStateId(z.stateId);
+    setDistrictId(z.districtId);
+    setZoneId(z.id);
+    setCityId(null);
+    setPincodeCode(null);
+    setLevel('zone');
+    setInspectorOpen(true);
+  };
+
+  const handleSelectCity = (id: string) => {
+    setCityId(id);
+    setPincodeCode(null);
+    setLevel('city');
+    setInspectorOpen(true);
+  };
+
+  const handleSelectPincode = (code: string) => {
+    setPincodeCode(code);
+    setLevel('pincode');
+    setInspectorOpen(true);
+  };
+
+  const handleBack = () => {
+    if (level === 'pincode') {
+      setPincodeCode(null);
+      setLevel('city');
+    } else if (level === 'city') {
+      setCityId(null);
+      setLevel('zone');
+    } else if (level === 'zone') {
+      setZoneId(null);
+      setLevel('district');
+    } else if (level === 'district') {
+      setDistrictId(null);
+      setLevel('state');
+    } else if (level === 'state') {
+      setStateId(null);
+      setLevel('india');
+      setInspectorOpen(false);
+    }
+  };
+
+  const handleResetIndia = () => {
+    setLevel('india');
+    setStateId(null);
+    setDistrictId(null);
+    setZoneId(null);
+    setCityId(null);
+    setPincodeCode(null);
+    setInspectorOpen(false);
+  };
+
+  const updateDb = (updater: (prev: AppDbState) => AppDbState) => {
+    setDb((prev) => {
+      const next = updater(prev);
+      saveLocalDb(next);
+      return next;
+    });
+  };
+
+  // Business Actions
+  const handleAutoSuggestZones = async (district: DistrictRecord, targetPop: number) => {
+    if (!currentUser || currentUser.role === 'telecaller') return;
+    const owner = db.assignments.find((a) => a.districtId === district.id)?.telecallerName || 'Unassigned';
+    const newZones = autoSuggestZonesForDistrict(district, targetPop, owner);
+
+    updateDb((prev) => ({
+      ...prev,
+      zones: [...prev.zones.filter((z) => z.districtId !== district.id), ...newZones],
+    }));
+
+    for (const z of newZones) {
+      await pushToGoogleSheets('saveZone', currentUser.role, deviceId, z);
+    }
+    showToast(`Created ${newZones.length} 3D Zones in ${district.name}!`);
+  };
+
+  const handleSaveDistributor = async (form: {
+    zoneId: string;
+    firmName: string;
+    ownerName: string;
+    phone: string;
+    city: string;
+    gstNumber: string;
+    packets: number;
+    validityDays: number;
+    startDate: string;
+    endDate: string;
+    managedBy: string;
+    extendExisting: boolean;
+  }) => {
+    if (!currentUser || currentUser.role === 'telecaller') return;
+    const distObj = {
+      id: `DST-${Date.now().toString().slice(-5)}`,
+      firmName: form.firmName,
+      ownerName: form.ownerName,
+      phone: form.phone,
+      city: form.city,
+      gstNumber: form.gstNumber,
+    };
+    const orderObj = {
+      id: `ORD-${Date.now().toString().slice(-5)}`,
+      zoneId: form.zoneId,
+      distributorName: form.firmName,
+      packets: form.packets,
+      validityDays: form.validityDays,
+      startDate: form.startDate,
+      endDate: form.endDate,
+      managedBy: form.managedBy,
+      createdAt: form.startDate,
+    };
+    const histEntry = {
+      id: `HIS-${Date.now().toString().slice(-5)}`,
+      zoneId: form.zoneId,
+      distributorName: form.firmName,
+      phone: form.phone,
+      startDate: form.startDate,
+      endDate: form.endDate,
+      totalPackets: form.packets,
+      outcome: (distModalState?.mode === 'reorder' ? 'renewed' : 'active') as 'renewed' | 'active',
+      note: `${distModalState?.mode === 'reorder' ? 'Repeat order' : 'Appointed'} · ${formatIN(form.packets)} packets`,
+    };
+
+    updateDb((prev) => ({
+      ...prev,
+      zones: prev.zones.map((z) =>
+        z.id === form.zoneId
+          ? {
+              ...z,
+              managedBy: form.managedBy,
+              distributor: distObj,
+              activeOrder: orderObj,
+              history: [histEntry, ...z.history],
+            }
+          : z
+      ),
+    }));
+
+    setDistModalState(null);
+    await pushToGoogleSheets('saveDistributorAndOrder', currentUser.role, deviceId, {
+      zoneId: form.zoneId,
+      distributor: distObj,
+      order: orderObj,
+      historyEntry: histEntry,
+    });
+    showToast(`${form.firmName} activated on ${form.zoneId} (GREEN)!`);
+  };
+
+  const handleRemoveDistributor = async (zId: string) => {
+    if (!currentUser || currentUser.role === 'telecaller') return;
+    const target = db.zones.find((z) => z.id === zId);
+    if (!target || !target.distributor) return;
+
+    const histEntry = {
+      id: `HIS-${Date.now().toString().slice(-5)}`,
+      zoneId: zId,
+      distributorName: target.distributor.firmName,
+      phone: target.distributor.phone,
+      startDate: target.activeOrder?.startDate || '',
+      endDate: target.activeOrder?.endDate || '',
+      totalPackets: target.activeOrder?.packets || 0,
+      outcome: 'removed' as const,
+      note: `Removed by ${currentUser.name}`,
+    };
+
+    updateDb((prev) => ({
+      ...prev,
+      zones: prev.zones.map((z) =>
+        z.id === zId ? { ...z, distributor: null, activeOrder: null, history: [histEntry, ...z.history] } : z
+      ),
+    }));
+
+    await pushToGoogleSheets('removeDistributor', currentUser.role, deviceId, { zoneId: zId, historyEntry: histEntry });
+    showToast(`${zId} is now Available (Vacant).`);
+  };
+
+  const handleAssignDistricts = async (telecallerId: string, telecallerName: string, districtIds: string[]) => {
+    if (!currentUser || currentUser.role === 'telecaller') return;
+    const now = new Date().toISOString().slice(0, 10);
+    const newAssignments = districtIds.map((dId) => {
+      const d = districts.find((x) => x.id === dId);
+      return {
+        districtId: dId,
+        districtName: d?.name || dId,
+        stateId: d?.stateId || '',
+        telecallerId,
+        telecallerName,
+        assignedAt: now,
+      };
+    });
+
+    updateDb((prev) => {
+      const filtered = prev.assignments.filter((a) => !districtIds.includes(a.districtId));
+      return {
+        ...prev,
+        assignments: [...filtered, ...newAssignments],
+        zones: prev.zones.map((z) =>
+          districtIds.includes(z.districtId) ? { ...z, managedBy: telecallerName } : z
+        ),
+      };
+    });
+
+    await pushToGoogleSheets('assignDistricts', currentUser.role, deviceId, { assignments: newAssignments });
+    showToast(`Assigned ${districtIds.length} districts to ${telecallerName}.`);
+  };
+
+  // Show Login Gate if not signed in or device revoked/pending
+  if (!currentUser || !isDeviceStillApproved) {
+    return (
+      <LoginGate
+        deviceId={deviceId}
+        deviceLabel={deviceLabel}
+        users={db.users}
+        devices={db.devices}
+        onLoginSuccess={(u) => {
+          updateDb((prev) => {
+            const hasDev = prev.devices.some((d) => d.deviceId === deviceId && d.userId === u.id && d.status === 'approved');
+            if (hasDev) return prev;
+            const others = prev.devices.filter((d) => !(d.deviceId === deviceId && d.userId === u.id));
+            return {
+              ...prev,
+              devices: [
+                ...others,
+                {
+                  deviceId,
+                  userId: u.id,
+                  userName: u.name,
+                  role: u.role,
+                  deviceLabel,
+                  status: 'approved',
+                  requestedAt: new Date().toISOString().slice(0, 10),
+                  approvedAt: new Date().toISOString().slice(0, 10),
+                },
+              ],
+            };
+          });
+          setCurrentUser(u);
+          saveSessionUser(u);
+        }}
+        onRegisterPendingDevice={(u) => {
+          updateDb((prev) => {
+            if (prev.devices.some((d) => d.deviceId === deviceId && d.userId === u.id)) return prev;
+            return {
+              ...prev,
+              devices: [
+                ...prev.devices,
+                {
+                  deviceId,
+                  userId: u.id,
+                  userName: u.name,
+                  role: u.role,
+                  deviceLabel,
+                  status: 'pending',
+                  requestedAt: new Date().toISOString().slice(0, 10),
+                },
+              ],
+            };
+          });
+        }}
+      />
+    );
+  }
+
+  return (
+    <div className="relative w-screen h-screen overflow-hidden bg-slate-950 select-none">
+      {/* 90% FULL-SCREEN 3D MAP CANVAS */}
+      <IndiaMap3D
+        theme={theme}
+        level={level}
+        states={states}
+        districts={districts}
+        assignments={db.assignments}
+        computedZones={computedZones}
+        selectedState={selectedState}
+        selectedDistrict={selectedDistrict}
+        selectedZone={selectedZone}
+        selectedCity={selectedCity}
+        selectedPincode={selectedPincode}
+        filterStatus={filterStatus}
+        whitespaceMode={whitespaceMode}
+        myAssignedOnly={myAssignedOnly}
+        currentUserName={currentUser.name}
+        onSelectState={handleSelectState}
+        onSelectDistrict={handleSelectDistrict}
+        onSelectZone={handleSelectZone}
+        onSelectCity={handleSelectCity}
+        onSelectPincode={handleSelectPincode}
+      />
+
+      {/* FLOATING HUD 1: TOP BAR (Brand + Spotlight Search + Role Pill) */}
+      <header className="fixed top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2.5 pointer-events-none">
+        {/* Left: Brand & Command Menu */}
+        <div className="pointer-events-auto flex items-center gap-2 hud-glass rounded-2xl px-2.5 py-1.5">
+          <button
+            onClick={() => setDrawerOpen(true)}
+            aria-label="Open Command Center Menu"
+            className="relative p-2 rounded-xl hover:bg-white/10 text-white transition cursor-pointer"
+          >
+            <Menu className="w-5 h-5" />
+            {summaryCounts.red > 0 && (
+              <span className="absolute top-1 right-1 w-2.5 h-2.5 rounded-full bg-red-500 pulse-red-dot" />
+            )}
+          </button>
+          <button onClick={handleResetIndia} className="flex items-center gap-2 pr-2 cursor-pointer">
+            <img src="./gazi-logo.jpg" alt="Gazi Talbina" className="w-8 h-8 rounded-full object-cover border border-emerald-500/40" />
+            <div className="text-left hidden sm:block">
+              <div className="text-xs font-extrabold text-white leading-tight">Gazi Talbina</div>
+              <div className="text-[10px] text-emerald-400 font-semibold leading-tight">3D Distribution</div>
+            </div>
+          </button>
+        </div>
+
+        {/* Center: Spotlight Search & Clickable Breadcrumb */}
+        <div className="pointer-events-auto flex-1 max-w-xl min-w-[230px] space-y-1.5">
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search State, District, Zone ID (KA-MYS-Z01), City (Malegaon), Pincode (423203)..."
+              className="w-full hud-glass rounded-2xl pl-10 pr-4 py-2.5 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/60"
+            />
+            {searchResults.length > 0 && (
+              <div className="absolute left-0 right-0 top-12 hud-glass rounded-2xl overflow-hidden max-h-72 overflow-y-auto thin-scroll z-40">
+                {searchResults.map((hit, i) => (
+                  <button
+                    key={`${hit.type}-${hit.title}-${i}`}
+                    onClick={() => {
+                      setSearchQuery('');
+                      if (hit.type === 'state') handleSelectState(hit.stateId);
+                      else if (hit.type === 'district' && hit.districtId) handleSelectDistrict(hit.districtId);
+                      else if (hit.type === 'zone' && hit.zoneId) handleSelectZone(hit.zoneId);
+                      else if (hit.type === 'city' && hit.zoneId && hit.cityId) {
+                        setStateId(hit.stateId);
+                        setDistrictId(hit.districtId || null);
+                        setZoneId(hit.zoneId);
+                        setCityId(hit.cityId);
+                        setPincodeCode(null);
+                        setLevel('city');
+                        setInspectorOpen(true);
+                      } else if (hit.type === 'pincode' && hit.zoneId && hit.cityId && hit.pincode) {
+                        setStateId(hit.stateId);
+                        setDistrictId(hit.districtId || null);
+                        setZoneId(hit.zoneId);
+                        setCityId(hit.cityId);
+                        setPincodeCode(hit.pincode);
+                        setLevel('pincode');
+                        setInspectorOpen(true);
+                      }
+                    }}
+                    className="w-full text-left px-4 py-2.5 hover:bg-white/10 border-b border-white/10 last:border-0 flex items-center justify-between gap-2 text-xs cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-white truncate">{hit.title}</div>
+                      <div className="text-[11px] text-slate-400 truncate">{hit.subtitle}</div>
+                    </div>
+                    {hit.status && (
+                      <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold shrink-0 ${STATUS_COLORS[hit.status].badgeClass}`}>
+                        {STATUS_COLORS[hit.status].short}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Breadcrumb + Back */}
+          <div className="flex items-center gap-1.5 flex-wrap px-1">
+            {level !== 'india' && (
+              <button
+                onClick={handleBack}
+                className="hud-glass rounded-full px-2.5 py-1 text-[11px] font-bold text-white hover:bg-white/10 flex items-center gap-1 cursor-pointer"
+              >
+                <ArrowLeft className="w-3 h-3" /> Back
+              </button>
+            )}
+            <div className="hud-glass rounded-full px-3 py-1 text-[11px] flex items-center gap-1 text-slate-300">
+              <button onClick={handleResetIndia} className={`hover:text-white cursor-pointer ${level === 'india' ? 'text-emerald-400 font-bold' : ''}`}>
+                India ({formatLakhs(catalog?.india.population || 0)} · {formatIN(catalog?.india.areaKm2 || 3287263)} km²)
+              </button>
+              {selectedState && (
+                <>
+                  <ChevronRight className="w-3 h-3 text-slate-500" />
+                  <button onClick={() => handleSelectState(selectedState.id)} className={`hover:text-white cursor-pointer ${level === 'state' ? 'text-emerald-400 font-bold' : ''}`}>
+                    {selectedState.name}
+                  </button>
+                </>
+              )}
+              {selectedDistrict && (
+                <>
+                  <ChevronRight className="w-3 h-3 text-slate-500" />
+                  <button onClick={() => handleSelectDistrict(selectedDistrict.id)} className={`hover:text-white cursor-pointer ${level === 'district' ? 'text-emerald-400 font-bold' : ''}`}>
+                    {selectedDistrict.name}
+                  </button>
+                </>
+              )}
+              {selectedZone && (
+                <>
+                  <ChevronRight className="w-3 h-3 text-slate-500" />
+                  <button onClick={() => handleSelectZone(selectedZone.zone.id)} className={`hover:text-white font-mono cursor-pointer ${level === 'zone' ? 'text-emerald-400 font-bold' : ''}`}>
+                    {selectedZone.zone.id}
+                  </button>
+                </>
+              )}
+              {selectedCity && (
+                <>
+                  <ChevronRight className="w-3 h-3 text-slate-500" />
+                  <span className="text-emerald-400 font-bold">{selectedCity.name}</span>
+                </>
+              )}
+              {selectedPincode && (
+                <>
+                  <ChevronRight className="w-3 h-3 text-slate-500" />
+                  <span className="text-sky-400 font-mono font-bold">{selectedPincode.code}</span>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Right: Role Pill + My Zones + Sign Out */}
+        <div className="pointer-events-auto flex items-center gap-2 hud-glass rounded-2xl px-3 py-1.5 text-xs">
+          {currentUser.role === 'telecaller' && (
+            <button
+              onClick={() => setMyAssignedOnly((v) => !v)}
+              className={`px-2.5 py-1 rounded-xl font-bold flex items-center gap-1 transition cursor-pointer ${
+                myAssignedOnly ? 'bg-emerald-500 text-slate-950' : 'bg-white/10 text-slate-200 hover:bg-white/20'
+              }`}
+            >
+              <UserCheck className="w-3.5 h-3.5" /> My Zones
+            </button>
+          )}
+          <div className="text-right hidden md:block">
+            <div className="font-bold text-white leading-tight">{currentUser.name}</div>
+            <div className="text-[10px] text-emerald-400 uppercase font-semibold leading-tight">
+              {currentUser.role === 'telecaller' ? 'Telecaller (View-Only)' : currentUser.role.replace('_', ' ')}
+            </div>
+          </div>
+          <button
+            onClick={() => {
+              setCurrentUser(null);
+              saveSessionUser(null);
+            }}
+            aria-label="Sign out"
+            className="p-2 rounded-xl hover:bg-white/10 text-slate-300 cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
+        </div>
+      </header>
+
+      {/* FLOATING HUD 2: BOTTOM-LEFT STATUS DOCK (Live Counts + Whitespace Toggle) */}
+      <div className="fixed bottom-4 left-3 z-20 flex flex-wrap items-center gap-1.5 max-w-[calc(100vw-80px)]">
+        <div className="hud-glass rounded-2xl p-1.5 flex flex-wrap items-center gap-1 text-xs">
+          {(['green', 'orange', 'red', 'available', 'plain'] as ZoneStatus[]).map((k) => {
+            const m = STATUS_COLORS[k];
+            const active = filterStatus === k;
+            return (
+              <button
+                key={k}
+                onClick={() => setFilterStatus((prev) => (prev === k ? 'all' : k))}
+                className={`px-2.5 py-1.5 rounded-xl border font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                  active ? 'ring-2 ring-white ' + m.pillClass : m.pillClass + ' opacity-90 hover:opacity-100'
+                }`}
+              >
+                <span className={`w-2 h-2 rounded-full ${k === 'red' ? 'pulse-red-dot' : ''}`} style={{ background: m.hex }} />
+                <span>{summaryCounts[k]}</span>
+                <span className="hidden sm:inline">{m.short}</span>
+              </button>
+            );
+          })}
+          {filterStatus !== 'all' && (
+            <button
+              onClick={() => setFilterStatus('all')}
+              className="px-2.5 py-1.5 rounded-xl bg-white/10 text-white font-semibold hover:bg-white/20 cursor-pointer"
+            >
+              All
+            </button>
+          )}
+        </div>
+
+        {/* Expert Whitespace Untapped Market Heatmap Toggle */}
+        <button
+          onClick={() => setWhitespaceMode((v) => !v)}
+          className={`hud-glass rounded-2xl px-3 py-2 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+            whitespaceMode ? 'ring-2 ring-amber-400 text-amber-300' : 'text-slate-200 hover:text-white'
+          }`}
+        >
+          <Flame className="w-4 h-4 text-amber-400" />
+          <span className="hidden sm:inline">Untapped Market</span>
+        </button>
+      </div>
+
+      {/* FLOATING HUD 3: BOTTOM-RIGHT MAP STYLE SWITCHER */}
+      <div className="fixed bottom-28 right-3 z-20 hud-glass rounded-2xl p-1 flex flex-col gap-1 text-[11px]">
+        {([
+          { id: 'satellite', label: '3D Satellite', icon: Compass },
+          { id: 'dark', label: 'Night Ops', icon: Sparkles },
+          { id: 'terrain', label: 'Streets', icon: Layers },
+        ] as const).map((item) => {
+          const Icon = item.icon;
+          const active = theme === item.id;
+          return (
+            <button
+              key={item.id}
+              onClick={() => setTheme(item.id)}
+              title={item.label}
+              className={`px-2.5 py-1.5 rounded-xl flex items-center gap-1.5 font-semibold transition cursor-pointer ${
+                active ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:bg-white/10'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">{item.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* FLOATING SLIDE-OVER INSPECTOR (Only visible when inspecting a State/District/Zone/City/Pincode!) */}
+      <SlideInspector
+        open={inspectorOpen}
+        level={level}
+        role={currentUser.role}
+        selectedState={selectedState}
+        selectedDistrict={selectedDistrict}
+        selectedZone={selectedZone}
+        selectedCity={selectedCity}
+        selectedPincode={selectedPincode}
+        stateDistricts={stateDistricts}
+        districtZones={districtZones}
+        assignedTelecaller={assignedTelecaller}
+        onClose={() => setInspectorOpen(false)}
+        onSelectDistrict={handleSelectDistrict}
+        onSelectZone={handleSelectZone}
+        onSelectCity={handleSelectCity}
+        onSelectPincode={handleSelectPincode}
+        onAutoSuggestZones={handleAutoSuggestZones}
+        onOpenDistributorModal={(z, mode) => setDistModalState({ zone: z, mode })}
+        onRemoveDistributor={handleRemoveDistributor}
+        onOpenPoster={(d) => setPosterDistrict(d)}
+      />
+
+      {/* COMMAND CENTER DRAWER */}
+      <AdminDrawer
+        open={drawerOpen}
+        role={currentUser.role}
+        currentDeviceId={deviceId}
+        users={db.users}
+        devices={db.devices}
+        states={states}
+        districts={districts}
+        assignments={db.assignments}
+        computedZones={computedZones}
+        onClose={() => setDrawerOpen(false)}
+        onJumpToZone={(cz) => handleSelectZone(cz.zone.id)}
+        onAssignDistricts={handleAssignDistricts}
+        onApproveDevice={async (devId) => {
+          updateDb((prev) => ({
+            ...prev,
+            devices: prev.devices.map((d) =>
+              d.deviceId === devId ? { ...d, status: 'approved', approvedAt: new Date().toISOString().slice(0, 10) } : d
+            ),
+          }));
+          await pushToGoogleSheets('approveDevice', currentUser.role, deviceId, { deviceId: devId });
+          showToast(`Device ${devId} approved!`);
+        }}
+        onRevokeDevice={async (devId) => {
+          updateDb((prev) => ({
+            ...prev,
+            devices: prev.devices.map((d) => (d.deviceId === devId ? { ...d, status: 'revoked' } : d)),
+          }));
+          await pushToGoogleSheets('revokeDevice', currentUser.role, deviceId, { deviceId: devId });
+          showToast(`Device ${devId} revoked.`);
+        }}
+        onAddUser={async (u) => {
+          updateDb((prev) => ({ ...prev, users: [...prev.users, u] }));
+          await pushToGoogleSheets('saveUser', currentUser.role, deviceId, u);
+          showToast(`Created user ${u.name} (${u.role}).`);
+        }}
+        onSyncSheets={async (url) => {
+          const res = await syncFromGoogleSheets(url);
+          if (res.ok) {
+            updateDb((prev) => ({
+              users: res.users?.length ? res.users : prev.users,
+              devices: res.devices?.length ? res.devices : prev.devices,
+              assignments: res.assignments?.length ? res.assignments : prev.assignments,
+              zones: res.zones?.length ? res.zones : prev.zones,
+            }));
+            showToast('Synced live with Google Sheets!');
+          } else {
+            showToast(`Sync error: ${res.error}`);
+          }
+        }}
+        onSeedStarterZones={async () => {
+          if (!currentUser || currentUser.role === 'telecaller') return;
+          for (const z of db.zones) {
+            await pushToGoogleSheets('saveZone', currentUser.role, deviceId, z);
+            if (z.distributor && z.activeOrder) {
+              await pushToGoogleSheets('saveDistributorAndOrder', currentUser.role, deviceId, {
+                zoneId: z.id,
+                distributor: z.distributor,
+                order: z.activeOrder,
+              });
+            }
+          }
+          await pushToGoogleSheets('assignDistricts', currentUser.role, deviceId, { assignments: db.assignments });
+          showToast(`Uploaded ${db.zones.length} Zones & Assignments to Google Sheets!`);
+        }}
+      />
+
+      {/* MODALS */}
+      {distModalState && (
+        <DistributorModal
+          zone={distModalState.zone}
+          mode={distModalState.mode}
+          telecallers={db.users.filter((u) => u.role === 'telecaller')}
+          onClose={() => setDistModalState(null)}
+          onSave={handleSaveDistributor}
+        />
+      )}
+
+      {posterDistrict && (
+        <PosterModal
+          district={posterDistrict}
+          zones={computedZones.filter((c) => c.zone.districtId === posterDistrict.id)}
+          onClose={() => setPosterDistrict(null)}
+        />
+      )}
+
+      {/* TOAST */}
+      {toast && (
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 hud-glass rounded-full px-4 py-2 text-xs font-bold text-emerald-300 border border-emerald-500/40 shadow-xl">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;

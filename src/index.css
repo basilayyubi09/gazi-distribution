@@ -1,0 +1,80 @@
+@import "tailwindcss";
+@import "maplibre-gl/dist/maplibre-gl.css";
+
+@layer base {
+  html, body, #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+  }
+}
+
+/* Frosted Glass HUD */
+.hud-glass {
+  background: rgba(9, 14, 18, 0.78);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow: 0 12px 38px rgba(0, 0, 0, 0.45);
+}
+
+.hud-glass-light {
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(15, 23, 42, 0.1);
+}
+
+/* MapLibre clean UI overrides */
+.maplibregl-ctrl-bottom-left,
+.maplibregl-ctrl-bottom-right {
+  z-index: 5;
+}
+
+.maplibregl-popup-content {
+  background: rgba(9, 14, 18, 0.92) !important;
+  backdrop-filter: blur(14px);
+  color: #f8fafc !important;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px !important;
+  padding: 10px 12px !important;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.5) !important;
+}
+
+.maplibregl-popup-tip {
+  border-top-color: rgba(9, 14, 18, 0.92) !important;
+}
+
+/* Urgent Red Pulse Ring */
+@keyframes pulseRedDot {
+  0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+  70% { box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+}
+
+.pulse-red-dot {
+  animation: pulseRedDot 2s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse-red-dot {
+    animation: none;
+  }
+}
+
+/* Custom sleek scrollbar */
+.thin-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 9999px;
+}
+.thin-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.45);
+}

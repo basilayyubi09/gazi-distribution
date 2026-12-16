@@ -9,6 +9,7 @@ import {
   MapPin,
   MessageCircle,
   Package,
+  Pencil,
   Phone,
   Plus,
   Sparkles,
@@ -56,6 +57,7 @@ interface SlideInspectorProps {
   onAddCityToZone?: (zoneId: string, city: CityGeo) => void;
   onRemoveCityFromZone?: (zoneId: string, cityId: string) => void;
   onDeleteZone?: (zoneId: string) => void;
+  onRenameZone?: (zoneId: string, newName: string) => void;
   onOpenDistributorModal: (zone: ZoneComputed, mode: 'appoint' | 'reorder') => void;
   onRemoveDistributor: (zoneId: string) => void;
   onOpenPoster: (district: DistrictRecord) => void;
@@ -83,16 +85,20 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
   onAddCityToZone,
   onRemoveCityFromZone,
   onDeleteZone,
+  onRenameZone,
   onOpenDistributorModal,
   onRemoveDistributor,
   onOpenPoster,
 }) => {
   const [zoneCount, setZoneCount] = React.useState(5);
   const [pickedFreeCityIds, setPickedFreeCityIds] = React.useState<string[]>([]);
+  const [editingZoneId, setEditingZoneId] = React.useState<string | null>(null);
+  const [draftZoneName, setDraftZoneName] = React.useState('');
   React.useEffect(() => {
     if (selectedDistrict) {
       setZoneCount(Math.max(1, Math.min(20, Math.round(selectedDistrict.population / 600000))));
       setPickedFreeCityIds([]);
+      setEditingZoneId(null);
     }
   }, [selectedDistrict?.id]);
   if (!open) return null;
@@ -126,7 +132,50 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                   {STATUS_COLORS[selectedZone.status].short}
                 </span>
               </div>
-              <h2 className="text-sm font-bold text-white truncate mt-0.5">{selectedZone.zone.name}</h2>
+              {editingZoneId === selectedZone.zone.id && onRenameZone ? (
+                <div className="flex items-center gap-1.5 mt-1">
+                  <input
+                    value={draftZoneName}
+                    onChange={(e) => setDraftZoneName(e.target.value)}
+                    className="flex-1 min-w-0 rounded-lg bg-slate-900 border border-emerald-400/50 px-2 py-1 text-xs text-white font-bold"
+                    placeholder="Zone Name"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onRenameZone(selectedZone.zone.id, draftZoneName);
+                      setEditingZoneId(null);
+                    }}
+                    className="px-2 py-1 rounded-lg bg-emerald-500 text-slate-950 font-extrabold text-[11px] cursor-pointer"
+                  >
+                    Save
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingZoneId(null)}
+                    className="px-1.5 py-1 rounded-lg bg-white/10 text-slate-300 text-[11px] cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5 mt-0.5">
+                  <h2 className="text-sm font-bold text-white truncate">{selectedZone.zone.name}</h2>
+                  {canEdit && onRenameZone && (
+                    <button
+                      type="button"
+                      title="Rename Zone"
+                      onClick={() => {
+                        setEditingZoneId(selectedZone.zone.id);
+                        setDraftZoneName(selectedZone.zone.name);
+                      }}
+                      className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-emerald-300 cursor-pointer shrink-0"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              )}
               <p className="text-xs text-slate-400">
                 {selectedZone.zone.districtName}, {selectedZone.zone.stateName}
               </p>
@@ -313,7 +362,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                         <div className="p-2.5 flex items-start justify-between gap-2">
                           <div className="min-w-0 flex-1 space-y-1.5">
                             <div className="flex items-center justify-between gap-1.5">
-                              <div className="flex items-center gap-1.5 flex-wrap">
+                              <div className="flex items-center gap-1.5 flex-wrap min-w-0">
                                 <button
                                   type="button"
                                   onClick={() => onSelectZone(cz.zone.id)}
@@ -326,17 +375,64 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                                   {cz.zone.distributor ? `${cz.daysLeft}d` : 'AVAILABLE'}
                                 </span>
                               </div>
-                              {canEdit && onDeleteZone && (
+                              <div className="flex items-center gap-0.5 shrink-0">
+                                {canEdit && onRenameZone && (
+                                  <button
+                                    type="button"
+                                    title="Rename Zone"
+                                    onClick={() => {
+                                      setEditingZoneId(cz.zone.id);
+                                      setDraftZoneName(cz.zone.name);
+                                    }}
+                                    className="p-1 rounded hover:bg-white/10 text-slate-300 hover:text-emerald-300 cursor-pointer"
+                                  >
+                                    <Pencil className="w-3 h-3" />
+                                  </button>
+                                )}
+                                {canEdit && onDeleteZone && (
+                                  <button
+                                    type="button"
+                                    title="Delete Zone"
+                                    onClick={() => onDeleteZone(cz.zone.id)}
+                                    className="p-1 rounded hover:bg-red-500/20 text-red-400 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            {editingZoneId === cz.zone.id && onRenameZone ? (
+                              <div className="flex items-center gap-1">
+                                <input
+                                  value={draftZoneName}
+                                  onChange={(e) => setDraftZoneName(e.target.value)}
+                                  className="flex-1 min-w-0 rounded-lg bg-slate-900 border border-emerald-400/50 px-2 py-1 text-[11px] text-white font-semibold"
+                                  placeholder="Enter new Zone Name"
+                                />
                                 <button
                                   type="button"
-                                  title="Delete Zone"
-                                  onClick={() => onDeleteZone(cz.zone.id)}
-                                  className="p-1 rounded hover:bg-red-500/20 text-red-400 cursor-pointer"
+                                  onClick={() => {
+                                    onRenameZone(cz.zone.id, draftZoneName);
+                                    setEditingZoneId(null);
+                                  }}
+                                  className="px-2 py-1 rounded-lg bg-emerald-500 text-slate-950 font-extrabold text-[10px] cursor-pointer"
                                 >
-                                  <Trash2 className="w-3.5 h-3.5" />
+                                  Save
                                 </button>
-                              )}
-                            </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingZoneId(null)}
+                                  className="px-1.5 py-1 rounded-lg bg-white/10 text-slate-300 text-[10px] cursor-pointer"
+                                >
+                                  ✕
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="text-[11px] font-bold text-slate-200 truncate">
+                                {cz.zone.name}
+                              </div>
+                            )}
 
                             {/* Individual Cities, Pincodes, Area & Population */}
                             <div className="space-y-1">
@@ -506,6 +602,20 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
         {/* ================= ZONE / CITY / PINCODE LEVEL ================= */}
         {(level === 'zone' || level === 'city' || level === 'pincode') && selectedZone && (
           <>
+            {/* Zone Call-Desk Script: Tell caller ALL cities handled in this Zone */}
+            <div className="p-3 rounded-xl bg-emerald-950/50 border border-emerald-500/35 space-y-1.5">
+              <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-emerald-300">
+                Zone Coverage ({selectedZone.zone.cities.length} Cities · {formatIN(selectedZone.zone.areaKm2)} km²)
+              </div>
+              <div className="text-xs font-bold text-white leading-snug">
+                {selectedCity ? `${selectedCity.name} falls in ` : ''}
+                {selectedZone.zone.name}
+              </div>
+              <div className="text-[11px] text-sky-200">
+                <b>All Cities Handled Together:</b> {selectedZone.zone.cities.map((c) => c.name).join(', ')}
+              </div>
+            </div>
+
             {/* Key Zone Stats */}
             <div className="grid grid-cols-3 gap-2">
               <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">

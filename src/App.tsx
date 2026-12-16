@@ -216,11 +216,15 @@ export function App() {
         });
       }
       for (const ct of cz.zone.cities) {
+        const allZoneCities = cz.zone.cities.map((c) => c.name).join(', ');
+        const statusStr = cz.zone.distributor
+          ? `${cz.zone.distributor.firmName} (${cz.daysLeft}d left)`
+          : 'AVAILABLE (Open)';
         if (ct.name.toLowerCase().includes(q)) {
           hits.push({
             type: 'city',
-            title: `${ct.name} (City) → ${cz.zone.id}`,
-            subtitle: `${cz.zone.districtName}, ${cz.zone.stateName}`,
+            title: `${ct.name} → Falls in ${cz.zone.name}`,
+            subtitle: `Handles: ${allZoneCities} · ${statusStr}`,
             stateId: cz.zone.stateId,
             districtId: cz.zone.districtId,
             zoneId: cz.zone.id,
@@ -233,8 +237,8 @@ export function App() {
           if (pin.code.includes(q)) {
             hits.push({
               type: 'pincode',
-              title: `PIN ${pin.code} (${ct.name}) → ${cz.zone.id}`,
-              subtitle: `${cz.zone.distributor?.firmName || 'Available'} · ${pin.villageCount || pin.villages.length} villages`,
+              title: `PIN ${pin.code} (${ct.name}) → ${cz.zone.name}`,
+              subtitle: `Handles: ${allZoneCities} · ${statusStr}`,
               stateId: cz.zone.stateId,
               districtId: cz.zone.districtId,
               zoneId: cz.zone.id,
@@ -536,6 +540,25 @@ export function App() {
     showToast(`Deleted zone ${targetZoneId}. Cities returned to Unzoned pool.`);
   };
 
+  const handleRenameZone = async (targetZoneId: string, nextName: string) => {
+    if (!currentUser || currentUser.role === 'telecaller') return;
+    const clean = nextName.trim();
+    if (!clean) return;
+    let updatedZone: ZoneRecord | null = null;
+    updateDb((prev) => ({
+      ...prev,
+      zones: prev.zones.map((z) => {
+        if (z.id !== targetZoneId) return z;
+        updatedZone = { ...z, name: clean };
+        return updatedZone;
+      }),
+    }));
+    if (updatedZone) {
+      await pushToGoogleSheets('saveZone', currentUser.role, deviceId, updatedZone);
+      showToast(`Zone renamed to "${clean}"!`);
+    }
+  };
+
   const handleSplitCity = async (city: CityGeo, parts: number) => {
     if (!currentUser || currentUser.role === 'telecaller' || !selectedDistrict) return;
     const existing = db.zones.filter((z) => z.districtId === selectedDistrict.id);
@@ -797,6 +820,7 @@ export function App() {
           onOpenDistributorModal={(z, mode) => setDistModalState({ zone: z, mode })}
           onRemoveDistributor={handleRemoveDistributor}
           onAutoSuggestZones={handleAutoSuggestZones}
+          onRenameZone={handleRenameZone}
           onAssignDistricts={handleAssignDistricts}
           onApproveDevice={async (devId) => {
             updateDb((prev) => ({
@@ -1100,32 +1124,76 @@ export function App() {
         </div>
       )}
 
-      {/* CITY VIEW BAR: SHOWS CITY STATS + SPLIT CITY INTO ZONES + APPOINT */}
-      {level === 'city' && selectedCity && selectedDistrict && !inspectorOpen && (
-        <div className="fixed bottom-16 left-2.5 right-14 sm:right-auto sm:max-w-xl z-20 hud-glass rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs border border-white/15">
-          <div className="min-w-0">
-            <div className="font-extrabold text-white text-sm">{selectedCity.name}</div>
-            <div className="text-[11px] text-slate-300">
-              Pop: <b className="text-emerald-300">{formatLakhs(selectedCity.population)}</b> · {selectedCity.areaKm2} km² · {selectedCity.pincodes.length} Pincodes
+      {/* CITY VIEW BAR: TELLS CALLER EXACT ZONE & ALL CITIES COVERED + SPLIT / APPOINT */}
+      {level === 'city' && selectedCity && selectedDistrict && !inspectorOpen && (() => {
+        const coveringZones = districtZones.filter(
+          (cz) =>
+            cz.zone.cityIds.includes(selectedCity.id) ||
+            cz.zone.cities.some(
+              (c) => c.id === selectedCity.id || c.name.toLowerCase() === selectedCity.name.toLowerCase()
+            )
+        );
+        const primary = coveringZones[0] || null;
+        return (
+          <div className="fixed bottom-16 left-2.5 right-14 sm:right-auto sm:max-w-2xl z-20 hud-glass rounded-2xl px-3.5 py-2.5 space-y-2 text-xs border border-white/15">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-extrabold text-white text-sm">{selectedCity.name}</span>
+                  <span className="text-[11px] text-slate-300">
+                    Pop: <b className="text-emerald-300">{formatLakhs(selectedCity.population)}</b> · {selectedCity.areaKm2} km² · {selectedCity.pincodes.length} Pins
+                  </span>
+                </div>
+                {primary ? (
+                  <div className="mt-1 space-y-0.5">
+                    <div className="text-[11px] text-emerald-300 font-bold">
+                      Falls in: <span className="text-white">{primary.zone.name}</span> ({primary.zone.id})
+                      {coveringZones.length > 1 ? ` + ${coveringZones.length - 1} more` : ''}
+                    </div>
+                    <div className="text-[11px] text-sky-200">
+                      <b>All Cities in this Zone ({primary.zone.cities.length}):</b>{' '}
+                      {primary.zone.cities.map((c) => c.name).join(', ')}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="text-[11px] text-amber-300 font-semibold mt-0.5">
+                    Not assigned to any Zone yet — Open Territory!
+                  </div>
+                )}
+              </div>
+
+              {(currentUser.role === 'super_admin' || currentUser.role === 'admin') && (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {primary && (
+                    <button
+                      onClick={() =>
+                        setDistModalState({
+                          zone: primary,
+                          mode: primary.zone.distributor ? 'reorder' : 'appoint',
+                        })
+                      }
+                      className="px-3 py-1.5 rounded-xl bg-emerald-500 text-slate-950 font-extrabold cursor-pointer"
+                    >
+                      {primary.zone.distributor ? 'Reorder' : 'Appoint'}
+                    </button>
+                  )}
+                  <div className="flex items-center gap-1 bg-slate-950 rounded-xl p-0.5 border border-white/15">
+                    <button type="button" onClick={() => setSplitParts((p) => Math.max(2, p - 1))} className="w-6 h-6 rounded-lg bg-white/10 text-white font-bold cursor-pointer">-</button>
+                    <span className="px-1.5 font-bold text-white">{splitParts}Z</span>
+                    <button type="button" onClick={() => setSplitParts((p) => Math.min(10, p + 1))} className="w-6 h-6 rounded-lg bg-white/10 text-white font-bold cursor-pointer">+</button>
+                  </div>
+                  <button
+                    onClick={() => handleSplitCity(selectedCity, splitParts)}
+                    className="px-3 py-1.5 rounded-xl bg-sky-400 text-slate-950 font-extrabold cursor-pointer"
+                  >
+                    Split City
+                  </button>
+                </div>
+              )}
             </div>
           </div>
-          {(currentUser.role === 'super_admin' || currentUser.role === 'admin') && (
-            <div className="flex items-center gap-1.5">
-              <div className="flex items-center gap-1 bg-slate-950 rounded-xl p-0.5 border border-white/15">
-                <button type="button" onClick={() => setSplitParts((p) => Math.max(2, p - 1))} className="w-6 h-6 rounded-lg bg-white/10 text-white font-bold cursor-pointer">-</button>
-                <span className="px-1.5 font-bold text-white">{splitParts}Z</span>
-                <button type="button" onClick={() => setSplitParts((p) => Math.min(10, p + 1))} className="w-6 h-6 rounded-lg bg-white/10 text-white font-bold cursor-pointer">+</button>
-              </div>
-              <button
-                onClick={() => handleSplitCity(selectedCity, splitParts)}
-                className="px-3 py-1.5 rounded-xl bg-sky-400 text-slate-950 font-extrabold cursor-pointer"
-              >
-                Split City
-              </button>
-            </div>
-          )}
-        </div>
-      )}
+        );
+      })()}
 
       {/* COMPACT ZONE DISTRIBUTOR BANNER WHEN INSIDE A ZONE (Never blocks map!) */}
       {level === 'zone' && selectedZone && !inspectorOpen && (
@@ -1309,6 +1377,7 @@ export function App() {
         onAddCityToZone={handleAddCityToZone}
         onRemoveCityFromZone={handleRemoveCityFromZone}
         onDeleteZone={handleDeleteZone}
+        onRenameZone={handleRenameZone}
         onOpenDistributorModal={(z, mode) => setDistModalState({ zone: z, mode })}
         onRemoveDistributor={handleRemoveDistributor}
         onOpenPoster={(d) => setPosterDistrict(d)}

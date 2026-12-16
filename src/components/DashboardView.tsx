@@ -6,6 +6,7 @@ import {
   Download,
   MapPin,
   MessageCircle,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
@@ -51,6 +52,7 @@ interface DashboardViewProps {
   onOpenDistributorModal: (zone: ZoneComputed, mode: 'appoint' | 'reorder') => void;
   onRemoveDistributor: (zoneId: string) => void;
   onAutoSuggestZones: (district: DistrictRecord, targetPop: number, overrideCount?: number) => void;
+  onRenameZone?: (zoneId: string, newName: string) => void;
   onAssignDistricts: (telecallerId: string, telecallerName: string, districtIds: string[]) => void;
   onApproveDevice: (deviceId: string) => void;
   onRevokeDevice: (deviceId: string) => void;
@@ -75,6 +77,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenDistributorModal,
   onRemoveDistributor,
   onAutoSuggestZones,
+  onRenameZone,
   onAssignDistricts,
   onApproveDevice,
   onRevokeDevice,
@@ -90,6 +93,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<ZoneStatus | 'all'>('all');
   const [stateFilter, setStateFilter] = useState('');
   const [query, setQuery] = useState('');
+  const [editingZoneId, setEditingZoneId] = useState<string | null>(null);
+  const [draftZoneName, setDraftZoneName] = useState('');
 
   // Simple Zone Count Stepper
   const [builderStateId, setBuilderStateId] = useState('MH');
@@ -307,6 +312,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </select>
             </div>
 
+            {/* Telecaller Instant Spoken Script Box when Searching a City / Pincode */}
+            {query.trim().length > 0 && filteredZones.length > 0 && (
+              <div className="p-3.5 rounded-2xl bg-emerald-950/60 border border-emerald-400/40 space-y-1.5 text-xs">
+                <div className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-300">
+                  Call-Desk Answer for &ldquo;{query.trim()}&rdquo;
+                </div>
+                {filteredZones.slice(0, 2).map((match) => (
+                  <div key={match.zone.id} className="text-slate-100 leading-relaxed">
+                    • Customer falls in <b className="text-white">{match.zone.name}</b> ({match.zone.id}) →{' '}
+                    <span className="text-sky-300 font-bold">
+                      Handles ALL {match.zone.cities.length} Cities: {match.zone.cities.map((c) => c.name).join(', ')}
+                    </span>{' '}
+                    ({formatLakhs(match.zone.population)} · {formatIN(match.zone.areaKm2)} km²) —{' '}
+                    <b className={STATUS_COLORS[match.status].textClass}>
+                      {match.zone.distributor
+                        ? `${match.zone.distributor.firmName} (${match.daysLeft}d left)`
+                        : 'AVAILABLE (Open for Distributorship)'}
+                    </b>
+                  </div>
+                ))}
+              </div>
+            )}
+
             {/* Clean Scannable List (Works identically & smoothly on Mobile + Desktop) */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {filteredZones.map((cz) => {
@@ -314,21 +342,78 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 return (
                   <div key={cz.zone.id} className="p-4 rounded-2xl border border-white/10 bg-slate-900/75 space-y-3 text-xs">
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono font-bold text-emerald-400">{cz.zone.id}</span>
-                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${m.badgeClass}`}>
-                            {cz.zone.distributor ? `${cz.daysLeft}d left` : 'AVAILABLE'}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono font-bold text-emerald-400">{cz.zone.id}</span>
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${m.badgeClass}`}>
+                              {cz.zone.distributor ? `${cz.daysLeft}d left` : 'AVAILABLE'}
+                            </span>
+                          </div>
+                          {canEdit && onRenameZone && (
+                            <button
+                              type="button"
+                              title="Rename Zone"
+                              onClick={() => {
+                                setEditingZoneId(cz.zone.id);
+                                setDraftZoneName(cz.zone.name);
+                              }}
+                              className="p-1 rounded-lg hover:bg-white/10 text-slate-400 hover:text-emerald-300 cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+
+                        {editingZoneId === cz.zone.id && onRenameZone ? (
+                          <div className="flex items-center gap-1.5 mt-1.5">
+                            <input
+                              value={draftZoneName}
+                              onChange={(e) => setDraftZoneName(e.target.value)}
+                              className="flex-1 min-w-0 rounded-lg bg-slate-950 border border-emerald-400/50 px-2.5 py-1.5 text-xs text-white font-bold"
+                              placeholder="Enter Zone Name"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onRenameZone(cz.zone.id, draftZoneName);
+                                setEditingZoneId(null);
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-extrabold cursor-pointer"
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingZoneId(null)}
+                              className="px-2 py-1.5 rounded-lg bg-white/10 text-slate-300 cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="font-bold text-white text-sm truncate mt-0.5">
+                            {cz.zone.distributor ? `${cz.zone.distributor.firmName} · ${cz.zone.name}` : cz.zone.name}
+                          </div>
+                        )}
+
+                        <div className="text-slate-400 mt-0.5">
+                          {cz.zone.districtName}, {cz.zone.stateName} · {formatLakhs(cz.zone.population)} · {formatIN(cz.zone.areaKm2)} km² · By <b className="text-slate-200">{cz.zone.managedBy}</b>
+                        </div>
+
+                        {/* Clear Pill List of EVERY City & Pincode in this Zone */}
+                        <div className="flex flex-wrap gap-1 mt-2">
+                          <span className="text-[10px] font-bold text-emerald-300 uppercase tracking-wide self-center mr-1">
+                            Zone Cities ({cz.zone.cities.length}):
                           </span>
-                        </div>
-                        <div className="font-bold text-white text-sm truncate mt-0.5">
-                          {cz.zone.distributor ? cz.zone.distributor.firmName : cz.zone.name}
-                        </div>
-                        <div className="text-slate-400">
-                          {cz.zone.districtName}, {cz.zone.stateName} · {formatLakhs(cz.zone.population)} · By <b className="text-slate-200">{cz.zone.managedBy}</b>
-                        </div>
-                        <div className="text-[11px] text-sky-300/90 truncate mt-0.5">
-                          Areas: {cz.zone.cities.map((ct) => `${ct.name} (${ct.pincodes.map((p) => p.code).join(', ')})`).join(' · ')}
+                          {cz.zone.cities.map((ct) => (
+                            <span
+                              key={ct.id}
+                              className="px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/30 text-sky-200 text-[10.5px] font-semibold"
+                            >
+                              {ct.name} ({ct.pincodes.map((p) => p.code).join(', ')})
+                            </span>
+                          ))}
                         </div>
                       </div>
                     </div>

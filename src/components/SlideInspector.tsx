@@ -52,6 +52,10 @@ interface SlideInspectorProps {
   onSelectCity: (id: string) => void;
   onSelectPincode: (code: string) => void;
   onAutoSuggestZones: (district: DistrictRecord, targetPop: number, overrideCount?: number) => void;
+  onCreateZoneFromCities?: (district: DistrictRecord, cities: CityGeo[]) => void;
+  onAddCityToZone?: (zoneId: string, city: CityGeo) => void;
+  onRemoveCityFromZone?: (zoneId: string, cityId: string) => void;
+  onDeleteZone?: (zoneId: string) => void;
   onOpenDistributorModal: (zone: ZoneComputed, mode: 'appoint' | 'reorder') => void;
   onRemoveDistributor: (zoneId: string) => void;
   onOpenPoster: (district: DistrictRecord) => void;
@@ -75,19 +79,32 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
   onSelectCity,
   onSelectPincode,
   onAutoSuggestZones,
+  onCreateZoneFromCities,
+  onAddCityToZone,
+  onRemoveCityFromZone,
+  onDeleteZone,
   onOpenDistributorModal,
   onRemoveDistributor,
   onOpenPoster,
 }) => {
   const [zoneCount, setZoneCount] = React.useState(5);
+  const [pickedFreeCityIds, setPickedFreeCityIds] = React.useState<string[]>([]);
   React.useEffect(() => {
     if (selectedDistrict) {
       setZoneCount(Math.max(1, Math.min(20, Math.round(selectedDistrict.population / 600000))));
+      setPickedFreeCityIds([]);
     }
   }, [selectedDistrict?.id]);
   if (!open) return null;
 
   const canEdit = role === 'super_admin' || role === 'admin';
+  const assignedCityIdSet = new Set(districtZones.flatMap((cz) => cz.zone.cityIds));
+  const assignedCityNameSet = new Set(districtZones.flatMap((cz) => cz.zone.cities.map((c) => c.name.toLowerCase())));
+  const freeCities = selectedDistrict
+    ? selectedDistrict.cities.filter(
+        (c) => !assignedCityIdSet.has(c.id) && !assignedCityNameSet.has(c.name.toLowerCase())
+      )
+    : [];
 
   return (
     <aside
@@ -188,25 +205,33 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
           </>
         )}
 
-        {/* ================= DISTRICT LEVEL (Mysuru / Hyderabad Style Summary Table) ================= */}
+        {/* ================= DISTRICT LEVEL (Mysuru / Hyderabad Style Summary Table + Precision Zone Manager) ================= */}
         {level === 'district' && selectedDistrict && (
           <>
-            {/* Top 2 Summary KPI Cards matching Mysuru/Hyderabad Poster */}
-            <div className="grid grid-cols-2 gap-2">
-              <div className="p-2.5 rounded-xl bg-emerald-950/60 border border-emerald-500/30">
-                <div className="text-[10px] uppercase tracking-wide text-emerald-300 font-semibold">
-                  Total Population ({selectedDistrict.name})
+            {/* Top 3 Summary KPI Cards matching Mysuru/Hyderabad Poster + Area */}
+            <div className="grid grid-cols-3 gap-1.5">
+              <div className="p-2 rounded-xl bg-emerald-950/60 border border-emerald-500/30">
+                <div className="text-[9.5px] uppercase tracking-wide text-emerald-300 font-semibold">
+                  Population
                 </div>
-                <div className="text-sm font-black text-white mt-0.5">
+                <div className="text-xs font-black text-white mt-0.5">
                   {formatIN(selectedDistrict.population)}
                 </div>
               </div>
-              <div className="p-2.5 rounded-xl bg-sky-950/50 border border-sky-500/30">
-                <div className="text-[10px] uppercase tracking-wide text-sky-300 font-semibold">
-                  Avg per Distributor
+              <div className="p-2 rounded-xl bg-sky-950/50 border border-sky-500/30">
+                <div className="text-[9.5px] uppercase tracking-wide text-sky-300 font-semibold">
+                  Area (km²)
                 </div>
-                <div className="text-sm font-black text-white mt-0.5">
-                  {formatIN(
+                <div className="text-xs font-black text-white mt-0.5">
+                  {formatIN(selectedDistrict.areaKm2)} km²
+                </div>
+              </div>
+              <div className="p-2 rounded-xl bg-white/5 border border-white/15">
+                <div className="text-[9.5px] uppercase tracking-wide text-slate-300 font-semibold">
+                  Avg / Zone
+                </div>
+                <div className="text-xs font-black text-white mt-0.5">
+                  {formatLakhs(
                     Math.round(
                       selectedDistrict.population /
                         Math.max(1, districtZones.length || Math.round(selectedDistrict.population / 600000))
@@ -287,41 +312,88 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                       >
                         <div className="p-2.5 flex items-start justify-between gap-2">
                           <div className="min-w-0 flex-1 space-y-1.5">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <button
-                                type="button"
-                                onClick={() => onSelectZone(cz.zone.id)}
-                                className="px-2 py-0.5 rounded-md text-[10.5px] font-black text-white shadow cursor-pointer hover:opacity-90"
-                                style={{ background: zonePillColor }}
-                              >
-                                ZONE {zIdx + 1}
-                              </button>
-                              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${m.badgeClass}`}>
-                                {cz.zone.distributor ? `${cz.daysLeft}d` : 'AVAILABLE'}
-                              </span>
-                            </div>
-
-                            {/* Individual Cities & their Population (clickable to open City -> Pincodes!) */}
-                            <div className="space-y-0.5">
-                              {cz.zone.cities.map((ct) => (
+                            <div className="flex items-center justify-between gap-1.5">
+                              <div className="flex items-center gap-1.5 flex-wrap">
                                 <button
                                   type="button"
-                                  key={ct.id}
-                                  onClick={() => onSelectCity(ct.id)}
-                                  className="w-full flex items-center justify-between gap-2 text-left py-0.5 px-1 rounded hover:bg-white/10 transition cursor-pointer"
+                                  onClick={() => onSelectZone(cz.zone.id)}
+                                  className="px-2 py-0.5 rounded-md text-[10.5px] font-black text-white shadow cursor-pointer hover:opacity-90"
+                                  style={{ background: zonePillColor }}
                                 >
-                                  <span className="text-[11px] font-semibold text-slate-100 truncate underline decoration-white/25">
-                                    {ct.name}
-                                  </span>
-                                  <span className="text-[11px] font-mono text-slate-300 shrink-0">
-                                    {formatIN(ct.population)}
-                                  </span>
+                                  ZONE {zIdx + 1}
                                 </button>
+                                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${m.badgeClass}`}>
+                                  {cz.zone.distributor ? `${cz.daysLeft}d` : 'AVAILABLE'}
+                                </span>
+                              </div>
+                              {canEdit && onDeleteZone && (
+                                <button
+                                  type="button"
+                                  title="Delete Zone"
+                                  onClick={() => onDeleteZone(cz.zone.id)}
+                                  className="p-1 rounded hover:bg-red-500/20 text-red-400 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+
+                            {/* Individual Cities, Pincodes, Area & Population */}
+                            <div className="space-y-1">
+                              {cz.zone.cities.map((ct) => (
+                                <div key={ct.id} className="flex items-center justify-between gap-1.5 py-0.5 px-1 rounded hover:bg-white/10">
+                                  <button
+                                    type="button"
+                                    onClick={() => onSelectCity(ct.id)}
+                                    className="flex-1 text-left min-w-0 cursor-pointer"
+                                  >
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-[11px] font-semibold text-slate-100 truncate underline decoration-white/25">
+                                        {ct.name}
+                                      </span>
+                                      <span className="text-[10.5px] font-mono text-slate-300 shrink-0">
+                                        {formatIN(ct.population)}
+                                      </span>
+                                    </div>
+                                    <div className="text-[9.5px] text-sky-300/85 truncate">
+                                      {ct.areaKm2} km² · PIN: {ct.pincodes.map((p) => p.code).join(', ')}
+                                    </div>
+                                  </button>
+                                  {canEdit && onRemoveCityFromZone && cz.zone.cities.length > 1 && (
+                                    <button
+                                      type="button"
+                                      title="Remove city from this zone"
+                                      onClick={() => onRemoveCityFromZone(cz.zone.id, ct.id)}
+                                      className="p-0.5 text-slate-400 hover:text-red-400 cursor-pointer shrink-0"
+                                    >
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  )}
+                                </div>
                               ))}
                             </div>
+
+                            {/* Quick + Add Free City to this Zone */}
+                            {canEdit && onAddCityToZone && freeCities.length > 0 && (
+                              <select
+                                value=""
+                                onChange={(e) => {
+                                  const city = freeCities.find((x) => x.id === e.target.value);
+                                  if (city) onAddCityToZone(cz.zone.id, city);
+                                }}
+                                className="w-full rounded-lg bg-slate-900/90 border border-white/15 px-2 py-1 text-[10px] text-emerald-300 font-semibold cursor-pointer"
+                              >
+                                <option value="">+ Add unzoned city to Zone {zIdx + 1}...</option>
+                                {freeCities.map((fc) => (
+                                  <option key={fc.id} value={fc.id}>
+                                    {fc.name} ({formatLakhs(fc.population)} · {fc.areaKm2} km²)
+                                  </option>
+                                ))}
+                              </select>
+                            )}
                           </div>
 
-                          {/* Right Zone Total + Distributor */}
+                          {/* Right Zone Total + Area + Distributor */}
                           <button
                             type="button"
                             onClick={() => onSelectZone(cz.zone.id)}
@@ -329,6 +401,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                           >
                             <div className="text-xs font-black text-white">{formatIN(cz.zone.population)}</div>
                             <div className="text-[10px] font-bold text-emerald-400">{cz.populationSharePct}%</div>
+                            <div className="text-[9.5px] text-slate-300">{formatIN(cz.zone.areaKm2)} km²</div>
                             <div className="text-[10px] text-slate-400 truncate max-w-[90px] mt-0.5">
                               {cz.zone.distributor ? cz.zone.distributor.firmName : 'Tap Zone'}
                             </div>
@@ -363,6 +436,66 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                         </div>
                       </button>
                     ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Free / Unzoned Cities List (Precision Manual Zone Builder!) */}
+              {freeCities.length > 0 && (
+                <div className="p-3 rounded-xl bg-sky-950/35 border border-sky-400/30 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-sky-300">
+                      Unzoned Cities ({freeCities.length})
+                    </span>
+                    {canEdit && onCreateZoneFromCities && pickedFreeCityIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const chosen = freeCities.filter((c) => pickedFreeCityIds.includes(c.id));
+                          if (chosen.length > 0) {
+                            onCreateZoneFromCities(selectedDistrict, chosen);
+                            setPickedFreeCityIds([]);
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-500 text-slate-950 font-extrabold text-[10.5px] cursor-pointer"
+                      >
+                        + Group {pickedFreeCityIds.length} → New Zone
+                      </button>
+                    )}
+                  </div>
+                  <div className="space-y-1 max-h-48 overflow-y-auto thin-scroll">
+                    {freeCities.map((fc) => {
+                      const checked = pickedFreeCityIds.includes(fc.id);
+                      return (
+                        <div key={fc.id} className="flex items-center justify-between gap-2 p-1.5 rounded-lg bg-slate-900/80 border border-white/10">
+                          {canEdit && onCreateZoneFromCities && (
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setPickedFreeCityIds((prev) =>
+                                  prev.includes(fc.id) ? prev.filter((x) => x !== fc.id) : [...prev, fc.id]
+                                )
+                              }
+                              className="accent-emerald-500 cursor-pointer shrink-0"
+                            />
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onSelectCity(fc.id)}
+                            className="flex-1 text-left min-w-0 cursor-pointer"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-white truncate">{fc.name}</span>
+                              <span className="font-mono text-slate-300 shrink-0">{formatIN(fc.population)}</span>
+                            </div>
+                            <div className="text-[9.5px] text-sky-300/85 truncate">
+                              {fc.areaKm2} km² · PIN: {fc.pincodes.map((p) => p.code).join(', ')}
+                            </div>
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}

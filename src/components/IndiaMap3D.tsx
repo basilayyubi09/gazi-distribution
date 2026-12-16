@@ -111,19 +111,14 @@ function getRasterStyle(theme: MapTheme): maplibregl.StyleSpecification {
 }
 
 const INDIA_FIT_BOUNDS: [[number, number], [number, number]] = [
-  [68.0, 6.7],
-  [97.5, 37.2],
-];
-
-const INDIA_PAN_BOUNDS: [[number, number], [number, number]] = [
-  [60.0, 2.0],
-  [105.0, 41.0],
+  [67.5, 6.2],
+  [97.8, 37.5],
 ];
 
 function getResponsivePadding(): { top: number; bottom: number; left: number; right: number } {
   const isMobile = typeof window !== 'undefined' && window.innerWidth < 640;
   return isMobile
-    ? { top: 82, bottom: 90, left: 16, right: 16 }
+    ? { top: 68, bottom: 72, left: 8, right: 8 }
     : { top: 96, bottom: 84, left: 48, right: 48 };
 }
 
@@ -238,15 +233,24 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
       style: getRasterStyle(theme),
       bounds: INDIA_FIT_BOUNDS,
       fitBoundsOptions: { padding: getResponsivePadding() },
-      minZoom: 2.5,
-      maxBounds: INDIA_PAN_BOUNDS,
-      pitch: 18,
+      minZoom: 1.5,
+      maxZoom: 16,
+      pitch: 14,
       bearing: 0,
       maxPitch: 68,
+      dragPan: true,
+      scrollZoom: true,
+      doubleClickZoom: true,
+      touchZoomRotate: true,
       dragRotate: true,
       touchPitch: true,
       attributionControl: false,
     });
+
+    const ro = new ResizeObserver(() => {
+      map.resize();
+    });
+    ro.observe(containerRef.current);
 
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
 
@@ -303,6 +307,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
     mapRef.current = map;
 
     return () => {
+      ro.disconnect();
       clearMarkers();
       map.remove();
       mapRef.current = null;
@@ -433,7 +438,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
           geometry: { type: 'Point', coordinates: s.center },
           properties: {
             stateId: s.id,
-            label: `${s.name}\n${formatLakhs(s.population)}`,
+            label: `${s.name}\n${formatLakhs(s.population)} · ${formatIN(s.areaKm2)} km²`,
           },
         }));
 
@@ -574,7 +579,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
               geometry: { type: 'Point', coordinates: d.center },
               properties: {
                 districtId: d.id,
-                label: `${d.name}\n${formatLakhs(d.population)}${mgr !== 'Unassigned' ? ` · ${mgr.split(' ')[0]}` : ''}`,
+                label: `${d.name}\n${formatLakhs(d.population)} · ${formatIN(d.areaKm2)} km²${mgr !== 'Unassigned' ? `\nBy ${mgr.split(' ')[0]}` : ''}`,
               },
             };
           });
@@ -689,7 +694,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
         }
 
         if (level === 'district') {
-          // 0. Render clean Zone pill badge at each Zone polygon centroid (Mysuru/Hyderabad style!)
+          // 0. Render clean Zone pill badge at each Zone polygon centroid (Name + Pop + Area km² + Days)
           zoneFeatures.forEach((zf, zIdx) => {
             const cz: ZoneComputed = zf._cz;
             const [cx, cy] = zf._centroid as [number, number];
@@ -700,13 +705,13 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             zLabelEl.className = `rounded-full px-2.5 py-0.5 shadow-lg border border-white/80 transition-transform hover:scale-105 cursor-pointer flex items-center gap-1.5 ${
               cz.status === 'red' ? 'pulse-red-dot' : ''
             }`;
-            zLabelEl.style.background = 'rgba(2, 6, 23, 0.88)';
+            zLabelEl.style.background = 'rgba(2, 6, 23, 0.9)';
             zLabelEl.style.backdropFilter = 'blur(4px)';
             zLabelEl.innerHTML = `
               <span style="width:7px;height:7px;border-radius:999px;background:${m.hex};flex-shrink:0;"></span>
               <span style="font-size:10px;font-weight:900;color:#ffffff;letter-spacing:0.03em;">${zoneTitle}</span>
               <span style="font-size:9.5px;font-weight:700;color:${cz.zone.distributor ? '#fde047' : '#7dd3fc'};">
-                ${cz.zone.distributor ? `${cz.daysLeft}d` : formatLakhs(cz.zone.population)}
+                ${cz.zone.distributor ? `${cz.daysLeft}d · ` : ''}${formatLakhs(cz.zone.population)} · ${formatIN(cz.zone.areaKm2)}km²
               </span>
             `;
             zLabelEl.onclick = (ev) => {
@@ -733,7 +738,8 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             });
           });
 
-          // 2. Render EVERY City cleanly (compact pill: City Name + Population + status dot) so Zones & white borders stay crisp!
+          // 2. Render EVERY City (Name + Pop + Area km²) AND EVERY Pincode right on the District map!
+          const seenPincodes = new Set<string>();
           Array.from(allCitiesMap.values()).forEach((city) => {
             const zonesForCity = cityZoneMap.get(city.id) || [];
             const primaryZone = zonesForCity[0];
@@ -744,16 +750,16 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             el.className = `rounded-lg px-2 py-0.5 shadow-md border transition-transform hover:scale-105 cursor-pointer text-center ${
               isPicked ? 'ring-2 ring-emerald-300 scale-105' : ''
             }`;
-            el.style.background = isPicked ? 'rgba(6, 78, 59, 0.94)' : 'rgba(2, 6, 23, 0.72)';
-            el.style.borderColor = isPicked ? '#34d399' : 'rgba(255,255,255,0.4)';
+            el.style.background = isPicked ? 'rgba(6, 78, 59, 0.94)' : 'rgba(2, 6, 23, 0.78)';
+            el.style.borderColor = isPicked ? '#34d399' : 'rgba(255,255,255,0.45)';
 
             el.innerHTML = `
               <div style="display:flex;align-items:center;justify-content:center;gap:4px;">
                 <span style="width:6px;height:6px;border-radius:999px;background:${stColor};flex-shrink:0;"></span>
                 <span style="font-size:10.5px;font-weight:800;color:#ffffff;white-space:nowrap;">${isPicked ? '✓ ' : ''}${city.name}</span>
               </div>
-              <div style="font-size:9.5px;font-weight:700;color:#e2e8f0;line-height:1.1;">
-                ${formatIN(city.population)}
+              <div style="font-size:9px;font-weight:700;color:#e2e8f0;line-height:1.15;">
+                ${formatIN(city.population)} · ${formatIN(city.areaKm2)} km²
               </div>
             `;
 
@@ -767,17 +773,45 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             };
 
             markersRef.current.push(
-              new maplibregl.Marker({ element: el, anchor: 'top' })
+              new maplibregl.Marker({ element: el, anchor: 'bottom' })
                 .setLngLat([city.lng, city.lat])
                 .addTo(map)
             );
+
+            // Plot every Pincode of this City on the District map as clickable PIN badges
+            city.pincodes.forEach((pin, pIdx) => {
+              if (seenPincodes.has(pin.code)) return;
+              seenPincodes.add(pin.code);
+              const needsOffset = Math.hypot(pin.lng - city.lng, pin.lat - city.lat) < 0.012;
+              const angle = (pIdx / Math.max(1, city.pincodes.length)) * Math.PI * 2 + 0.4;
+              const pLng = needsOffset ? city.lng + Math.cos(angle) * 0.024 : pin.lng;
+              const pLat = needsOffset ? city.lat - 0.014 + Math.sin(angle) * 0.016 : pin.lat;
+
+              const pinEl = document.createElement('button');
+              pinEl.className = 'rounded-md px-1.5 py-0.5 shadow border border-sky-300/70 bg-sky-950/90 hover:bg-sky-500 hover:text-slate-950 text-sky-200 transition-transform hover:scale-105 cursor-pointer';
+              pinEl.style.fontSize = '9px';
+              pinEl.style.fontWeight = '800';
+              pinEl.style.fontFamily = 'monospace';
+              pinEl.textContent = `${pin.code}`;
+              pinEl.title = `${city.name} · PIN ${pin.code} (~${pin.villageCount || pin.villages.length} villages)`;
+              pinEl.onclick = (ev) => {
+                ev.stopPropagation();
+                callbacksRef.current.onSelectCity(city.id);
+                setTimeout(() => callbacksRef.current.onSelectPincode(pin.code), 20);
+              };
+              markersRef.current.push(
+                new maplibregl.Marker({ element: pinEl, anchor: 'top' })
+                  .setLngLat([pLng, pLat])
+                  .addTo(map)
+              );
+            });
           });
 
           const bbox = selectedDistrict.bbox;
           if (bbox) {
-            map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding: pad, pitch: 24, duration: 900, maxZoom: 11.4 });
+            map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding: pad, pitch: 22, duration: 900, maxZoom: 11.4 });
           } else {
-            map.flyTo({ center: selectedDistrict.center, zoom: 9.2, pitch: 24, duration: 900 });
+            map.flyTo({ center: selectedDistrict.center, zoom: 9.2, pitch: 22, duration: 900 });
           }
           return;
         }
@@ -839,7 +873,10 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
                 ${cz.zone.distributor ? cz.zone.distributor.firmName : cz.zone.name}
               </div>
               <div style="font-size:10px;color:#34d399;font-weight:700;margin-top:1px;">
-                ${cz.zone.distributor ? `${formatIN(cz.zone.activeOrder?.packets || 0)} pkts · ` : ''}By ${cz.zone.managedBy}
+                ${formatLakhs(cz.zone.population)} · ${formatIN(cz.zone.areaKm2)} km² · By ${cz.zone.managedBy}
+              </div>
+              <div style="font-size:9.5px;color:#cbd5e1;margin-top:1px;">
+                ${cz.zone.distributor ? `${formatIN(cz.zone.activeOrder?.packets || 0)} pkts` : `Target ${formatIN(cz.zone.targetPackets)} pkts`}
               </div>
             `;
             zEl.onclick = (ev) => {
@@ -854,9 +891,14 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             );
           });
 
-          selectedCity.pincodes.forEach((pin) => {
+          selectedCity.pincodes.forEach((pin, pIdx) => {
             const pEl = document.createElement('button');
             const vCount = pin.villageCount || pin.villages.length;
+            const tooClose = selectedCity.pincodes.slice(0, pIdx).some((o) => Math.hypot(o.lng - pin.lng, o.lat - pin.lat) < 0.008);
+            const pAngle = (pIdx / Math.max(1, selectedCity.pincodes.length)) * Math.PI * 2;
+            const pLng = tooClose ? pin.lng + Math.cos(pAngle) * 0.022 : pin.lng;
+            const pLat = tooClose ? pin.lat + Math.sin(pAngle) * 0.016 : pin.lat;
+
             pEl.className = 'text-left rounded-2xl px-3 py-2 shadow-2xl border-2 border-sky-400 bg-slate-950/92 hover:scale-105 transition cursor-pointer';
             pEl.innerHTML = `
               <div style="font-family:monospace;font-size:13px;font-weight:900;color:#38bdf8;">PIN ${pin.code}</div>
@@ -869,7 +911,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             };
             markersRef.current.push(
               new maplibregl.Marker({ element: pEl, anchor: 'top' })
-                .setLngLat([pin.lng, pin.lat])
+                .setLngLat([pLng, pLat])
                 .addTo(map)
             );
           });

@@ -347,6 +347,44 @@ export function computeDistrictVoronoiPolygons(
 }
 
 /**
+ * Recalculates Zone totals & display title after adding/removing Cities.
+ */
+export function recalcZoneTotals(zone: ZoneRecord, zoneIndex?: number): ZoneRecord {
+  const totalPop = zone.cities.reduce((s, c) => s + c.population, 0);
+  const totalArea = Math.max(10, zone.cities.reduce((s, c) => s + c.areaKm2, 0));
+  const numLabel = zoneIndex !== undefined ? `Zone ${zoneIndex + 1}` : zone.name.split('·')[0].trim() || 'Zone';
+  return {
+    ...zone,
+    areaKm2: totalArea,
+    population: totalPop,
+    targetPackets: Math.max(4000, Math.round(totalPop / 100000) * 1000),
+    cityIds: zone.cities.map((c) => c.id),
+    name: `${numLabel} · ${zone.cities.map((c) => c.name).join(' & ') || zone.districtName}`,
+  };
+}
+
+/**
+ * Re-partitions all Zones inside a District cleanly using Voronoi cells so there are zero overlaps or gaps.
+ */
+export function rebalanceDistrictZonePolygons(
+  districtZones: ZoneRecord[],
+  district: DistrictRecord,
+  districtRing?: [number, number][]
+): ZoneRecord[] {
+  if (districtZones.length === 0) return [];
+  const ring = districtRing && districtRing.length >= 4 ? districtRing : buildDistrictFallbackRing(district);
+  const polys = computeDistrictVoronoiPolygons(districtZones, ring);
+  return districtZones.map((z, idx) => {
+    const polygon = polys[idx] && polys[idx].length >= 4 ? polys[idx] : ring;
+    return {
+      ...z,
+      polygon,
+      center: computePolygonCentroid(polygon),
+    };
+  });
+}
+
+/**
  * Generates seamless organic Voronoi polygon Zones fitted inside a district's real boundary
  * grouped geographically by city location & balanced by 5–7 Lakh population target.
  */
@@ -362,24 +400,59 @@ export function autoSuggestZonesForDistrict(
     : Math.max(1, Math.min(20, Math.round(district.population / targetPopPerZone)));
 
   const ring = districtRing && districtRing.length >= 4 ? districtRing : buildDistrictFallbackRing(district);
-  const cityPool: CityGeo[] = district.cities || [];
+  const rawPool: CityGeo[] = district.cities || [];
 
-  // Initialize seeds: pick spaced-out representative city locations or spiral seeds inside the ring
+  // When count > number of cities in the catalog, split the largest cities into real sub-city units (splitting their pincodes too)
+  let cityPool: CityGeo[] = rawPool.map((c) => ({ ...c }));
+  if (cityPool.length > 0 && count > cityPool.length) {
+    let partSeq = 1;
+    while (cityPool.length < count) {
+      cityPool.sort((a, b) => b.population - a.population);
+      const biggest = cityPool.shift()!;
+      const halfPop = Math.round(biggest.population / 2);
+      const halfArea = Math.max(8, Math.round(biggest.areaKm2 / 2));
+      const pinsA = biggest.pincodes.filter((_, idx) => idx % 2 === 0);
+      const pinsB = biggest.pincodes.filter((_, idx) => idx % 2 === 1);
+      cityPool.push(
+        {
+          ...biggest,
+          id: `${biggest.id}-A${partSeq}`,
+          name: `${biggest.name} North`,
+          population: halfPop,
+          areaKm2: halfArea,
+          lat: biggest.lat + 0.035,
+          pincodes: pinsA.length > 0 ? pinsA : biggest.pincodes,
+        },
+        {
+          ...biggest,
+          id: `${biggest.id}-B${partSeq}`,
+          name: `${biggest.name} South`,
+          population: biggest.population - halfPop,
+          areaKm2: Math.max(8, biggest.areaKm2 - halfArea),
+          lat: biggest.lat - 0.035,
+          pincodes: pinsB.length > 0 ? pinsB : biggest.pincodes,
+        }
+      );
+      partSeq++;
+    }
+  }
+
+  // Initialize seeds: farthest-point sampling from city pool so Zones cover all areas evenly
   let seeds: [number, number][] = [];
   if (cityPool.length >= count) {
-    // Farthest-point sampling from city pool so Zones naturally cover separate regions of the District
-    seeds.push([cityPool[0].lng, cityPool[0].lat]);
+    const sortedByPop = [...cityPool].sort((a, b) => b.population - a.population);
+    seeds.push([sortedByPop[0].lng, sortedByPop[0].lat]);
     while (seeds.length < count) {
-      let bestCity = cityPool[0];
-      let bestMinDist = -1;
-      for (const ct of cityPool) {
+      let bestCity = sortedByPop[0];
+      let bestScore = -1;
+      for (const ct of sortedByPop) {
         const minD = Math.min(...seeds.map((s) => Math.hypot(ct.lng - s[0], ct.lat - s[1])));
-        if (minD > bestMinDist) {
-          bestMinDist = minD;
+        if (minD > bestScore) {
+          bestScore = minD;
           bestCity = ct;
         }
       }
-      if (bestMinDist < 0.005) break;
+      if (bestScore < 0.002) break;
       seeds.push([bestCity.lng, bestCity.lat]);
     }
   }
@@ -387,22 +460,45 @@ export function autoSuggestZonesForDistrict(
     seeds = generateSeedsInRing(ring, count, district.center);
   }
 
-  // Group every city into its nearest Zone seed so grouped cities stay contiguous on the map
+  // Balanced population-aware assignment: ensure every zone gets >= 1 city if enough cities exist
   const groupedCities: CityGeo[][] = Array.from({ length: count }, () => []);
-  cityPool.forEach((ct) => {
+  const zonePops = new Array<number>(count).fill(0);
+  const avgZonePop = Math.max(100000, district.population / count);
+  const remaining = [...cityPool].sort((a, b) => b.population - a.population);
+
+  // First guarantee 1 city per seed
+  for (let i = 0; i < count && remaining.length > 0; i++) {
     let bestIdx = 0;
     let bestDist = Infinity;
-    seeds.forEach((s, idx) => {
-      const d = Math.hypot(ct.lng - s[0], ct.lat - s[1]);
+    remaining.forEach((ct, rIdx) => {
+      const d = Math.hypot(ct.lng - seeds[i][0], ct.lat - seeds[i][1]);
       if (d < bestDist) {
         bestDist = d;
+        bestIdx = rIdx;
+      }
+    });
+    const chosen = remaining.splice(bestIdx, 1)[0];
+    groupedCities[i].push(chosen);
+    zonePops[i] += chosen.population;
+  }
+
+  // Then assign remaining cities to nearest zone weighted lightly by population balance
+  remaining.forEach((ct) => {
+    let bestIdx = 0;
+    let bestScore = Infinity;
+    seeds.forEach((s, idx) => {
+      const d = Math.hypot(ct.lng - s[0], ct.lat - s[1]);
+      const score = d * (1 + (zonePops[idx] / avgZonePop) * 0.4);
+      if (score < bestScore) {
+        bestScore = score;
         bestIdx = idx;
       }
     });
     groupedCities[bestIdx].push(ct);
+    zonePops[bestIdx] += ct.population;
   });
 
-  // Refine Voronoi seeds from grouped city centroids where present
+  // Refine Voronoi seeds from grouped city centroids
   const refinedSeeds: [number, number][] = seeds.map((s, idx) => {
     const grp = groupedCities[idx];
     if (grp.length > 0) {
@@ -423,36 +519,23 @@ export function autoSuggestZonesForDistrict(
     const center = computePolygonCentroid(polygon);
 
     const assignedCities = groupedCities[i];
-    const parentCity = cityPool.length > 0 ? cityPool[i % cityPool.length] : null;
-    const fallbackCity: CityGeo =
-      assignedCities[0] ||
-      (parentCity
-        ? {
-            ...parentCity,
-            id: `${parentCity.id}-P${i + 1}`,
-            name: `${parentCity.name} (Zone ${i + 1})`,
-            areaKm2: Math.max(8, Math.round(district.areaKm2 / count)),
-            population: Math.round(district.population / count),
-            lat: center[1],
-            lng: center[0],
-          }
-        : {
-            id: `${district.id}-ZC-${i + 1}`,
-            name: `${district.name} Zone ${i + 1}`,
-            areaKm2: Math.max(10, Math.round(district.areaKm2 / count)),
-            population: Math.round(district.population / count),
-            lat: center[1],
-            lng: center[0],
-            pincodes: [
-              {
-                code: String(400001 + i * 11),
-                lat: center[1],
-                lng: center[0],
-                villageCount: Math.max(8, Math.round(district.villagesCount / count)),
-                villages: [`Main Ward ${i + 1}`, `Market Yard ${i + 1}`, `Cluster ${i + 1}`],
-              },
-            ],
-          });
+    const fallbackCity: CityGeo = {
+      id: `${district.id}-ZC-${i + 1}`,
+      name: `${district.name} Sector ${i + 1}`,
+      areaKm2: Math.max(10, Math.round(district.areaKm2 / count)),
+      population: Math.round(district.population / count),
+      lat: center[1],
+      lng: center[0],
+      pincodes: [
+        {
+          code: String(400001 + i * 11),
+          lat: center[1],
+          lng: center[0],
+          villageCount: Math.max(8, Math.round(district.villagesCount / count)),
+          villages: [`Main Ward ${i + 1}`, `Market Yard ${i + 1}`, `Cluster ${i + 1}`],
+        },
+      ],
+    };
 
     const zoneCities = assignedCities.length > 0 ? assignedCities : [fallbackCity];
     const zPop =

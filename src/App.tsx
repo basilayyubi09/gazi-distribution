@@ -49,6 +49,8 @@ import {
   formatIN,
   formatLakhs,
   getOrCreateDeviceId,
+  rebalanceDistrictZonePolygons,
+  recalcZoneTotals,
   splitCityIntoZones,
   STATUS_COLORS,
 } from './utils/zoneLogic';
@@ -436,30 +438,102 @@ export function App() {
     showToast(`Created ${newZones.length} Zones in ${district.name}!`);
   };
 
-  const handleSaveCitiesAsZone = async () => {
-    if (!currentUser || currentUser.role === 'telecaller' || !selectedDistrict || selectedBuilderCityIds.length === 0) return;
-    const existing = db.zones.filter((z) => z.districtId === selectedDistrict.id);
-    const allDistrictCities = [
-      ...selectedDistrict.cities,
-      ...existing.flatMap((z) => z.cities),
-    ];
-    const pickedCities = selectedBuilderCityIds
-      .map((id) => allDistrictCities.find((c) => c.id === id))
-      .filter((c): c is CityGeo => Boolean(c));
-    if (pickedCities.length === 0) return;
+  const handleCreateZoneFromCitiesList = async (district: DistrictRecord, pickedCities: CityGeo[]) => {
+    if (!currentUser || currentUser.role === 'telecaller' || pickedCities.length === 0) return;
+    const existing = db.zones.filter((z) => z.districtId === district.id);
+    const owner = db.assignments.find((a) => a.districtId === district.id)?.telecallerName || 'Unassigned';
+    const districtRing = await fetchDistrictRing(district);
 
-    const owner = db.assignments.find((a) => a.districtId === selectedDistrict.id)?.telecallerName || 'Unassigned';
-    const districtRing = await fetchDistrictRing(selectedDistrict);
-    const newZone = buildZoneFromCities(selectedDistrict, pickedCities, existing, owner, districtRing);
+    // Prevent double-assigning same city if already inside another zone
+    const pickedIds = new Set(pickedCities.map((c) => c.id));
+    const cleanedExisting = existing
+      .map((z, idx) => {
+        const remainingCities = z.cities.filter((c) => !pickedIds.has(c.id));
+        if (remainingCities.length === z.cities.length) return z;
+        if (remainingCities.length === 0) return null;
+        return recalcZoneTotals({ ...z, cities: remainingCities }, idx);
+      })
+      .filter((z): z is ZoneRecord => Boolean(z));
+
+    const newZone = buildZoneFromCities(district, pickedCities, cleanedExisting, owner, districtRing);
+    const rebalanced = rebalanceDistrictZonePolygons([...cleanedExisting, newZone], district, districtRing);
 
     updateDb((prev) => ({
       ...prev,
-      zones: [...prev.zones, newZone],
+      zones: [...prev.zones.filter((z) => z.districtId !== district.id), ...rebalanced],
     }));
+    for (const z of rebalanced) {
+      await pushToGoogleSheets('saveZone', currentUser.role, deviceId, z);
+    }
+    showToast(`Created ${newZone.id} (${pickedCities.map((c) => c.name).join(' + ')})!`);
+  };
+
+  const handleSaveCitiesAsZone = async () => {
+    if (!selectedDistrict || selectedBuilderCityIds.length === 0) return;
+    const existing = db.zones.filter((z) => z.districtId === selectedDistrict.id);
+    const allDistrictCities = [...selectedDistrict.cities, ...existing.flatMap((z) => z.cities)];
+    const pickedCities = selectedBuilderCityIds
+      .map((id) => allDistrictCities.find((c) => c.id === id))
+      .filter((c): c is CityGeo => Boolean(c));
     setCityBuilderMode(false);
     setSelectedBuilderCityIds([]);
-    await pushToGoogleSheets('saveZone', currentUser.role, deviceId, newZone);
-    showToast(`Saved ${newZone.id} (${pickedCities.map((c) => c.name).join(' + ')})!`);
+    await handleCreateZoneFromCitiesList(selectedDistrict, pickedCities);
+  };
+
+  const handleAddCityToZone = async (targetZoneId: string, city: CityGeo) => {
+    if (!currentUser || currentUser.role === 'telecaller' || !selectedDistrict) return;
+    const districtRing = await fetchDistrictRing(selectedDistrict);
+    const distZones = db.zones
+      .filter((z) => z.districtId === selectedDistrict.id)
+      .map((z, idx) => {
+        if (z.id !== targetZoneId) return z;
+        if (z.cities.some((c) => c.id === city.id)) return z;
+        return recalcZoneTotals({ ...z, cities: [...z.cities, city] }, idx);
+      });
+    const rebalanced = rebalanceDistrictZonePolygons(distZones, selectedDistrict, districtRing);
+    updateDb((prev) => ({
+      ...prev,
+      zones: [...prev.zones.filter((z) => z.districtId !== selectedDistrict.id), ...rebalanced],
+    }));
+    const updated = rebalanced.find((z) => z.id === targetZoneId);
+    if (updated) await pushToGoogleSheets('saveZone', currentUser.role, deviceId, updated);
+    showToast(`Added ${city.name} to ${targetZoneId}!`);
+  };
+
+  const handleRemoveCityFromZone = async (targetZoneId: string, remCityId: string) => {
+    if (!currentUser || currentUser.role === 'telecaller' || !selectedDistrict) return;
+    const districtRing = await fetchDistrictRing(selectedDistrict);
+    const distZones = db.zones
+      .filter((z) => z.districtId === selectedDistrict.id)
+      .map((z, idx) => {
+        if (z.id !== targetZoneId) return z;
+        const left = z.cities.filter((c) => c.id !== remCityId);
+        return left.length > 0 ? recalcZoneTotals({ ...z, cities: left }, idx) : z;
+      });
+    const rebalanced = rebalanceDistrictZonePolygons(distZones, selectedDistrict, districtRing);
+    updateDb((prev) => ({
+      ...prev,
+      zones: [...prev.zones.filter((z) => z.districtId !== selectedDistrict.id), ...rebalanced],
+    }));
+    const updated = rebalanced.find((z) => z.id === targetZoneId);
+    if (updated) await pushToGoogleSheets('saveZone', currentUser.role, deviceId, updated);
+    showToast(`Updated ${targetZoneId}!`);
+  };
+
+  const handleDeleteZone = async (targetZoneId: string) => {
+    if (!currentUser || currentUser.role === 'telecaller' || !selectedDistrict) return;
+    const districtRing = await fetchDistrictRing(selectedDistrict);
+    const remaining = db.zones.filter((z) => z.districtId === selectedDistrict.id && z.id !== targetZoneId);
+    const rebalanced = rebalanceDistrictZonePolygons(remaining, selectedDistrict, districtRing);
+    updateDb((prev) => ({
+      ...prev,
+      zones: [...prev.zones.filter((z) => z.districtId !== selectedDistrict.id), ...rebalanced],
+    }));
+    if (zoneId === targetZoneId) {
+      setZoneId(null);
+      setLevel('district');
+    }
+    showToast(`Deleted zone ${targetZoneId}. Cities returned to Unzoned pool.`);
   };
 
   const handleSplitCity = async (city: CityGeo, parts: number) => {
@@ -468,15 +542,14 @@ export function App() {
     const owner = db.assignments.find((a) => a.districtId === selectedDistrict.id)?.telecallerName || 'Unassigned';
     const districtRing = await fetchDistrictRing(selectedDistrict);
     const newParts = splitCityIntoZones(selectedDistrict, city, parts, existing, owner, districtRing);
+    const untouched = db.zones.filter((z) => z.districtId === selectedDistrict.id && !z.cityIds.includes(city.id));
+    const rebalanced = rebalanceDistrictZonePolygons([...untouched, ...newParts], selectedDistrict, districtRing);
 
     updateDb((prev) => ({
       ...prev,
-      zones: [
-        ...prev.zones.filter((z) => !(z.districtId === selectedDistrict.id && z.cityIds.includes(city.id))),
-        ...newParts,
-      ],
+      zones: [...prev.zones.filter((z) => z.districtId !== selectedDistrict.id), ...rebalanced],
     }));
-    for (const z of newParts) {
+    for (const z of rebalanced) {
       await pushToGoogleSheets('saveZone', currentUser.role, deviceId, z);
     }
     showToast(`Split ${city.name} into ${newParts.length} Zones!`);
@@ -1232,6 +1305,10 @@ export function App() {
         onSelectCity={handleSelectCity}
         onSelectPincode={handleSelectPincode}
         onAutoSuggestZones={handleAutoSuggestZones}
+        onCreateZoneFromCities={handleCreateZoneFromCitiesList}
+        onAddCityToZone={handleAddCityToZone}
+        onRemoveCityFromZone={handleRemoveCityFromZone}
+        onDeleteZone={handleDeleteZone}
         onOpenDistributorModal={(z, mode) => setDistModalState({ zone: z, mode })}
         onRemoveDistributor={handleRemoveDistributor}
         onOpenPoster={(d) => setPosterDistrict(d)}

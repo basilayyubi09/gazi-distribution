@@ -122,13 +122,71 @@ export function computeZoneMetrics(zone: ZoneRecord, districtPopulation: number)
 }
 
 /**
- * Generates clean 3D-ready polygon sectors inside a district's bounding box
+ * Sutherland-Hodgman polygon clipper: clips a GeoJSON ring strictly inside a [minX, minY, maxX, maxY] box
+ * so divided zones follow the exact real-world District boundary without sticking out!
+ */
+export function clipPolygonToBox(
+  ring: [number, number][],
+  box: [number, number, number, number]
+): [number, number][] {
+  const [minX, minY, maxX, maxY] = box;
+  if (!ring || ring.length < 3) return [];
+
+  const clipEdge = (
+    pts: [number, number][],
+    inside: (p: [number, number]) => boolean,
+    intersect: (a: [number, number], b: [number, number]) => [number, number]
+  ): [number, number][] => {
+    if (pts.length === 0) return [];
+    const out: [number, number][] = [];
+    for (let i = 0; i < pts.length; i++) {
+      const curr = pts[i];
+      const prev = pts[(i + pts.length - 1) % pts.length];
+      const cIn = inside(curr);
+      const pIn = inside(prev);
+      if (cIn) {
+        if (!pIn) out.push(intersect(prev, curr));
+        out.push(curr);
+      } else if (pIn) {
+        out.push(intersect(prev, curr));
+      }
+    }
+    return out;
+  };
+
+  let pts = ring.slice(0, ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1] ? -1 : undefined);
+  pts = clipEdge(pts, (p) => p[0] >= minX, (a, b) => [minX, a[1] + ((b[1] - a[1]) * (minX - a[0])) / (b[0] - a[0] || 1e-9)]);
+  pts = clipEdge(pts, (p) => p[0] <= maxX, (a, b) => [maxX, a[1] + ((b[1] - a[1]) * (maxX - a[0])) / (b[0] - a[0] || 1e-9)]);
+  pts = clipEdge(pts, (p) => p[1] >= minY, (a, b) => [a[0] + ((b[0] - a[0]) * (minY - a[1])) / (b[1] - a[1] || 1e-9), minY]);
+  pts = clipEdge(pts, (p) => p[1] <= maxY, (a, b) => [a[0] + ((b[0] - a[0]) * (maxY - a[1])) / (b[1] - a[1] || 1e-9), maxY]);
+
+  if (pts.length < 3) return [];
+  const closed = pts.map((p) => [Number(p[0].toFixed(4)), Number(p[1].toFixed(4))] as [number, number]);
+  closed.push(closed[0]);
+  return closed;
+}
+
+export function computePolygonCentroid(ring: [number, number][]): [number, number] {
+  if (!ring || ring.length === 0) return [78.96, 20.59];
+  let sx = 0;
+  let sy = 0;
+  const n = ring.length > 1 && ring[0][0] === ring[ring.length - 1][0] ? ring.length - 1 : ring.length;
+  for (let i = 0; i < n; i++) {
+    sx += ring[i][0];
+    sy += ring[i][1];
+  }
+  return [Number((sx / n).toFixed(4)), Number((sy / n).toFixed(4))];
+}
+
+/**
+ * Generates clean polygon sectors fitted inside a district's real shape/bbox
  * divided according to the 5–7 Lakh population target rule.
  */
 export function autoSuggestZonesForDistrict(
   district: DistrictRecord,
   targetPopPerZone: number = 600000,
-  managedByOverride?: string
+  managedByOverride?: string,
+  districtRing?: [number, number][]
 ): ZoneRecord[] {
   const count = Math.max(1, Math.min(16, Math.round(district.population / targetPopPerZone)));
   const bbox = district.bbox || [
@@ -150,24 +208,30 @@ export function autoSuggestZonesForDistrict(
   for (let i = 0; i < count; i++) {
     const r = Math.floor(i / cols);
     const c = i % cols;
-    const padX = cellW * 0.06;
-    const padY = cellH * 0.06;
-    const x1 = minX + c * cellW + padX;
-    const x2 = minX + (c + 1) * cellW - padX;
-    const y1 = maxY - (r + 1) * cellH + padY;
-    const y2 = maxY - r * cellH - padY;
+    const x1 = minX + c * cellW;
+    const x2 = minX + (c + 1) * cellW;
+    const y1 = maxY - (r + 1) * cellH;
+    const y2 = maxY - r * cellH;
 
-    const polygon: [number, number][] = [
+    let polygon: [number, number][] = [
       [Number(x1.toFixed(4)), Number(y1.toFixed(4))],
       [Number(x2.toFixed(4)), Number(y1.toFixed(4))],
       [Number(x2.toFixed(4)), Number(y2.toFixed(4))],
       [Number(x1.toFixed(4)), Number(y2.toFixed(4))],
       [Number(x1.toFixed(4)), Number(y1.toFixed(4))],
     ];
-    const center: [number, number] = [
+    let center: [number, number] = [
       Number(((x1 + x2) / 2).toFixed(4)),
       Number(((y1 + y2) / 2).toFixed(4)),
     ];
+
+    if (districtRing && districtRing.length >= 4) {
+      const clipped = clipPolygonToBox(districtRing, [x1, y1, x2, y2]);
+      if (clipped.length >= 4) {
+        polygon = clipped;
+        center = computePolygonCentroid(clipped);
+      }
+    }
 
     const assignedCities = cityPool.filter((_, idx) => idx % count === i);
     const fallbackCity: CityGeo = assignedCities[0] || {

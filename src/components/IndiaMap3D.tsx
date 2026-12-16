@@ -11,7 +11,7 @@ import type {
   ZoneComputed,
   ZoneStatus,
 } from '../types';
-import { formatIN, formatLakhs, STATUS_COLORS } from '../utils/zoneLogic';
+import { clipPolygonToBox, computePolygonCentroid, formatIN, formatLakhs, STATUS_COLORS } from '../utils/zoneLogic';
 
 interface IndiaMap3DProps {
   theme: MapTheme;
@@ -432,6 +432,8 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
         return;
       }
 
+      let selectedDistrictRing: [number, number][] | undefined;
+
       // ================= LEVEL 2+: STATE GEOJSON (DISTINCT BORDER COLOR PER DISTRICT) =================
       if (selectedState) {
         const slug = (selectedState as any).slug;
@@ -459,6 +461,19 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
                 const dObj = byGeoName.get(dName.toLowerCase());
                 return selectedDistrict && dObj?.id === selectedDistrict.id;
               });
+
+        if (level !== 'state' && featuresToShow[0]?.geometry) {
+          const g = featuresToShow[0].geometry;
+          if (g.type === 'Polygon') {
+            selectedDistrictRing = g.coordinates[0];
+          } else if (g.type === 'MultiPolygon') {
+            // Pick largest outer ring
+            selectedDistrictRing = g.coordinates.reduce(
+              (best: any[], poly: any[]) => (poly[0].length > best.length ? poly[0] : best),
+              g.coordinates[0][0]
+            );
+          }
+        }
 
         const distFeatures = featuresToShow.map((f: any) => {
           const dName = String(f.properties.district || f.properties.dt_nm || '');
@@ -598,22 +613,41 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
           .map((cz, i) => {
             const visible = filterStatus === 'all' || cz.status === filterStatus;
             const zoneBorder = cz.status === 'available' ? getDistinctColor(cz.zone.id + i) : STATUS_COLORS[cz.status].hex;
+            let poly = cz.zone.polygon!;
+            // Automatically clip any rectangular zone polygon to the real District GeoJSON boundary!
+            if (selectedDistrictRing && selectedDistrictRing.length >= 4 && poly.length <= 6) {
+              const xs = poly.map((p) => p[0]);
+              const ys = poly.map((p) => p[1]);
+              const clipped = clipPolygonToBox(selectedDistrictRing, [
+                Math.min(...xs),
+                Math.min(...ys),
+                Math.max(...xs),
+                Math.max(...ys),
+              ]);
+              if (clipped.length >= 4) poly = clipped;
+            }
             return {
               type: 'Feature',
-              geometry: { type: 'Polygon', coordinates: [cz.zone.polygon!] },
+              geometry: { type: 'Polygon', coordinates: [poly] },
               properties: {
                 zoneId: cz.zone.id,
                 fillColor: STATUS_COLORS[cz.status].hex,
                 borderColor: zoneBorder,
-                opacity: level === 'district' ? (visible ? 0.36 : 0.08) : 0.22,
+                opacity: level === 'district' ? (visible ? 0.44 : 0.08) : 0.24,
               },
+              _centroid: computePolygonCentroid(poly),
+              _cz: cz,
+              _border: zoneBorder,
             };
           });
 
         if (zoneFeatures.length > 0) {
           map.addSource('zone-src', {
             type: 'geojson',
-            data: { type: 'FeatureCollection', features: zoneFeatures as any },
+            data: {
+              type: 'FeatureCollection',
+              features: zoneFeatures.map(({ _centroid, _cz, _border, ...f }) => f) as any,
+            },
           });
 
           map.addLayer({
@@ -643,49 +677,40 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             source: 'zone-src',
             paint: {
               'line-color': ['get', 'borderColor'],
-              'line-width': 2.5,
+              'line-width': 2.6,
               'line-opacity': 0.95,
             },
           });
         }
 
-        // At District level: show ONLY Zone cards (with Zone Number + Cities count + Distributor + Validity + Managed By)
+        // At District level: sleek compact Zone Pills so boundaries & colors stay 100% visible!
         if (level === 'district') {
-          distZones.forEach((cz) => {
+          zoneFeatures.forEach((zf) => {
+            const cz = zf._cz;
             if (filterStatus !== 'all' && cz.status !== filterStatus) return;
             const el = document.createElement('button');
             const m = STATUS_COLORS[cz.status];
-            el.className = `text-left rounded-xl px-3 py-2 shadow-xl border transition-transform hover:scale-105 cursor-pointer ${
+            const shortId = cz.zone.id.split('-').pop() || cz.zone.id;
+            el.className = `rounded-full px-2.5 py-1 shadow-lg border transition-transform hover:scale-110 cursor-pointer flex items-center gap-1.5 ${
               cz.status === 'red' ? 'pulse-red-dot' : ''
             }`;
-            el.style.background = 'rgba(6, 12, 16, 0.92)';
-            el.style.backdropFilter = 'blur(12px)';
-            el.style.borderColor = m.hex;
-            el.style.minWidth = '164px';
-            el.style.maxWidth = '210px';
+            el.style.background = 'rgba(6, 12, 16, 0.88)';
+            el.style.backdropFilter = 'blur(8px)';
+            el.style.borderColor = zf._border;
             el.innerHTML = `
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:2px;">
-                <span style="font-family:monospace;font-size:11px;font-weight:800;color:#fff;">${cz.zone.id}</span>
-                <span style="font-size:10px;font-weight:800;padding:1px 6px;border-radius:999px;background:${m.hex};color:${cz.status==='red'?'#fff':'#06110e'};">
-                  ${cz.zone.distributor ? `${cz.daysLeft}d left` : 'AVAILABLE'}
-                </span>
-              </div>
-              <div style="font-size:11.5px;font-weight:700;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-                ${cz.zone.distributor ? cz.zone.distributor.firmName : cz.zone.name}
-              </div>
-              <div style="font-size:10px;color:#34d399;font-weight:700;margin-top:2px;">
-                ${cz.zone.cities.length} Cities · ${formatLakhs(cz.zone.population)} · ${cz.zone.areaKm2} km²
-              </div>
-              <div style="font-size:10px;color:#cbd5e1;margin-top:1px;">
-                By: <b>${cz.zone.managedBy}</b> · ${cz.zone.activeOrder ? formatIN(cz.zone.activeOrder.packets)+' pkts' : 'Open'}
-              </div>
+              <span style="width:7px;height:7px;border-radius:999px;background:${m.hex};flex-shrink:0;"></span>
+              <span style="font-family:monospace;font-size:10.5px;font-weight:800;color:#fff;">${shortId}</span>
+              <span style="font-size:10px;font-weight:700;color:${cz.zone.distributor ? m.hex : '#38bdf8'};">
+                ${cz.zone.distributor ? `${cz.daysLeft}d` : `${cz.zone.cities.length}C`}
+              </span>
             `;
+            el.title = `${cz.zone.id} · ${cz.zone.distributor ? cz.zone.distributor.firmName : cz.zone.name} · By ${cz.zone.managedBy}`;
             el.onclick = (ev) => {
               ev.stopPropagation();
               callbacksRef.current.onSelectZone(cz.zone.id);
             };
             const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
-              .setLngLat(cz.zone.center)
+              .setLngLat(zf._centroid || cz.zone.center)
               .addTo(map);
             markersRef.current.push(marker);
           });

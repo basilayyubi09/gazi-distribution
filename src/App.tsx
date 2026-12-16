@@ -356,7 +356,32 @@ export function App() {
   const handleAutoSuggestZones = async (district: DistrictRecord, targetPop: number) => {
     if (!currentUser || currentUser.role === 'telecaller') return;
     const owner = db.assignments.find((a) => a.districtId === district.id)?.telecallerName || 'Unassigned';
-    const newZones = autoSuggestZonesForDistrict(district, targetPop, owner);
+
+    let districtRing: [number, number][] | undefined;
+    try {
+      const st = states.find((s) => s.id === district.stateId) as any;
+      if (st?.slug) {
+        const res = await fetch(`./data/geo/states/${st.slug}.geojson`);
+        const geo = await res.json();
+        const feat = geo.features?.find(
+          (f: any) =>
+            String(f.properties?.district || f.properties?.dt_nm || '').toLowerCase() ===
+            district.name.toLowerCase()
+        );
+        if (feat?.geometry?.type === 'Polygon') {
+          districtRing = feat.geometry.coordinates[0];
+        } else if (feat?.geometry?.type === 'MultiPolygon') {
+          districtRing = feat.geometry.coordinates.reduce(
+            (best: any[], poly: any[]) => (poly[0].length > best.length ? poly[0] : best),
+            feat.geometry.coordinates[0][0]
+          );
+        }
+      }
+    } catch {
+      // fallback to bbox
+    }
+
+    const newZones = autoSuggestZonesForDistrict(district, targetPop, owner, districtRing);
 
     updateDb((prev) => ({
       ...prev,

@@ -4,7 +4,9 @@ import {
   ChevronRight,
   Compass,
   Flame,
+  Globe,
   Layers,
+  LayoutDashboard,
   LogOut,
   Menu,
   Search,
@@ -12,9 +14,10 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { IndiaMap3D } from './components/IndiaMap3D';
+import { DashboardView } from './components/DashboardView';
 import { SlideInspector } from './components/SlideInspector';
 import { AdminDrawer } from './components/AdminDrawer';
-import { DistributorModal, LoginGate, PosterModal } from './components/Modals';
+import { DistributorModal, LoginGate, PosterModal, QuickAddDistributorModal } from './components/Modals';
 import {
   getSavedSessionUser,
   getSheetsApiUrl,
@@ -79,6 +82,7 @@ export function App() {
   const [inspectorOpen, setInspectorOpen] = useState(false);
 
   // Filters & Modes
+  const [viewMode, setViewMode] = useState<'map' | 'dashboard'>('map');
   const [filterStatus, setFilterStatus] = useState<ZoneStatus | 'all'>('all');
   const [whitespaceMode, setWhitespaceMode] = useState(false);
   const [myAssignedOnly, setMyAssignedOnly] = useState(false);
@@ -88,6 +92,7 @@ export function App() {
 
   // Modals
   const [distModalState, setDistModalState] = useState<{ zone: ZoneComputed; mode: 'appoint' | 'reorder' } | null>(null);
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [posterDistrict, setPosterDistrict] = useState<DistrictRecord | null>(null);
 
   const showToast = (msg: string) => {
@@ -552,55 +557,147 @@ export function App() {
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-slate-950 select-none">
-      {/* 90% FULL-SCREEN 3D MAP CANVAS */}
-      <IndiaMap3D
-        theme={theme}
-        level={level}
-        states={states}
-        districts={districts}
-        assignments={db.assignments}
-        computedZones={computedZones}
-        selectedState={selectedState}
-        selectedDistrict={selectedDistrict}
-        selectedZone={selectedZone}
-        selectedCity={selectedCity}
-        selectedPincode={selectedPincode}
-        filterStatus={filterStatus}
-        whitespaceMode={whitespaceMode}
-        myAssignedOnly={myAssignedOnly}
-        currentUserName={currentUser.name}
-        onSelectState={handleSelectState}
-        onSelectDistrict={handleSelectDistrict}
-        onSelectZone={handleSelectZone}
-        onSelectCity={handleSelectCity}
-        onSelectPincode={handleSelectPincode}
-      />
+      {/* MAIN WORKSPACE: EITHER 3D MAP OR EASY FULL-SCREEN DASHBOARD & DATA ENTRY */}
+      {viewMode === 'map' ? (
+        <IndiaMap3D
+          theme={theme}
+          level={level}
+          states={states}
+          districts={districts}
+          assignments={db.assignments}
+          computedZones={computedZones}
+          selectedState={selectedState}
+          selectedDistrict={selectedDistrict}
+          selectedZone={selectedZone}
+          selectedCity={selectedCity}
+          selectedPincode={selectedPincode}
+          filterStatus={filterStatus}
+          whitespaceMode={whitespaceMode}
+          myAssignedOnly={myAssignedOnly}
+          currentUserName={currentUser.name}
+          onSelectState={handleSelectState}
+          onSelectDistrict={handleSelectDistrict}
+          onSelectZone={handleSelectZone}
+          onSelectCity={handleSelectCity}
+          onSelectPincode={handleSelectPincode}
+        />
+      ) : (
+        <DashboardView
+          role={currentUser.role}
+          currentUserName={currentUser.name}
+          currentDeviceId={deviceId}
+          users={db.users}
+          devices={db.devices}
+          states={states}
+          districts={districts}
+          assignments={db.assignments}
+          computedZones={computedZones}
+          onJumpToZoneOnMap={(cz) => {
+            setViewMode('map');
+            handleSelectZone(cz.zone.id);
+          }}
+          onOpenQuickAdd={() => setQuickAddOpen(true)}
+          onOpenDistributorModal={(z, mode) => setDistModalState({ zone: z, mode })}
+          onRemoveDistributor={handleRemoveDistributor}
+          onAutoSuggestZones={handleAutoSuggestZones}
+          onAssignDistricts={handleAssignDistricts}
+          onApproveDevice={async (devId) => {
+            updateDb((prev) => ({
+              ...prev,
+              devices: prev.devices.map((d) =>
+                d.deviceId === devId ? { ...d, status: 'approved', approvedAt: new Date().toISOString().slice(0, 10) } : d
+              ),
+            }));
+            await pushToGoogleSheets('approveDevice', currentUser.role, deviceId, { deviceId: devId });
+            showToast(`Device ${devId} approved!`);
+          }}
+          onRevokeDevice={async (devId) => {
+            updateDb((prev) => ({
+              ...prev,
+              devices: prev.devices.map((d) => (d.deviceId === devId ? { ...d, status: 'revoked' } : d)),
+            }));
+            await pushToGoogleSheets('revokeDevice', currentUser.role, deviceId, { deviceId: devId });
+            showToast(`Device ${devId} revoked.`);
+          }}
+          onAddUser={async (u) => {
+            updateDb((prev) => ({ ...prev, users: [...prev.users, u] }));
+            await pushToGoogleSheets('saveUser', currentUser.role, deviceId, u);
+            showToast(`Created user ${u.name} (${u.role}).`);
+          }}
+          onSyncSheets={async (url) => {
+            const res = await syncFromGoogleSheets(url);
+            if (res.ok) {
+              updateDb((prev) => ({
+                users: res.users?.length ? res.users : prev.users,
+                devices: res.devices?.length ? res.devices : prev.devices,
+                assignments: res.assignments?.length ? res.assignments : prev.assignments,
+                zones: res.zones?.length ? res.zones : prev.zones,
+              }));
+              showToast('Synced live with Google Sheets!');
+            } else {
+              showToast(`Sync error: ${res.error}`);
+            }
+          }}
+          onSeedStarterZones={async () => {
+            if (!currentUser || currentUser.role === 'telecaller') return;
+            for (const z of db.zones) {
+              await pushToGoogleSheets('saveZone', currentUser.role, deviceId, z);
+              if (z.distributor && z.activeOrder) {
+                await pushToGoogleSheets('saveDistributorAndOrder', currentUser.role, deviceId, {
+                  zoneId: z.id,
+                  distributor: z.distributor,
+                  order: z.activeOrder,
+                });
+              }
+            }
+            await pushToGoogleSheets('assignDistricts', currentUser.role, deviceId, { assignments: db.assignments });
+            showToast(`Uploaded ${db.zones.length} Zones & Assignments to Google Sheets!`);
+          }}
+        />
+      )}
 
-      {/* FLOATING HUD 1: TOP BAR (Brand + Spotlight Search + Role Pill) */}
+      {/* FLOATING HUD 1: TOP BAR (Brand + 3D Map/Dashboard Switcher + Search) */}
       <header className="fixed top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2.5 pointer-events-none">
-        {/* Left: Brand & Command Menu */}
-        <div className="pointer-events-auto flex items-center gap-2 hud-glass rounded-2xl px-2.5 py-1.5">
+        {/* Left: Brand & Mode Switcher */}
+        <div className="pointer-events-auto flex items-center gap-1.5 hud-glass rounded-2xl px-2 py-1.5">
           <button
             onClick={() => setDrawerOpen(true)}
             aria-label="Open Command Center Menu"
             className="relative p-2 rounded-xl hover:bg-white/10 text-white transition cursor-pointer"
           >
-            <Menu className="w-5 h-5" />
+            <Menu className="w-4 h-4" />
             {summaryCounts.red > 0 && (
-              <span className="absolute top-1 right-1 w-2.5 h-2.5 rounded-full bg-red-500 pulse-red-dot" />
+              <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-red-500 pulse-red-dot" />
             )}
           </button>
-          <button onClick={handleResetIndia} className="flex items-center gap-2 pr-2 cursor-pointer">
-            <img src="./gazi-logo.jpg" alt="Gazi Talbina" className="w-8 h-8 rounded-full object-cover border border-emerald-500/40" />
-            <div className="text-left hidden sm:block">
-              <div className="text-xs font-extrabold text-white leading-tight">Gazi Talbina</div>
-              <div className="text-[10px] text-emerald-400 font-semibold leading-tight">3D Distribution</div>
-            </div>
+          <button onClick={() => { setViewMode('map'); handleResetIndia(); }} className="flex items-center gap-2 pr-1 cursor-pointer">
+            <img src="./gazi-logo.jpg" alt="Gazi Talbina" className="w-7 h-7 rounded-full object-cover border border-emerald-500/40" />
           </button>
+          <div className="flex items-center bg-slate-950/70 rounded-xl p-0.5 border border-white/10 text-xs">
+            <button
+              onClick={() => setViewMode('map')}
+              className={`px-2.5 py-1.5 rounded-lg font-bold flex items-center gap-1.5 cursor-pointer transition ${
+                viewMode === 'map' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Globe className="w-3.5 h-3.5" />
+              <span>3D Map</span>
+            </button>
+            <button
+              onClick={() => setViewMode('dashboard')}
+              className={`px-2.5 py-1.5 rounded-lg font-bold flex items-center gap-1.5 cursor-pointer transition ${
+                viewMode === 'dashboard' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <LayoutDashboard className="w-3.5 h-3.5" />
+              <span>Dashboard & Entry</span>
+            </button>
+          </div>
         </div>
 
-        {/* Center: Spotlight Search & Clickable Breadcrumb */}
-        <div className="pointer-events-auto flex-1 max-w-xl min-w-[230px] space-y-1.5">
+        {/* Center: Spotlight Search & Clickable Breadcrumb (Shown on 3D Map) */}
+        {viewMode === 'map' && (
+          <div className="pointer-events-auto flex-1 max-w-xl min-w-[230px] space-y-1.5">
           <div className="relative">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
             <input
@@ -708,6 +805,7 @@ export function App() {
             </div>
           </div>
         </div>
+        )}
 
         {/* Right: Role Pill + My Zones + Sign Out */}
         <div className="pointer-events-auto flex items-center gap-2 hud-glass rounded-2xl px-3 py-1.5 text-xs">
@@ -740,7 +838,9 @@ export function App() {
         </div>
       </header>
 
-      {/* FLOATING HUD 2: BOTTOM-LEFT STATUS DOCK (Live Counts + Whitespace Toggle) */}
+      {/* FLOATING HUD 2: BOTTOM-LEFT STATUS DOCK (Only on 3D Map) */}
+      {viewMode === 'map' && (
+      <>
       <div className="fixed bottom-4 left-3 z-20 flex flex-wrap items-center gap-1.5 max-w-[calc(100vw-80px)]">
         <div className="hud-glass rounded-2xl p-1.5 flex flex-wrap items-center gap-1 text-xs">
           {(['green', 'orange', 'red', 'available', 'plain'] as ZoneStatus[]).map((k) => {
@@ -830,6 +930,8 @@ export function App() {
         onRemoveDistributor={handleRemoveDistributor}
         onOpenPoster={(d) => setPosterDistrict(d)}
       />
+      </>
+      )}
 
       {/* COMMAND CENTER DRAWER */}
       <AdminDrawer
@@ -907,6 +1009,21 @@ export function App() {
           telecallers={db.users.filter((u) => u.role === 'telecaller')}
           onClose={() => setDistModalState(null)}
           onSave={handleSaveDistributor}
+        />
+      )}
+
+      {quickAddOpen && (
+        <QuickAddDistributorModal
+          states={states}
+          districts={districts}
+          zones={computedZones}
+          telecallers={db.users.filter((u) => u.role === 'telecaller')}
+          onClose={() => setQuickAddOpen(false)}
+          onAutoCreateDistrictZones={(d) => handleAutoSuggestZones(d, 600000)}
+          onSave={(form) => {
+            setQuickAddOpen(false);
+            handleSaveDistributor(form);
+          }}
         />
       )}
 

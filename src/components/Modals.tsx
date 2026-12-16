@@ -3,6 +3,7 @@ import { Lock, Printer, ShieldAlert, X } from 'lucide-react';
 import type {
   ApprovedDevice,
   DistrictRecord,
+  StateRecord,
   UserAccount,
   ZoneComputed,
 } from '../types';
@@ -407,6 +408,204 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, zones, onClo
           </div>
         </div>
       </div>
+    </div>
+  );
+};
+
+interface QuickAddModalProps {
+  states: StateRecord[];
+  districts: DistrictRecord[];
+  zones: ZoneComputed[];
+  telecallers: UserAccount[];
+  onClose: () => void;
+  onAutoCreateDistrictZones: (district: DistrictRecord) => void;
+  onSave: (data: {
+    zoneId: string;
+    firmName: string;
+    ownerName: string;
+    phone: string;
+    city: string;
+    gstNumber: string;
+    packets: number;
+    validityDays: number;
+    startDate: string;
+    endDate: string;
+    managedBy: string;
+    extendExisting: boolean;
+  }) => void;
+}
+
+export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
+  states,
+  districts,
+  zones,
+  telecallers,
+  onClose,
+  onAutoCreateDistrictZones,
+  onSave,
+}) => {
+  const [stateId, setStateId] = useState('MH');
+  const stateDistricts = districts.filter((d) => d.stateId === stateId);
+  const [districtId, setDistrictId] = useState('MH-NASH-07');
+  const activeDistrict = stateDistricts.find((d) => d.id === districtId) || stateDistricts[0] || null;
+  const distZones = zones.filter((z) => z.zone.districtId === activeDistrict?.id);
+
+  const [zoneId, setZoneId] = useState(distZones[0]?.zone.id || '');
+  const selectedZone = distZones.find((z) => z.zone.id === zoneId) || distZones[0] || null;
+
+  const [firmName, setFirmName] = useState('');
+  const [ownerName, setOwnerName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [city, setCity] = useState('');
+  const [packets, setPackets] = useState(6000);
+  const [validityDays, setValidityDays] = useState(90);
+  const [managedBy, setManagedBy] = useState(selectedZone?.zone.managedBy || telecallers[0]?.name || 'Unassigned');
+
+  const today = todayISO();
+  const endDate = addDaysISO(today, validityDays);
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!selectedZone) return;
+          onSave({
+            zoneId: selectedZone.zone.id,
+            firmName,
+            ownerName,
+            phone,
+            city: city || selectedZone.zone.cities[0]?.name || activeDistrict?.name || '',
+            gstNumber: '',
+            packets,
+            validityDays,
+            startDate: today,
+            endDate,
+            managedBy,
+            extendExisting: false,
+          });
+        }}
+        className="w-full max-w-lg hud-glass rounded-2xl p-5 space-y-4 border border-white/15 text-xs"
+      >
+        <div className="flex items-center justify-between">
+          <div>
+            <div className="text-emerald-400 font-bold uppercase text-[11px]">Fast Data Entry</div>
+            <h3 className="text-base font-bold text-white">Quick Add Distributor / Order</h3>
+          </div>
+          <button type="button" onClick={onClose} className="p-2 rounded-xl hover:bg-white/10 text-slate-300">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Step 1: Pick State -> District -> Zone */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label className="block text-slate-300 mb-1">State</label>
+            <select
+              value={stateId}
+              onChange={(e) => {
+                const sid = e.target.value;
+                setStateId(sid);
+                const firstD = districts.find((d) => d.stateId === sid);
+                if (firstD) setDistrictId(firstD.id);
+              }}
+              className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white"
+            >
+              {states.map((s) => (
+                <option key={s.id} value={s.id}>{s.name}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-slate-300 mb-1">District</label>
+            <select
+              value={activeDistrict?.id || ''}
+              onChange={(e) => setDistrictId(e.target.value)}
+              className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white"
+            >
+              {stateDistricts.map((d) => (
+                <option key={d.id} value={d.id}>{d.name}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {distZones.length === 0 && activeDistrict ? (
+          <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-2">
+            <span className="text-amber-200">
+              <b>{activeDistrict.name}</b> has no zones yet. Create 5–7L zones in 1 click:
+            </span>
+            <button
+              type="button"
+              onClick={() => onAutoCreateDistrictZones(activeDistrict)}
+              className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-bold shrink-0 cursor-pointer"
+            >
+              Create Zones
+            </button>
+          </div>
+        ) : (
+          <div>
+            <label className="block text-slate-300 mb-1">Select Zone</label>
+            <select
+              value={selectedZone?.zone.id || ''}
+              onChange={(e) => setZoneId(e.target.value)}
+              className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white"
+            >
+              {distZones.map((z) => (
+                <option key={z.zone.id} value={z.zone.id}>
+                  {z.zone.id} · {z.zone.name} ({z.zone.distributor ? `Current: ${z.zone.distributor.firmName}` : 'AVAILABLE'})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {/* Step 2: Distributor & Order */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label className="block text-slate-300 mb-1">Firm Name *</label>
+            <input value={firmName} onChange={(e) => setFirmName(e.target.value)} required placeholder="e.g. Al-Madina Traders" className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white" />
+          </div>
+          <div>
+            <label className="block text-slate-300 mb-1">Owner Name *</label>
+            <input value={ownerName} onChange={(e) => setOwnerName(e.target.value)} required placeholder="Contact person" className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white" />
+          </div>
+          <div>
+            <label className="block text-slate-300 mb-1">Mobile / WhatsApp *</label>
+            <input value={phone} onChange={(e) => setPhone(e.target.value)} required placeholder="10-digit number" className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white" />
+          </div>
+          <div>
+            <label className="block text-slate-300 mb-1">City / Taluka</label>
+            <input value={city} onChange={(e) => setCity(e.target.value)} placeholder="e.g. Malegaon" className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white" />
+          </div>
+          <div>
+            <label className="block text-slate-300 mb-1">Total Packets *</label>
+            <input type="number" min={100} value={packets} onChange={(e) => setPackets(Number(e.target.value))} required className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white font-bold" />
+          </div>
+          <div>
+            <label className="block text-slate-300 mb-1">Validity (Days) *</label>
+            <input type="number" min={7} value={validityDays} onChange={(e) => setValidityDays(Number(e.target.value))} required className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white font-bold" />
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-slate-300 mb-1">Managed By (Telecaller)</label>
+          <select value={managedBy} onChange={(e) => setManagedBy(e.target.value)} className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white">
+            {telecallers.map((t) => (
+              <option key={t.id} value={t.name}>{t.name}</option>
+            ))}
+            <option value="Unassigned">Unassigned</option>
+          </select>
+        </div>
+
+        <button
+          type="submit"
+          disabled={!selectedZone}
+          className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-extrabold text-sm cursor-pointer"
+        >
+          Save Distributor & Activate Zone ({today} → {endDate})
+        </button>
+      </form>
     </div>
   );
 };

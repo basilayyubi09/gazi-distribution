@@ -36,17 +36,17 @@ interface IndiaMap3DProps {
   onSelectPincode: (code: string) => void;
 }
 
-const STATE_BORDER_PALETTE = [
+const BORDER_PALETTE = [
   '#38bdf8', '#34d399', '#fbbf24', '#f472b6', '#a78bfa', '#fb7185',
   '#2dd4bf', '#facc15', '#60a5fa', '#c084fc', '#4ade80', '#f97316',
 ];
 
-function getStateBorderColor(stateId: string): string {
+function getDistinctColor(key: string): string {
   let hash = 0;
-  for (let i = 0; i < stateId.length; i++) {
-    hash = (hash * 31 + stateId.charCodeAt(i)) >>> 0;
+  for (let i = 0; i < key.length; i++) {
+    hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
   }
-  return STATE_BORDER_PALETTE[hash % STATE_BORDER_PALETTE.length];
+  return BORDER_PALETTE[hash % BORDER_PALETTE.length];
 }
 
 function getRasterStyle(theme: MapTheme): maplibregl.StyleSpecification {
@@ -81,7 +81,7 @@ function getRasterStyle(theme: MapTheme): maplibregl.StyleSpecification {
         type: 'raster',
         source: 'basemap',
         paint: {
-          'raster-brightness-max': theme === 'satellite' ? 0.86 : 1,
+          'raster-brightness-max': theme === 'satellite' ? 0.85 : 1,
           'raster-saturation': theme === 'satellite' ? -0.15 : 0,
           'raster-contrast': theme === 'satellite' ? 0.1 : 0,
         },
@@ -189,7 +189,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
       zoom: 4.1,
       minZoom: 3.7,
       maxBounds: INDIA_BOUNDS,
-      pitch: 28,
+      pitch: 26,
       bearing: 0,
       maxPitch: 70,
       dragRotate: true,
@@ -209,28 +209,35 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
         }
       }
 
-      map.on('mousemove', 'india-fill', () => {
-        map.getCanvas().style.cursor = 'pointer';
-      });
-      map.on('mouseleave', 'india-fill', () => {
-        map.getCanvas().style.cursor = '';
-      });
-      map.on('click', 'india-fill', (e) => {
-        const stId = e.features?.[0]?.properties?.stateId;
-        if (stId) callbacksRef.current.onSelectState(String(stId));
-      });
-
-      map.on('mousemove', 'dist-fill', () => {
-        map.getCanvas().style.cursor = 'pointer';
-      });
-      map.on('mouseleave', 'dist-fill', () => {
-        map.getCanvas().style.cursor = '';
-      });
-      map.on('click', 'dist-fill', (e) => {
-        const dId = e.features?.[0]?.properties?.districtId;
-        if (dId) callbacksRef.current.onSelectDistrict(String(dId));
+      // Clickable State fill + label
+      ['india-fill', 'state-labels-layer'].forEach((layer) => {
+        map.on('mousemove', layer, () => {
+          map.getCanvas().style.cursor = 'pointer';
+        });
+        map.on('mouseleave', layer, () => {
+          map.getCanvas().style.cursor = '';
+        });
+        map.on('click', layer, (e) => {
+          const stId = e.features?.[0]?.properties?.stateId;
+          if (stId) callbacksRef.current.onSelectState(String(stId));
+        });
       });
 
+      // Clickable District fill + label (100% reliable!)
+      ['dist-fill', 'dist-labels-layer'].forEach((layer) => {
+        map.on('mousemove', layer, () => {
+          map.getCanvas().style.cursor = 'pointer';
+        });
+        map.on('mouseleave', layer, () => {
+          map.getCanvas().style.cursor = '';
+        });
+        map.on('click', layer, (e) => {
+          const dId = e.features?.[0]?.properties?.districtId;
+          if (dId) callbacksRef.current.onSelectDistrict(String(dId));
+        });
+      });
+
+      // Clickable Zone fill
       map.on('click', 'zone-fill', (e) => {
         const zId = e.features?.[0]?.properties?.zoneId;
         if (zId) callbacksRef.current.onSelectZone(String(zId));
@@ -297,7 +304,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
         if (map.getSource(id)) map.removeSource(id);
       });
 
-      // ================= LEVEL 1: INDIA-ONLY 3D MAP (DISTINCT STATE BOUNDARIES + ON-MAP DETAILS) =================
+      // ================= LEVEL 1: INDIA-ONLY 3D MAP =================
       if (level === 'india' && overviewGeoRef.current) {
         const stateLookupByName = new Map(states.map((s) => [s.name.toLowerCase(), s]));
         const distLookupByKey = new Map(
@@ -314,7 +321,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
           const isHighPopWhitespace =
             whitespaceMode && dtObj && status === 'plain' && dtObj.population >= 1500000;
           const fillColor = isHighPopWhitespace ? '#eab308' : STATUS_COLORS[status].hex;
-          const borderColor = getStateBorderColor(stObj?.id || stName);
+          const borderColor = getDistinctColor(stObj?.id || stName);
 
           const opacity =
             filterStatus !== 'all'
@@ -362,20 +369,19 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
           type: 'line',
           source: 'india-src',
           paint: {
-            'line-color': 'rgba(255,255,255,0.2)',
+            'line-color': 'rgba(255,255,255,0.18)',
             'line-width': 0.5,
           },
         });
 
-        // Distinct vibrant boundary color per Indian State
         map.addLayer({
           id: 'india-state-glow',
           type: 'line',
           source: 'india-src',
           paint: {
             'line-color': ['get', 'borderColor'],
-            'line-width': 3.5,
-            'line-opacity': 0.28,
+            'line-width': 4,
+            'line-opacity': 0.3,
           },
         });
 
@@ -385,18 +391,16 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
           source: 'india-src',
           paint: {
             'line-color': ['get', 'borderColor'],
-            'line-width': 1.8,
-            'line-opacity': 0.92,
+            'line-width': 2,
+            'line-opacity': 0.95,
           },
         });
 
-        // Rich On-Map State Details (Name, Population, Area, Districts) — NO hover popup needed!
         const stateLabelFeatures = states.map((s) => ({
           type: 'Feature',
           geometry: { type: 'Point', coordinates: s.center },
           properties: {
             stateId: s.id,
-            borderColor: getStateBorderColor(s.id),
             label: `${s.name}\n${formatLakhs(s.population)} · ${formatIN(s.areaKm2)} km²\n${s.districtsCount} Dist`,
           },
         }));
@@ -424,11 +428,11 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
           },
         });
 
-        map.flyTo({ center: [79.0, 22.3], zoom: 4.15, pitch: 28, bearing: 0, duration: 1000 });
+        map.flyTo({ center: [79.0, 22.3], zoom: 4.15, pitch: 26, bearing: 0, duration: 900 });
         return;
       }
 
-      // ================= LEVEL 2+: STATE GEOJSON (DISTRICTS + ON-MAP DETAILS) =================
+      // ================= LEVEL 2+: STATE GEOJSON (DISTINCT BORDER COLOR PER DISTRICT) =================
       if (selectedState) {
         const slug = (selectedState as any).slug;
         let stateGeo = stateGeoCacheRef.current[slug];
@@ -445,15 +449,25 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
 
         const stateDistricts = districts.filter((d) => d.stateId === selectedState.id);
         const byGeoName = new Map(stateDistricts.map((d) => [d.name.toLowerCase(), d]));
-        const stateAccent = getStateBorderColor(selectedState.id);
 
-        const distFeatures = stateGeo.features.map((f: any) => {
+        // In district/zone/city/pincode focus mode, ONLY show the selected district!
+        const featuresToShow =
+          level === 'state'
+            ? stateGeo.features
+            : stateGeo.features.filter((f: any) => {
+                const dName = String(f.properties.district || f.properties.dt_nm || '');
+                const dObj = byGeoName.get(dName.toLowerCase());
+                return selectedDistrict && dObj?.id === selectedDistrict.id;
+              });
+
+        const distFeatures = featuresToShow.map((f: any) => {
           const dName = String(f.properties.district || f.properties.dt_nm || '');
           const dObj = byGeoName.get(dName.toLowerCase());
           const status: ZoneStatus = dObj ? districtStatusMap.get(dObj.id) || 'plain' : 'plain';
           const isWhitespace = whitespaceMode && dObj && status === 'plain' && dObj.population >= 1500000;
-          const color = isWhitespace ? '#eab308' : STATUS_COLORS[status].hex;
-          const isFocusedDist = selectedDistrict && dObj?.id === selectedDistrict.id;
+          const fillColor = isWhitespace ? '#eab308' : STATUS_COLORS[status].hex;
+          // Distinct vibrant border color for EVERY district!
+          const borderColor = status === 'plain' ? getDistinctColor(dName) : fillColor;
 
           return {
             ...f,
@@ -461,8 +475,8 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
               ...f.properties,
               districtId: dObj?.id || '',
               districtName: dObj?.name || dName,
-              fillColor: color,
-              borderColor: status === 'plain' ? stateAccent : color,
+              fillColor,
+              borderColor,
               opacity:
                 level === 'state'
                   ? filterStatus !== 'all'
@@ -472,11 +486,9 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
                     : status === 'plain'
                       ? isWhitespace
                         ? 0.42
-                        : 0.18
+                        : 0.2
                       : 0.54
-                  : isFocusedDist
-                    ? 0.14
-                    : 0.05,
+                  : 0.12,
             },
           };
         });
@@ -502,8 +514,8 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
           source: 'dist-src',
           paint: {
             'line-color': ['get', 'borderColor'],
-            'line-width': level === 'state' ? 4 : 2.5,
-            'line-opacity': level === 'state' ? 0.35 : 0.25,
+            'line-width': 4.5,
+            'line-opacity': 0.32,
           },
         });
 
@@ -513,19 +525,19 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
           source: 'dist-src',
           paint: {
             'line-color': ['get', 'borderColor'],
-            'line-width': level === 'state' ? 1.6 : 2.2,
-            'line-opacity': 0.9,
+            'line-width': 2.0,
+            'line-opacity': 0.95,
           },
         });
 
         if (level === 'state') {
-          // On-Map District Details (Name, Population, Area, Cities, Pincodes, Managed By)
           const distLabels = stateDistricts.map((d) => {
             const mgr = assignedMap.get(d.id) || d.managedBy || 'Unassigned';
             return {
               type: 'Feature',
               geometry: { type: 'Point', coordinates: d.center },
               properties: {
+                districtId: d.id,
                 label: `${d.name}\n${formatLakhs(d.population)} · ${formatIN(d.areaKm2)} km²\n${d.citiesCount} Cities · ${mgr === 'Unassigned' ? 'Open' : mgr.split(' ')[0]}`,
               },
             };
@@ -557,15 +569,15 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
           map.flyTo({
             center: selectedState.center,
             zoom: selectedState.zoom,
-            pitch: 42,
-            bearing: -6,
-            duration: 1000,
+            pitch: 38,
+            bearing: 0,
+            duration: 900,
           });
           return;
         }
       }
 
-      // ================= LEVEL 3+: DISTRICT ZONES (ON-MAP DETAILS) =================
+      // ================= LEVEL 3: DISTRICT ZONES (FOCUS-ONLY DRILL-DOWN!) =================
       if (selectedDistrict) {
         const distZones = computedZones.filter(
           (cz) =>
@@ -573,21 +585,27 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             (!myAssignedOnly || cz.zone.managedBy.toLowerCase() === currentUserName.toLowerCase())
         );
 
-        const zoneFeatures = distZones
+        // If drilled into a specific Zone / City / Pincode, show ONLY that Zone on screen!
+        const zonesToRender =
+          level === 'district'
+            ? distZones
+            : selectedZone
+              ? [selectedZone]
+              : distZones;
+
+        const zoneFeatures = zonesToRender
           .filter((cz) => cz.zone.polygon && cz.zone.polygon.length >= 4)
-          .map((cz) => {
-            const isSelected = selectedZone?.zone.id === cz.zone.id;
+          .map((cz, i) => {
             const visible = filterStatus === 'all' || cz.status === filterStatus;
+            const zoneBorder = cz.status === 'available' ? getDistinctColor(cz.zone.id + i) : STATUS_COLORS[cz.status].hex;
             return {
               type: 'Feature',
               geometry: { type: 'Polygon', coordinates: [cz.zone.polygon!] },
               properties: {
                 zoneId: cz.zone.id,
-                name: cz.zone.name,
-                status: cz.status,
                 fillColor: STATUS_COLORS[cz.status].hex,
-                opacity: visible ? (isSelected ? 0.56 : 0.36) : 0.08,
-                lineWidth: isSelected ? 3.2 : 2,
+                borderColor: zoneBorder,
+                opacity: level === 'district' ? (visible ? 0.36 : 0.08) : 0.22,
               },
             };
           });
@@ -613,9 +631,9 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             type: 'line',
             source: 'zone-src',
             paint: {
-              'line-color': ['get', 'fillColor'],
-              'line-width': 7,
-              'line-opacity': 0.32,
+              'line-color': ['get', 'borderColor'],
+              'line-width': 6,
+              'line-opacity': 0.35,
             },
           });
 
@@ -624,133 +642,151 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             type: 'line',
             source: 'zone-src',
             paint: {
-              'line-color': '#ffffff',
-              'line-width': ['get', 'lineWidth'],
-              'line-opacity': 0.9,
+              'line-color': ['get', 'borderColor'],
+              'line-width': 2.5,
+              'line-opacity': 0.95,
             },
           });
         }
 
-        // Rich On-Map Zone Cards (Distributor, Validity, Packets, Area, Pop, Managed By)
-        distZones.forEach((cz) => {
-          if (filterStatus !== 'all' && cz.status !== filterStatus) return;
-          const el = document.createElement('button');
-          const m = STATUS_COLORS[cz.status];
-          const isSel = selectedZone?.zone.id === cz.zone.id;
-          el.className = `text-left rounded-xl px-2.5 py-1.5 shadow-xl border transition-transform hover:scale-105 cursor-pointer ${
-            isSel ? 'ring-2 ring-white scale-105' : ''
-          } ${cz.status === 'red' ? 'pulse-red-dot' : ''}`;
-          el.style.background = 'rgba(6, 12, 16, 0.9)';
-          el.style.backdropFilter = 'blur(12px)';
-          el.style.borderColor = m.hex;
-          el.style.minWidth = '156px';
-          el.style.maxWidth = '196px';
-          el.innerHTML = `
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:2px;">
-              <span style="font-family:monospace;font-size:10px;font-weight:800;color:#fff;">${cz.zone.id}</span>
-              <span style="font-size:10px;font-weight:800;padding:1px 6px;border-radius:999px;background:${m.hex};color:${cz.status==='red'?'#fff':'#06110e'};">
-                ${cz.zone.distributor ? `${cz.daysLeft}d left` : 'AVAILABLE'}
-              </span>
-            </div>
-            <div style="font-size:11px;font-weight:700;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-              ${cz.zone.distributor ? cz.zone.distributor.firmName : cz.zone.name}
-            </div>
-            <div style="font-size:10px;color:#cbd5e1;display:flex;justify-content:space-between;gap:6px;margin-top:2px;">
-              <span>${formatLakhs(cz.zone.population)} · ${cz.zone.areaKm2} km²</span>
-              <span style="color:#34d399;font-weight:700;">${cz.zone.activeOrder ? formatIN(cz.zone.activeOrder.packets)+'p' : 'Open'}</span>
-            </div>
-            <div style="font-size:10px;color:#94a3b8;margin-top:1px;">
-              Managed By: <b style="color:#e2e8f0;">${cz.zone.managedBy}</b>
-            </div>
-          `;
-          el.onclick = (ev) => {
-            ev.stopPropagation();
-            callbacksRef.current.onSelectZone(cz.zone.id);
-          };
-          const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
-            .setLngLat(cz.zone.center)
-            .addTo(map);
-          markersRef.current.push(marker);
-        });
+        // At District level: show ONLY Zone cards (with Zone Number + Cities count + Distributor + Validity + Managed By)
+        if (level === 'district') {
+          distZones.forEach((cz) => {
+            if (filterStatus !== 'all' && cz.status !== filterStatus) return;
+            const el = document.createElement('button');
+            const m = STATUS_COLORS[cz.status];
+            el.className = `text-left rounded-xl px-3 py-2 shadow-xl border transition-transform hover:scale-105 cursor-pointer ${
+              cz.status === 'red' ? 'pulse-red-dot' : ''
+            }`;
+            el.style.background = 'rgba(6, 12, 16, 0.92)';
+            el.style.backdropFilter = 'blur(12px)';
+            el.style.borderColor = m.hex;
+            el.style.minWidth = '164px';
+            el.style.maxWidth = '210px';
+            el.innerHTML = `
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:2px;">
+                <span style="font-family:monospace;font-size:11px;font-weight:800;color:#fff;">${cz.zone.id}</span>
+                <span style="font-size:10px;font-weight:800;padding:1px 6px;border-radius:999px;background:${m.hex};color:${cz.status==='red'?'#fff':'#06110e'};">
+                  ${cz.zone.distributor ? `${cz.daysLeft}d left` : 'AVAILABLE'}
+                </span>
+              </div>
+              <div style="font-size:11.5px;font-weight:700;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                ${cz.zone.distributor ? cz.zone.distributor.firmName : cz.zone.name}
+              </div>
+              <div style="font-size:10px;color:#34d399;font-weight:700;margin-top:2px;">
+                ${cz.zone.cities.length} Cities · ${formatLakhs(cz.zone.population)} · ${cz.zone.areaKm2} km²
+              </div>
+              <div style="font-size:10px;color:#cbd5e1;margin-top:1px;">
+                By: <b>${cz.zone.managedBy}</b> · ${cz.zone.activeOrder ? formatIN(cz.zone.activeOrder.packets)+' pkts' : 'Open'}
+              </div>
+            `;
+            el.onclick = (ev) => {
+              ev.stopPropagation();
+              callbacksRef.current.onSelectZone(cz.zone.id);
+            };
+            const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
+              .setLngLat(cz.zone.center)
+              .addTo(map);
+            markersRef.current.push(marker);
+          });
 
-        // City / Pincode / Village Pins on Map
-        if (selectedZone && (level === 'zone' || level === 'city' || level === 'pincode')) {
+          const bbox = selectedDistrict.bbox;
+          if (bbox) {
+            map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding: 65, pitch: 44, duration: 950, maxZoom: 11.3 });
+          } else {
+            map.flyTo({ center: selectedDistrict.center, zoom: 9.2, pitch: 44, duration: 950 });
+          }
+          return;
+        }
+
+        // ================= LEVEL 4: ZONE LEVEL -> SHOW ONLY CITIES IN THAT ZONE =================
+        if (level === 'zone' && selectedZone) {
           selectedZone.zone.cities.forEach((city) => {
             const cEl = document.createElement('button');
-            const isCitySel = selectedCity?.id === city.id;
-            cEl.className = `px-2.5 py-1 rounded-full text-xs font-bold shadow-lg border cursor-pointer transition ${
-              isCitySel
-                ? 'bg-emerald-500 text-slate-950 border-white scale-110'
-                : 'bg-slate-900/90 text-emerald-300 border-emerald-400/60 hover:bg-emerald-500/20'
-            }`;
-            cEl.textContent = `${city.name} (${city.areaKm2} km² · ${formatLakhs(city.population)})`;
+            const totalVillages = city.pincodes.reduce((s, p) => s + (p.villageCount || p.villages.length), 0);
+            cEl.className = 'text-left rounded-2xl px-3.5 py-2.5 shadow-2xl border-2 border-emerald-400 bg-slate-950/92 hover:scale-105 transition cursor-pointer';
+            cEl.innerHTML = `
+              <div style="font-size:13px;font-weight:800;color:#fff;">${city.name}</div>
+              <div style="font-size:11px;color:#34d399;font-weight:700;margin-top:2px;">
+                ${city.pincodes.length} Pincodes · ~${totalVillages} Villages
+              </div>
+              <div style="font-size:10px;color:#cbd5e1;margin-top:2px;">
+                Pop: ${formatIN(city.population)} · Area: ${city.areaKm2} km²
+              </div>
+              <div style="font-size:10px;color:#38bdf8;font-weight:700;margin-top:3px;">Click to open Pincodes →</div>
+            `;
             cEl.onclick = (ev) => {
               ev.stopPropagation();
               callbacksRef.current.onSelectCity(city.id);
             };
-            const m = new maplibregl.Marker({ element: cEl, anchor: 'bottom' })
+            const m = new maplibregl.Marker({ element: cEl, anchor: 'center' })
               .setLngLat([city.lng, city.lat])
               .addTo(map);
             markersRef.current.push(m);
           });
+
+          map.flyTo({ center: selectedZone.zone.center, zoom: 10.3, pitch: 46, duration: 950 });
+          return;
         }
 
-        if (selectedCity && (level === 'city' || level === 'pincode')) {
+        // ================= LEVEL 5: CITY LEVEL -> SHOW ONLY THAT CITY & ITS PINCODES =================
+        if (level === 'city' && selectedCity) {
           selectedCity.pincodes.forEach((pin) => {
             const pEl = document.createElement('button');
-            const isPinSel = selectedPincode?.code === pin.code;
-            pEl.className = `px-2 py-0.5 rounded-lg font-mono text-xs font-bold shadow-lg border cursor-pointer transition ${
-              isPinSel
-                ? 'bg-sky-400 text-slate-950 border-white scale-110'
-                : 'bg-slate-950/90 text-sky-300 border-sky-400/60 hover:bg-sky-500/20'
-            }`;
-            pEl.textContent = `PIN ${pin.code} (${pin.villageCount || pin.villages.length}v)`;
+            const vCount = pin.villageCount || pin.villages.length;
+            pEl.className = 'text-left rounded-2xl px-3.5 py-2.5 shadow-2xl border-2 border-sky-400 bg-slate-950/92 hover:scale-105 transition cursor-pointer';
+            pEl.innerHTML = `
+              <div style="font-family:monospace;font-size:14px;font-weight:900;color:#38bdf8;">PIN ${pin.code}</div>
+              <div style="font-size:11px;color:#fde047;font-weight:700;margin-top:2px;">~${vCount} Villages</div>
+              <div style="font-size:10px;color:#cbd5e1;margin-top:2px;">${pin.villages.slice(0, 3).join(', ')}...</div>
+              <div style="font-size:10px;color:#34d399;font-weight:700;margin-top:3px;">Click to open Villages →</div>
+            `;
             pEl.onclick = (ev) => {
               ev.stopPropagation();
               callbacksRef.current.onSelectPincode(pin.code);
             };
-            const m = new maplibregl.Marker({ element: pEl, anchor: 'top' })
+            const m = new maplibregl.Marker({ element: pEl, anchor: 'center' })
               .setLngLat([pin.lng, pin.lat])
               .addTo(map);
             markersRef.current.push(m);
           });
+
+          map.flyTo({ center: [selectedCity.lng, selectedCity.lat], zoom: 11.4, pitch: 50, duration: 950 });
+          return;
         }
 
-        if (selectedPincode && level === 'pincode') {
+        // ================= LEVEL 6: PINCODE LEVEL -> SHOW ONLY THAT PINCODE & ITS VILLAGES =================
+        if (level === 'pincode' && selectedPincode) {
+          // Center Pincode Anchor
+          const centerEl = document.createElement('div');
+          centerEl.className = 'rounded-2xl px-3.5 py-2 shadow-2xl border-2 border-sky-400 bg-slate-950/95 text-center';
+          centerEl.innerHTML = `
+            <div style="font-family:monospace;font-size:14px;font-weight:900;color:#38bdf8;">PIN ${selectedPincode.code}</div>
+            <div style="font-size:11px;color:#fff;font-weight:700;">${selectedCity?.name || ''} · ${selectedPincode.villages.length} Listed Villages</div>
+          `;
+          markersRef.current.push(
+            new maplibregl.Marker({ element: centerEl, anchor: 'center' })
+              .setLngLat([selectedPincode.lng, selectedPincode.lat])
+              .addTo(map)
+          );
+
+          // Spread Village Pins around the Pincode
           selectedPincode.villages.forEach((vName, idx) => {
             const angle = (idx / Math.max(1, selectedPincode.villages.length)) * Math.PI * 2;
-            const vLng = selectedPincode.lng + Math.cos(angle) * 0.018;
-            const vLat = selectedPincode.lat + Math.sin(angle) * 0.015;
+            const vLng = selectedPincode.lng + Math.cos(angle) * 0.022;
+            const vLat = selectedPincode.lat + Math.sin(angle) * 0.018;
             const vEl = document.createElement('div');
             vEl.className =
-              'px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-400/95 text-slate-950 shadow-md border border-white/60';
+              'px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-400 text-slate-950 shadow-xl border-2 border-white';
             vEl.textContent = vName;
-            const m = new maplibregl.Marker({ element: vEl, anchor: 'center' })
-              .setLngLat([vLng, vLat])
-              .addTo(map);
-            markersRef.current.push(m);
-          });
-        }
-
-        if (selectedPincode && level === 'pincode') {
-          map.flyTo({ center: [selectedPincode.lng, selectedPincode.lat], zoom: 12.6, pitch: 55, bearing: 16, duration: 1000 });
-        } else if (selectedCity && level === 'city') {
-          map.flyTo({ center: [selectedCity.lng, selectedCity.lat], zoom: 11.2, pitch: 52, bearing: 10, duration: 1000 });
-        } else if (selectedZone && level === 'zone') {
-          map.flyTo({ center: selectedZone.zone.center, zoom: 10.1, pitch: 48, bearing: 4, duration: 1000 });
-        } else {
-          const bbox = selectedDistrict.bbox;
-          if (bbox) {
-            map.fitBounds(
-              [
-                [bbox[0], bbox[1]],
-                [bbox[2], bbox[3]],
-              ],
-              { padding: 70, pitch: 46, bearing: -4, duration: 1000, maxZoom: 11.3 }
+            markersRef.current.push(
+              new maplibregl.Marker({ element: vEl, anchor: 'center' })
+                .setLngLat([vLng, vLat])
+                .addTo(map)
             );
-          } else {
-            map.flyTo({ center: selectedDistrict.center, zoom: 9.2, pitch: 46, duration: 1000 });
-          }
+          });
+
+          map.flyTo({ center: [selectedPincode.lng, selectedPincode.lat], zoom: 12.6, pitch: 52, duration: 950 });
         }
       }
     };

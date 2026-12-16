@@ -5,10 +5,11 @@ import {
   Compass,
   Flame,
   Globe,
+  Info,
   Layers,
   LayoutDashboard,
   LogOut,
-  Menu,
+  Plus,
   Search,
   Sparkles,
   UserCheck,
@@ -16,7 +17,6 @@ import {
 import { IndiaMap3D } from './components/IndiaMap3D';
 import { DashboardView } from './components/DashboardView';
 import { SlideInspector } from './components/SlideInspector';
-import { AdminDrawer } from './components/AdminDrawer';
 import { DistributorModal, LoginGate, PosterModal, QuickAddDistributorModal } from './components/Modals';
 import {
   getSavedSessionUser,
@@ -266,7 +266,7 @@ export function App() {
     return hits.slice(0, 10);
   }, [searchQuery, computedZones, states, districts]);
 
-  // Navigation Handlers
+  // Navigation Handlers (Focus-only: keep full map unobstructed!)
   const handleSelectState = (id: string) => {
     setStateId(id);
     setDistrictId(null);
@@ -274,7 +274,7 @@ export function App() {
     setCityId(null);
     setPincodeCode(null);
     setLevel('state');
-    setInspectorOpen(true);
+    setInspectorOpen(false);
   };
 
   const handleSelectDistrict = (id: string) => {
@@ -286,7 +286,7 @@ export function App() {
     setCityId(null);
     setPincodeCode(null);
     setLevel('district');
-    setInspectorOpen(true);
+    setInspectorOpen(false);
   };
 
   const handleSelectZone = (id: string) => {
@@ -298,20 +298,20 @@ export function App() {
     setCityId(null);
     setPincodeCode(null);
     setLevel('zone');
-    setInspectorOpen(true);
+    setInspectorOpen(false);
   };
 
   const handleSelectCity = (id: string) => {
     setCityId(id);
     setPincodeCode(null);
     setLevel('city');
-    setInspectorOpen(true);
+    setInspectorOpen(false);
   };
 
   const handleSelectPincode = (code: string) => {
     setPincodeCode(code);
     setLevel('pincode');
-    setInspectorOpen(true);
+    setInspectorOpen(false);
   };
 
   const handleBack = () => {
@@ -659,22 +659,11 @@ export function App() {
       {/* FLOATING HUD 1: TOP BAR (Brand + 3D Map/Dashboard Switcher + Search) */}
       <header className="fixed top-2.5 left-2.5 right-2.5 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
         {/* Left: Brand & Mode Switcher */}
-        <div className="pointer-events-auto flex items-center gap-1.5 hud-glass rounded-2xl px-1.5 py-1 flex-1 sm:flex-initial justify-between sm:justify-start">
-          <div className="flex items-center gap-1">
-            <button
-              onClick={() => setDrawerOpen(true)}
-              aria-label="Open Command Center Menu"
-              className="relative p-2 rounded-xl hover:bg-white/10 text-white transition cursor-pointer"
-            >
-              <Menu className="w-4 h-4" />
-              {summaryCounts.red > 0 && (
-                <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-red-500 pulse-red-dot" />
-              )}
-            </button>
-            <button onClick={() => { setViewMode('map'); handleResetIndia(); }} className="flex items-center gap-2 pr-1 cursor-pointer">
-              <img src="./gazi-logo.jpg" alt="Gazi Talbina" className="w-7 h-7 rounded-full object-cover border border-emerald-500/40" />
-            </button>
-          </div>
+        <div className="pointer-events-auto flex items-center gap-1.5 hud-glass rounded-2xl px-2 py-1 flex-1 sm:flex-initial justify-between sm:justify-start">
+          <button onClick={() => { setViewMode('map'); handleResetIndia(); }} className="flex items-center gap-2 pr-1 cursor-pointer">
+            <img src="./gazi-logo.jpg" alt="Gazi Talbina" className="w-7 h-7 rounded-full object-cover border border-emerald-500/40" />
+            <span className="text-xs font-extrabold text-white hidden md:inline">Gazi Talbina</span>
+          </button>
           <div className="flex items-center bg-slate-950/70 rounded-xl p-0.5 border border-white/10 text-[11px] sm:text-xs">
             <button
               onClick={() => setViewMode('map')}
@@ -692,7 +681,7 @@ export function App() {
               }`}
             >
               <LayoutDashboard className="w-3.5 h-3.5" />
-              <span>Dashboard</span>
+              <span>Zones & Entry</span>
             </button>
           </div>
           <button
@@ -885,13 +874,34 @@ export function App() {
         {/* Expert Whitespace Untapped Market Heatmap Toggle */}
         <button
           onClick={() => setWhitespaceMode((v) => !v)}
-          className={`hud-glass rounded-2xl px-3 py-2 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+          className={`hud-glass rounded-2xl px-3 py-2 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shrink-0 ${
             whitespaceMode ? 'ring-2 ring-amber-400 text-amber-300' : 'text-slate-200 hover:text-white'
           }`}
         >
           <Flame className="w-4 h-4 text-amber-400" />
           <span className="hidden sm:inline">Untapped Market</span>
         </button>
+
+        {/* Contextual Details / Quick Edit Pill when drilled in */}
+        {level !== 'india' && (
+          <button
+            onClick={() => setInspectorOpen((v) => !v)}
+            className="hud-glass rounded-2xl px-3 py-2 text-xs font-bold flex items-center gap-1.5 text-emerald-300 border border-emerald-500/40 cursor-pointer shrink-0"
+          >
+            <Info className="w-4 h-4" />
+            <span>{inspectorOpen ? 'Hide Details' : 'Details / Actions'}</span>
+          </button>
+        )}
+
+        {(currentUser.role === 'super_admin' || currentUser.role === 'admin') && (
+          <button
+            onClick={() => setQuickAddOpen(true)}
+            className="rounded-2xl px-3 py-2 text-xs font-extrabold flex items-center gap-1 bg-emerald-500 text-slate-950 shadow-lg cursor-pointer shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span className="hidden sm:inline">Quick Add</span>
+          </button>
+        )}
       </div>
 
       {/* FLOATING HUD 3: BOTTOM-RIGHT MAP STYLE SWITCHER */}
@@ -944,74 +954,6 @@ export function App() {
       />
       </>
       )}
-
-      {/* COMMAND CENTER DRAWER */}
-      <AdminDrawer
-        open={drawerOpen}
-        role={currentUser.role}
-        currentDeviceId={deviceId}
-        users={db.users}
-        devices={db.devices}
-        states={states}
-        districts={districts}
-        assignments={db.assignments}
-        computedZones={computedZones}
-        onClose={() => setDrawerOpen(false)}
-        onJumpToZone={(cz) => handleSelectZone(cz.zone.id)}
-        onAssignDistricts={handleAssignDistricts}
-        onApproveDevice={async (devId) => {
-          updateDb((prev) => ({
-            ...prev,
-            devices: prev.devices.map((d) =>
-              d.deviceId === devId ? { ...d, status: 'approved', approvedAt: new Date().toISOString().slice(0, 10) } : d
-            ),
-          }));
-          await pushToGoogleSheets('approveDevice', currentUser.role, deviceId, { deviceId: devId });
-          showToast(`Device ${devId} approved!`);
-        }}
-        onRevokeDevice={async (devId) => {
-          updateDb((prev) => ({
-            ...prev,
-            devices: prev.devices.map((d) => (d.deviceId === devId ? { ...d, status: 'revoked' } : d)),
-          }));
-          await pushToGoogleSheets('revokeDevice', currentUser.role, deviceId, { deviceId: devId });
-          showToast(`Device ${devId} revoked.`);
-        }}
-        onAddUser={async (u) => {
-          updateDb((prev) => ({ ...prev, users: [...prev.users, u] }));
-          await pushToGoogleSheets('saveUser', currentUser.role, deviceId, u);
-          showToast(`Created user ${u.name} (${u.role}).`);
-        }}
-        onSyncSheets={async (url) => {
-          const res = await syncFromGoogleSheets(url);
-          if (res.ok) {
-            updateDb((prev) => ({
-              users: res.users?.length ? res.users : prev.users,
-              devices: res.devices?.length ? res.devices : prev.devices,
-              assignments: res.assignments?.length ? res.assignments : prev.assignments,
-              zones: res.zones?.length ? res.zones : prev.zones,
-            }));
-            showToast('Synced live with Google Sheets!');
-          } else {
-            showToast(`Sync error: ${res.error}`);
-          }
-        }}
-        onSeedStarterZones={async () => {
-          if (!currentUser || currentUser.role === 'telecaller') return;
-          for (const z of db.zones) {
-            await pushToGoogleSheets('saveZone', currentUser.role, deviceId, z);
-            if (z.distributor && z.activeOrder) {
-              await pushToGoogleSheets('saveDistributorAndOrder', currentUser.role, deviceId, {
-                zoneId: z.id,
-                distributor: z.distributor,
-                order: z.activeOrder,
-              });
-            }
-          }
-          await pushToGoogleSheets('assignDistricts', currentUser.role, deviceId, { assignments: db.assignments });
-          showToast(`Uploaded ${db.zones.length} Zones & Assignments to Google Sheets!`);
-        }}
-      />
 
       {/* MODALS */}
       {distModalState && (

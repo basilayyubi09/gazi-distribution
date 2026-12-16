@@ -16,6 +16,7 @@ import {
   computePolygonCentroid,
   formatIN,
   formatLakhs,
+  partitionPolygonVoronoi,
   STATUS_COLORS,
 } from '../utils/zoneLogic';
 
@@ -273,6 +274,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
         'city-dots',
         'city-labels-layer',
         'zone-labels-layer',
+        'city-poly-fill',
         'zone-fill',
         'dist-labels-layer',
         'dist-fill',
@@ -305,7 +307,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             if (p.pincode) callbacksRef.current.onSelectPincode(String(p.pincode), p.cityId ? String(p.cityId) : undefined);
             return;
           }
-          if (layerId === 'city-dots' || layerId === 'city-labels-layer') {
+          if (layerId === 'city-dots' || layerId === 'city-labels-layer' || layerId === 'city-poly-fill') {
             if (p.cityId) {
               if (cityBuilderModeRef.current) {
                 callbacksRef.current.onToggleBuilderCity(String(p.cityId));
@@ -376,6 +378,8 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
         'zone-fill',
         'zone-line',
         'zone-labels-layer',
+        'city-poly-fill',
+        'city-poly-line',
         'city-dots',
         'city-labels-layer',
         'pincode-dots',
@@ -393,6 +397,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
         'dist-labels-src',
         'zone-src',
         'zone-labels-src',
+        'city-poly-src',
         'city-src',
         'pincode-src',
         'village-src',
@@ -671,15 +676,56 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             (!myAssignedOnly || cz.zone.managedBy.toLowerCase() === currentUserName.toLowerCase())
         );
 
+        // Build seamless organic Voronoi polygon for EVERY City inside the District (matching State/District appearance!)
+        const districtFallbackBox = selectedDistrict.bbox || [
+          selectedDistrict.center[0] - 0.35,
+          selectedDistrict.center[1] - 0.35,
+          selectedDistrict.center[0] + 0.35,
+          selectedDistrict.center[1] + 0.35,
+        ];
+        const districtParentRing: [number, number][] =
+          selectedDistrictRing && selectedDistrictRing.length >= 4
+            ? selectedDistrictRing
+            : [
+                [districtFallbackBox[0], districtFallbackBox[1]],
+                [districtFallbackBox[2], districtFallbackBox[1]],
+                [districtFallbackBox[2], districtFallbackBox[3]],
+                [districtFallbackBox[0], districtFallbackBox[3]],
+                [districtFallbackBox[0], districtFallbackBox[1]],
+              ];
+
+        const cityZoneMap = new Map<string, ZoneComputed[]>();
+        const allCitiesMap = new Map<string, CityGeo>();
+        selectedDistrict.cities.forEach((c) => allCitiesMap.set(c.id, c));
+        distZones.forEach((cz) => {
+          cz.zone.cities.forEach((c) => {
+            if (!allCitiesMap.has(c.id)) allCitiesMap.set(c.id, c);
+            const list = cityZoneMap.get(c.id) || [];
+            list.push(cz);
+            cityZoneMap.set(c.id, list);
+          });
+        });
+        const allDistrictCities = Array.from(allCitiesMap.values());
+        const cityPolygons = partitionPolygonVoronoi(
+          districtParentRing,
+          allDistrictCities.map((c) => [c.lng, c.lat])
+        );
+        const cityPolyById = new Map<string, [number, number][]>();
+        allDistrictCities.forEach((c, idx) => {
+          if (cityPolygons[idx] && cityPolygons[idx].length >= 4) {
+            cityPolyById.set(c.id, cityPolygons[idx]);
+          }
+        });
+
         const zonesToRender =
           level === 'district' ? distZones : selectedZone ? [selectedZone] : distZones;
 
         // Compute seamless organic Voronoi cells inside the real District GeoJSON ring
         const voronoiPolyById = new Map<string, [number, number][]>();
-        if (selectedDistrictRing && selectedDistrictRing.length >= 4 && distZones.length > 0) {
+        if (distZones.length > 0) {
           const voronoiCells = computeDistrictVoronoiPolygons(
             distZones.map((cz) => cz.zone),
-            selectedDistrictRing
+            districtParentRing
           );
           distZones.forEach((cz, idx) => {
             if (voronoiCells[idx] && voronoiCells[idx].length >= 4) {
@@ -699,13 +745,64 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
               properties: {
                 zoneId: cz.zone.id,
                 fillColor: STATUS_COLORS[cz.status].hex,
-                opacity: level === 'district' ? (visible ? 0.76 : 0.14) : 0.36,
+                opacity: level === 'district' ? (visible ? 0.3 : 0.1) : 0.28,
               },
               _centroid: computePolygonCentroid(poly),
               _cz: cz,
             };
           })
           .filter(Boolean) as Array<any>;
+
+        // Render bordered City Polygons first at District level (like States in India & Districts in State!)
+        if (level === 'district' && allDistrictCities.length > 0) {
+          const cityPolyFeats = allDistrictCities
+            .map((city) => {
+              const poly = cityPolyById.get(city.id);
+              if (!poly || poly.length < 4) return null;
+              const zonesForCity = cityZoneMap.get(city.id) || [];
+              const primaryZone = zonesForCity[0];
+              const isPicked = selectedBuilderCityIds.includes(city.id);
+              const fillColor = isPicked
+                ? '#10b981'
+                : primaryZone
+                  ? STATUS_COLORS[primaryZone.status].hex
+                  : getDistinctStateColor(city.id);
+              return {
+                type: 'Feature',
+                geometry: { type: 'Polygon', coordinates: [poly] },
+                properties: {
+                  cityId: city.id,
+                  fillColor,
+                  opacity: isPicked ? 0.72 : primaryZone ? 0.54 : 0.45,
+                },
+              };
+            })
+            .filter(Boolean);
+
+          map.addSource('city-poly-src', {
+            type: 'geojson',
+            data: { type: 'FeatureCollection', features: cityPolyFeats as any },
+          });
+          map.addLayer({
+            id: 'city-poly-fill',
+            type: 'fill',
+            source: 'city-poly-src',
+            paint: {
+              'fill-color': ['get', 'fillColor'],
+              'fill-opacity': ['get', 'opacity'],
+            },
+          });
+          map.addLayer({
+            id: 'city-poly-line',
+            type: 'line',
+            source: 'city-poly-src',
+            paint: {
+              'line-color': '#ffffff',
+              'line-width': 1.7,
+              'line-opacity': 0.88,
+            },
+          });
+        }
 
         if (zoneFeatures.length > 0) {
           map.addSource('zone-src', {
@@ -726,15 +823,15 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             },
           });
 
-          // Crisp white borders separating Zones just like the Mysuru & Hyderabad maps!
+          // Crisp bold white outer borders separating Zones above City boundaries!
           map.addLayer({
             id: 'zone-line',
             type: 'line',
             source: 'zone-src',
             paint: {
               'line-color': '#ffffff',
-              'line-width': 3.0,
-              'line-opacity': 0.96,
+              'line-width': 3.2,
+              'line-opacity': 0.98,
             },
           });
         }
@@ -767,9 +864,9 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
               source: 'zone-labels-src',
               layout: {
                 'text-field': ['get', 'label'],
-                'text-size': 11.5,
+                'text-size': 11,
                 'text-font': ['Open Sans Semibold'],
-                'text-allow-overlap': true,
+                'text-allow-overlap': false,
                 'text-padding': 4,
               },
               paint: {
@@ -780,24 +877,12 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             });
           }
 
-          // 1. Collect ALL unique Cities & Pincodes in this District
-          const cityZoneMap = new Map<string, ZoneComputed[]>();
-          const allCitiesMap = new Map<string, CityGeo>();
-          selectedDistrict.cities.forEach((c) => allCitiesMap.set(c.id, c));
-          distZones.forEach((cz) => {
-            cz.zone.cities.forEach((c) => {
-              if (!allCitiesMap.has(c.id)) allCitiesMap.set(c.id, c);
-              const list = cityZoneMap.get(c.id) || [];
-              list.push(cz);
-              cityZoneMap.set(c.id, list);
-            });
-          });
-
+          // 1. Place City labels at each bordered City polygon centroid (with Pincodes right inside!)
           const cityPointFeatures: any[] = [];
           const pinPointFeatures: any[] = [];
           const seenPincodes = new Set<string>();
 
-          Array.from(allCitiesMap.values()).forEach((city) => {
+          allDistrictCities.forEach((city) => {
             const zonesForCity = cityZoneMap.get(city.id) || [];
             const primaryZone = zonesForCity[0];
             const isPicked = selectedBuilderCityIds.includes(city.id);
@@ -806,15 +891,17 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
               : primaryZone
                 ? STATUS_COLORS[primaryZone.status].hex
                 : '#ffffff';
+            const poly = cityPolyById.get(city.id);
+            const [labelLng, labelLat] = poly ? computePolygonCentroid(poly) : [city.lng, city.lat];
 
             cityPointFeatures.push({
               type: 'Feature',
-              geometry: { type: 'Point', coordinates: [city.lng, city.lat] },
+              geometry: { type: 'Point', coordinates: [labelLng, labelLat] },
               properties: {
                 cityId: city.id,
                 dotColor,
                 strokeColor: isPicked ? '#a7f3d0' : '#020617',
-                radius: isPicked ? 8 : 5.5,
+                radius: isPicked ? 7 : 4.5,
                 label: `${isPicked ? '✓ ' : ''}${city.name}\n${formatLakhs(city.population)} · ${formatIN(city.areaKm2)} km²`,
               },
             });
@@ -822,10 +909,10 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             city.pincodes.forEach((pin, pIdx) => {
               if (seenPincodes.has(pin.code)) return;
               seenPincodes.add(pin.code);
-              const needsOffset = Math.hypot(pin.lng - city.lng, pin.lat - city.lat) < 0.014;
+              const needsOffset = Math.hypot(pin.lng - labelLng, pin.lat - labelLat) < 0.015;
               const angle = (pIdx / Math.max(1, city.pincodes.length)) * Math.PI * 2 + 0.4;
-              const pLng = needsOffset ? city.lng + Math.cos(angle) * 0.028 : pin.lng;
-              const pLat = needsOffset ? city.lat - 0.015 + Math.sin(angle) * 0.018 : pin.lat;
+              const pLng = needsOffset ? labelLng + Math.cos(angle) * 0.026 : pin.lng;
+              const pLat = needsOffset ? labelLat - 0.015 + Math.sin(angle) * 0.018 : pin.lat;
 
               pinPointFeatures.push({
                 type: 'Feature',
@@ -979,13 +1066,53 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
           return;
         }
 
-        // LEVEL 5: CITY -> SHOW CITY + COVERING ZONE(S) + ITS PINCODES (Native MapLibre style!)
+        // LEVEL 5: CITY -> SHOW SELECTED CITY BORDERED POLYGON + COVERING ZONE(S) + ITS PINCODES
         if (level === 'city' && selectedCity) {
           const cityZones = distZones.filter(
             (cz) =>
               cz.zone.cityIds.includes(selectedCity.id) ||
               cz.zone.cities.some((c) => c.id === selectedCity.id || c.name.toLowerCase() === selectedCity.name.toLowerCase())
           );
+
+          const selCityPoly = cityPolyById.get(selectedCity.id);
+          if (selCityPoly && selCityPoly.length >= 4) {
+            map.addSource('city-poly-src', {
+              type: 'geojson',
+              data: {
+                type: 'FeatureCollection',
+                features: [
+                  {
+                    type: 'Feature',
+                    geometry: { type: 'Polygon', coordinates: [selCityPoly] },
+                    properties: {
+                      cityId: selectedCity.id,
+                      fillColor: cityZones[0] ? STATUS_COLORS[cityZones[0].status].hex : '#0ea5e9',
+                      opacity: 0.34,
+                    },
+                  },
+                ] as any,
+              },
+            });
+            map.addLayer({
+              id: 'city-poly-fill',
+              type: 'fill',
+              source: 'city-poly-src',
+              paint: {
+                'fill-color': ['get', 'fillColor'],
+                'fill-opacity': ['get', 'opacity'],
+              },
+            });
+            map.addLayer({
+              id: 'city-poly-line',
+              type: 'line',
+              source: 'city-poly-src',
+              paint: {
+                'line-color': '#ffffff',
+                'line-width': 2.8,
+                'line-opacity': 0.96,
+              },
+            });
+          }
 
           // City center label + covering Zone label
           const cityCenterFeats: any[] = [

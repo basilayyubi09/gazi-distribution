@@ -88,6 +88,7 @@ export function App() {
   const [myAssignedOnly, setMyAssignedOnly] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   // Modals
@@ -353,7 +354,7 @@ export function App() {
   };
 
   // Business Actions
-  const handleAutoSuggestZones = async (district: DistrictRecord, targetPop: number) => {
+  const handleAutoSuggestZones = async (district: DistrictRecord, targetPop: number, overrideCount?: number) => {
     if (!currentUser || currentUser.role === 'telecaller') return;
     const owner = db.assignments.find((a) => a.districtId === district.id)?.telecallerName || 'Unassigned';
 
@@ -381,7 +382,7 @@ export function App() {
       // fallback to bbox
     }
 
-    const newZones = autoSuggestZonesForDistrict(district, targetPop, owner, districtRing);
+    const newZones = autoSuggestZonesForDistrict(district, targetPop, owner, districtRing, overrideCount);
 
     updateDb((prev) => ({
       ...prev,
@@ -581,7 +582,7 @@ export function App() {
   }
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-slate-950 select-none">
+    <div className="relative w-screen h-[100dvh] overflow-hidden bg-slate-950 select-none">
       {/* MAIN WORKSPACE: EITHER 3D MAP OR EASY FULL-SCREEN DASHBOARD & DATA ENTRY */}
       {viewMode === 'map' ? (
         <IndiaMap3D
@@ -681,7 +682,7 @@ export function App() {
         />
       )}
 
-      {/* FLOATING HUD 1: TOP BAR (Brand + 3D Map/Dashboard Switcher + Search) */}
+      {/* FLOATING HUD 1: TOP BAR (Slim 1-Row on Mobile + Search Toggle) */}
       <header className="fixed top-2.5 left-2.5 right-2.5 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
         {/* Left: Brand & Mode Switcher */}
         <div className="pointer-events-auto flex items-center gap-1.5 hud-glass rounded-2xl px-2 py-1 flex-1 sm:flex-initial justify-between sm:justify-start">
@@ -692,45 +693,56 @@ export function App() {
           <div className="flex items-center bg-slate-950/70 rounded-xl p-0.5 border border-white/10 text-[11px] sm:text-xs">
             <button
               onClick={() => setViewMode('map')}
-              className={`px-2.5 py-1.5 rounded-lg font-bold flex items-center gap-1 cursor-pointer transition ${
+              className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1 cursor-pointer transition ${
                 viewMode === 'map' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'
               }`}
             >
               <Globe className="w-3.5 h-3.5" />
-              <span>3D Map</span>
+              <span>Map</span>
             </button>
             <button
               onClick={() => setViewMode('dashboard')}
-              className={`px-2.5 py-1.5 rounded-lg font-bold flex items-center gap-1 cursor-pointer transition ${
+              className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1 cursor-pointer transition ${
                 viewMode === 'dashboard' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'
               }`}
             >
               <LayoutDashboard className="w-3.5 h-3.5" />
-              <span>Zones & Entry</span>
+              <span>Manage</span>
             </button>
           </div>
-          <button
-            onClick={() => {
-              setCurrentUser(null);
-              saveSessionUser(null);
-            }}
-            aria-label="Sign out"
-            className="sm:hidden p-2 rounded-xl hover:bg-white/10 text-slate-300 cursor-pointer"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-0.5 sm:hidden">
+            {viewMode === 'map' && (
+              <button
+                onClick={() => setMobileSearchOpen((v) => !v)}
+                aria-label="Toggle Search"
+                className={`p-2 rounded-xl transition cursor-pointer ${mobileSearchOpen ? 'bg-emerald-500 text-slate-950' : 'text-slate-200 hover:bg-white/10'}`}
+              >
+                <Search className="w-4 h-4" />
+              </button>
+            )}
+            <button
+              onClick={() => {
+                setCurrentUser(null);
+                saveSessionUser(null);
+              }}
+              aria-label="Sign out"
+              className="p-2 rounded-xl hover:bg-white/10 text-slate-300 cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
-        {/* Center: Spotlight Search & Clickable Breadcrumb (Shown on 3D Map) */}
+        {/* Center: Spotlight Search & Clickable Breadcrumb (Collapsible on mobile so full map shows!) */}
         {viewMode === 'map' && (
-          <div className="pointer-events-auto w-full sm:flex-1 sm:max-w-xl sm:min-w-[230px] space-y-1.5 order-3 sm:order-2">
+          <div className={`pointer-events-auto w-full sm:flex-1 sm:max-w-xl sm:min-w-[230px] space-y-1.5 order-3 sm:order-2 ${mobileSearchOpen ? 'block' : 'hidden sm:block'}`}>
           <div className="relative">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search State, District, Zone ID (KA-MYS-Z01), City (Malegaon), Pincode (423203)..."
+              placeholder="Search State, District, Zone ID (KA-MYS-Z01), City, Pincode..."
               className="w-full hud-glass rounded-2xl pl-10 pr-4 py-2.5 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/60"
             />
             {searchResults.length > 0 && (
@@ -863,6 +875,21 @@ export function App() {
           </button>
         </div>
       </header>
+
+      {/* MOBILE BACK BUTTON WHEN DRILLED IN (Always accessible on 1-tap!) */}
+      {viewMode === 'map' && level !== 'india' && (
+        <div className="sm:hidden fixed top-14 left-2.5 z-20 flex items-center gap-1.5">
+          <button
+            onClick={handleBack}
+            className="hud-glass rounded-full px-3 py-1.5 text-xs font-bold text-white flex items-center gap-1 cursor-pointer shadow-lg"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" /> Back
+          </button>
+          <span className="hud-glass rounded-full px-3 py-1.5 text-[11px] font-bold text-emerald-300 truncate max-w-[210px]">
+            {selectedPincode?.code || selectedCity?.name || selectedZone?.zone.id || selectedDistrict?.name || selectedState?.name}
+          </span>
+        </div>
+      )}
 
       {/* FLOATING HUD 2: BOTTOM-LEFT STATUS DOCK (Only on 3D Map) */}
       {viewMode === 'map' && (

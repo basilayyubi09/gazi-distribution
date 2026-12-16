@@ -186,9 +186,12 @@ export function autoSuggestZonesForDistrict(
   district: DistrictRecord,
   targetPopPerZone: number = 600000,
   managedByOverride?: string,
-  districtRing?: [number, number][]
+  districtRing?: [number, number][],
+  overrideCount?: number
 ): ZoneRecord[] {
-  const count = Math.max(1, Math.min(16, Math.round(district.population / targetPopPerZone)));
+  const count = overrideCount
+    ? Math.max(1, Math.min(20, overrideCount))
+    : Math.max(1, Math.min(20, Math.round(district.population / targetPopPerZone)));
   const bbox = district.bbox || [
     district.center[0] - 0.35,
     district.center[1] - 0.35,

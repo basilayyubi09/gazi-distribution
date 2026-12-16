@@ -50,7 +50,7 @@ interface SlideInspectorProps {
   onSelectZone: (id: string) => void;
   onSelectCity: (id: string) => void;
   onSelectPincode: (code: string) => void;
-  onAutoSuggestZones: (district: DistrictRecord, targetPop: number) => void;
+  onAutoSuggestZones: (district: DistrictRecord, targetPop: number, overrideCount?: number) => void;
   onOpenDistributorModal: (zone: ZoneComputed, mode: 'appoint' | 'reorder') => void;
   onRemoveDistributor: (zoneId: string) => void;
   onOpenPoster: (district: DistrictRecord) => void;
@@ -78,7 +78,12 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
   onRemoveDistributor,
   onOpenPoster,
 }) => {
-  const [targetPop, setTargetPop] = React.useState(600000);
+  const [zoneCount, setZoneCount] = React.useState(5);
+  React.useEffect(() => {
+    if (selectedDistrict) {
+      setZoneCount(Math.max(1, Math.min(20, Math.round(selectedDistrict.population / 600000))));
+    }
+  }, [selectedDistrict?.id]);
   if (!open) return null;
 
   const canEdit = role === 'super_admin' || role === 'admin';
@@ -212,31 +217,38 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
               </button>
             )}
 
-            {/* Auto-Suggest 5-7L Zone Builder */}
+            {/* Simple - / + Zone Builder */}
             {canEdit && (
               <div className="p-3 rounded-xl bg-emerald-950/40 border border-emerald-500/30 space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-emerald-300">Auto-Suggest Zones (5–7L Rule)</span>
-                  <span className="font-mono text-white font-bold">
-                    ~{Math.max(1, Math.round(selectedDistrict.population / targetPop))} Zones
+                  <span className="font-bold text-emerald-300">Divide District into Zones</span>
+                  <span className="text-[11px] text-slate-300">
+                    ~{formatLakhs(Math.round(selectedDistrict.population / Math.max(1, zoneCount)))} / zone
                   </span>
                 </div>
-                <input
-                  type="range"
-                  min={500000}
-                  max={700000}
-                  step={25000}
-                  value={targetPop}
-                  onChange={(e) => setTargetPop(Number(e.target.value))}
-                  className="w-full accent-emerald-500"
-                />
-                <div className="flex items-center justify-between text-[11px] text-slate-300">
-                  <span>Target: {(targetPop / 100000).toFixed(2)} Lakh / Zone</span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 bg-slate-900 rounded-xl p-1 border border-white/15">
+                    <button
+                      type="button"
+                      onClick={() => setZoneCount((c) => Math.max(1, c - 1))}
+                      className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold text-sm cursor-pointer"
+                    >
+                      -
+                    </button>
+                    <span className="px-3 font-bold text-white">{zoneCount} Zones</span>
+                    <button
+                      type="button"
+                      onClick={() => setZoneCount((c) => Math.min(20, c + 1))}
+                      className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold text-sm cursor-pointer"
+                    >
+                      +
+                    </button>
+                  </div>
                   <button
-                    onClick={() => onAutoSuggestZones(selectedDistrict, targetPop)}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-bold hover:bg-emerald-400 transition"
+                    onClick={() => onAutoSuggestZones(selectedDistrict, 600000, zoneCount)}
+                    className="flex-1 py-2.5 px-3 rounded-xl bg-emerald-500 text-slate-950 font-extrabold hover:bg-emerald-400 transition cursor-pointer"
                   >
-                    {districtZones.length > 0 ? 'Rebuild Zones' : 'Create Zones on 3D Map'}
+                    {districtZones.length > 0 ? 'Update Zones' : 'Create Zones'}
                   </button>
                 </div>
               </div>

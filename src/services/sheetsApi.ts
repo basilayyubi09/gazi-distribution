@@ -138,10 +138,26 @@ export async function syncFromGoogleSheets(apiUrl: string): Promise<Partial<AppD
       };
     });
 
+    const devices: ApprovedDevice[] = (data.devices || []).map((d: any) => {
+      const rawStatus = String(d.status || 'pending').trim().toLowerCase();
+      const status: ApprovedDevice['status'] =
+        rawStatus === 'approved' ? 'approved' : rawStatus === 'revoked' ? 'revoked' : 'pending';
+      return {
+        deviceId: String(d.deviceId || '').trim(),
+        userId: String(d.userId || '').trim(),
+        userName: String(d.userName || ''),
+        role: (String(d.role || 'telecaller').trim() as ApprovedDevice['role']),
+        deviceLabel: String(d.deviceLabel || ''),
+        status,
+        requestedAt: String(d.requestedAt || ''),
+        approvedAt: d.approvedAt ? String(d.approvedAt) : undefined,
+      };
+    });
+
     return {
       ok: true,
       users: data.users,
-      devices: data.devices,
+      devices,
       assignments: data.assignments,
       zones: zones.length > 0 ? zones : undefined,
     };

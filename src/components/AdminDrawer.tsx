@@ -5,6 +5,8 @@ import {
   Check,
   Database,
   Download,
+  Eye,
+  EyeOff,
   RefreshCw,
   ShieldCheck,
   ShieldOff,
@@ -36,8 +38,8 @@ interface AdminDrawerProps {
   onClose: () => void;
   onJumpToZone: (zone: ZoneComputed) => void;
   onAssignDistricts: (telecallerId: string, telecallerName: string, districtIds: string[]) => void;
-  onApproveDevice: (deviceId: string) => void;
-  onRevokeDevice: (deviceId: string) => void;
+  onApproveDevice: (deviceId: string, userId?: string) => Promise<void> | void;
+  onRevokeDevice: (deviceId: string, userId?: string) => Promise<void> | void;
   onAddUser: (user: UserAccount) => void;
   onSyncSheets: (url: string) => Promise<void>;
   onSeedStarterZones: () => Promise<void>;
@@ -74,6 +76,8 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
 
   // Add user form (Super Admin)
   const [newUser, setNewUser] = useState({ name: '', username: '', password: '', phone: '', role: 'telecaller' as UserRole });
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [confirmRevokeKey, setConfirmRevokeKey] = useState<string | null>(null);
 
   const telecallers = useMemo(() => users.filter((u) => u.role === 'telecaller'), [users]);
 
@@ -340,38 +344,71 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
                 <div className="font-bold text-slate-300 flex items-center gap-1.5">
                   <ShieldCheck className="w-4 h-4 text-emerald-400" /> Registered & Pending Devices ({devices.length})
                 </div>
-                {devices.map((dev) => (
-                  <div key={`${dev.deviceId}_${dev.userId}`} className="p-3 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="font-bold text-white truncate">
-                        {dev.userName} · <span className="uppercase text-[10px] text-emerald-400">{dev.role}</span>
+                {devices.map((dev) => {
+                  const rowKey = `${dev.deviceId}_${dev.userId}`;
+                  const isConfirming = confirmRevokeKey === rowKey;
+                  const statusBadge =
+                    dev.status === 'approved'
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : dev.status === 'revoked'
+                        ? 'bg-red-500/20 text-red-300'
+                        : 'bg-amber-500/20 text-amber-300';
+                  return (
+                    <div key={rowKey} className="p-3 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-bold text-white flex items-center gap-1.5 flex-wrap">
+                          <span className="truncate">{dev.userName}</span>
+                          <span className="uppercase text-[10px] text-emerald-400">{dev.role}</span>
+                          <span className={`px-1.5 py-0.5 rounded text-[9.5px] uppercase font-bold ${statusBadge}`}>{dev.status}</span>
+                        </div>
+                        <div className="font-mono text-[11px] text-slate-300">{dev.deviceId}</div>
+                        <div className="text-[11px] text-slate-400">{dev.deviceLabel}</div>
                       </div>
-                      <div className="font-mono text-[11px] text-slate-300">{dev.deviceId}</div>
-                      <div className="text-[11px] text-slate-400">{dev.deviceLabel}</div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {dev.status !== 'approved' ? (
+                          <button
+                            onClick={() => {
+                              setConfirmRevokeKey(null);
+                              onApproveDevice(dev.deviceId, dev.userId);
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-bold flex items-center gap-1 cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5" /> Approve
+                          </button>
+                        ) : dev.deviceId !== currentDeviceId ? (
+                          isConfirming ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                onClick={() => {
+                                  onRevokeDevice(dev.deviceId, dev.userId);
+                                  setConfirmRevokeKey(null);
+                                }}
+                                className="px-2 py-1.5 rounded-lg bg-red-500 text-white font-bold cursor-pointer"
+                              >
+                                Confirm
+                              </button>
+                              <button
+                                onClick={() => setConfirmRevokeKey(null)}
+                                className="px-2 py-1.5 rounded-lg bg-white/10 text-slate-200 font-bold cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              onClick={() => setConfirmRevokeKey(rowKey)}
+                              className="px-2.5 py-1.5 rounded-lg bg-red-500/20 text-red-300 border border-red-500/40 font-bold flex items-center gap-1 cursor-pointer"
+                            >
+                              <ShieldOff className="w-3.5 h-3.5" /> Revoke
+                            </button>
+                          )
+                        ) : (
+                          <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold">This Device</span>
+                        )}
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {dev.status !== 'approved' && (
-                        <button
-                          onClick={() => onApproveDevice(dev.deviceId)}
-                          className="px-2.5 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-bold flex items-center gap-1"
-                        >
-                          <Check className="w-3.5 h-3.5" /> Approve
-                        </button>
-                      )}
-                      {dev.status === 'approved' && dev.deviceId !== currentDeviceId && (
-                        <button
-                          onClick={() => onRevokeDevice(dev.deviceId)}
-                          className="px-2.5 py-1.5 rounded-lg bg-red-500/20 text-red-300 border border-red-500/40 font-bold flex items-center gap-1"
-                        >
-                          <ShieldOff className="w-3.5 h-3.5" /> Revoke
-                        </button>
-                      )}
-                      {dev.status === 'approved' && dev.deviceId === currentDeviceId && (
-                        <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold">This Device</span>
-                      )}
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
               {/* Add User */}
@@ -392,13 +429,23 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
                     onChange={(e) => setNewUser({ ...newUser, username: e.target.value })}
                     className="rounded-lg bg-slate-900 border border-white/15 px-2.5 py-1.5 text-white"
                   />
-                  <input
-                    placeholder="Password"
-                    type="password"
-                    value={newUser.password}
-                    onChange={(e) => setNewUser({ ...newUser, password: e.target.value })}
-                    className="rounded-lg bg-slate-900 border border-white/15 px-2.5 py-1.5 text-white"
-                  />
+                  <div className="relative">
+                    <input
+                      placeholder="Password"
+                      type={showNewPassword ? 'text' : 'password'}
+                      value={newUser.password}
+                      onChange={(e) => setNewUser({ ...newUser, password: e.target.value })}
+                      className="w-full rounded-lg bg-slate-900 border border-white/15 pl-2.5 pr-8 py-1.5 text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewPassword((v) => !v)}
+                      aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      {showNewPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
                   <select
                     value={newUser.role}
                     onChange={(e) => setNewUser({ ...newUser, role: e.target.value as UserRole })}

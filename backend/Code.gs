@@ -82,6 +82,32 @@ function upsertRow(sheetName, keyCol, keyVal, recordObj) {
   sheet.appendRow(rowValues);
 }
 
+function upsertDeviceRow(recordObj) {
+  const sheet = getSS().getSheetByName(SHEETS.DEVICES);
+  const data = sheet.getDataRange().getValues();
+  const headers = data[0];
+  const devIdx = headers.indexOf('deviceId');
+  const userIdx = headers.indexOf('userId');
+  const rowValues = headers.map((h) => (recordObj[h] !== undefined ? recordObj[h] : ''));
+
+  let updatedFirst = false;
+  for (let r = data.length - 1; r >= 1; r--) {
+    const sameDev = String(data[r][devIdx]).trim() === String(recordObj.deviceId).trim();
+    const sameUser = !recordObj.userId || String(data[r][userIdx]).trim() === String(recordObj.userId).trim();
+    if (sameDev && sameUser) {
+      if (!updatedFirst) {
+        sheet.getRange(r + 1, 1, 1, headers.length).setValues([rowValues]);
+        updatedFirst = true;
+      } else {
+        sheet.deleteRow(r + 1);
+      }
+    }
+  }
+  if (!updatedFirst) {
+    sheet.appendRow(rowValues);
+  }
+}
+
 function deleteRowByKey(sheetName, keyCol, keyVal) {
   const sheet = getSS().getSheetByName(sheetName);
   if (!sheet) return;
@@ -115,7 +141,12 @@ function doGet(e) {
       users: sheetToObjects(SHEETS.USERS).map((u) => ({
         id: u.id, name: u.name, username: u.username, role: u.role, phone: u.phone, active: u.active
       })),
-      devices: sheetToObjects(SHEETS.DEVICES),
+      devices: sheetToObjects(SHEETS.DEVICES).map((d) => ({
+        ...d,
+        deviceId: String(d.deviceId || '').trim(),
+        userId: String(d.userId || '').trim(),
+        status: String(d.status || 'pending').trim().toLowerCase(),
+      })),
       assignments: sheetToObjects(SHEETS.ASSIGNMENTS),
       zones: sheetToObjects(SHEETS.ZONES),
       distributors: sheetToObjects(SHEETS.DISTRIBUTORS),
@@ -132,10 +163,14 @@ function verifyDeviceAndRole(username, password, deviceId, deviceLabel) {
   if (!user) return { ok: false, error: 'Invalid username or password' };
 
   const devices = sheetToObjects(SHEETS.DEVICES);
-  const existing = devices.find((d) => d.deviceId === deviceId && d.userId === user.id);
+  const existing = devices.find(
+    (d) => String(d.deviceId).trim() === String(deviceId).trim() && String(d.userId).trim() === String(user.id).trim()
+  );
 
   // First-ever Super Admin device auto-registers as approved if no approved super_admin device exists yet
-  const anyApprovedSuper = devices.some((d) => d.role === 'super_admin' && d.status === 'approved');
+  const anyApprovedSuper = devices.some(
+    (d) => String(d.role).trim() === 'super_admin' && String(d.status).trim().toLowerCase() === 'approved'
+  );
   if (!existing && user.role === 'super_admin' && !anyApprovedSuper) {
     const dev = {
       deviceId,
@@ -147,12 +182,12 @@ function verifyDeviceAndRole(username, password, deviceId, deviceLabel) {
       requestedAt: new Date().toISOString(),
       approvedAt: new Date().toISOString(),
     };
-    upsertRow(SHEETS.DEVICES, 'deviceId', deviceId, dev);
+    upsertDeviceRow(dev);
     return { ok: true, user: { id: user.id, name: user.name, username: user.username, role: user.role, phone: user.phone, active: true }, deviceStatus: 'approved' };
   }
 
   if (!existing) {
-    upsertRow(SHEETS.DEVICES, 'deviceId', `${deviceId}_${user.id}`, {
+    upsertDeviceRow({
       deviceId,
       userId: user.id,
       userName: user.name,
@@ -165,8 +200,9 @@ function verifyDeviceAndRole(username, password, deviceId, deviceLabel) {
     return { ok: false, code: 'DEVICE_PENDING', deviceId, error: 'Device not authorized. Pending Super Admin approval.' };
   }
 
-  if (existing.status !== 'approved') {
-    return { ok: false, code: existing.status === 'revoked' ? 'DEVICE_REVOKED' : 'DEVICE_PENDING', deviceId, error: `Device status: ${existing.status}` };
+  const normalizedStatus = String(existing.status || '').trim().toLowerCase();
+  if (normalizedStatus !== 'approved') {
+    return { ok: false, code: normalizedStatus === 'revoked' ? 'DEVICE_REVOKED' : 'DEVICE_PENDING', deviceId, error: `Device status: ${normalizedStatus}` };
   }
 
   return {
@@ -194,12 +230,19 @@ function doPost(e) {
     if (action === 'approveDevice' || action === 'revokeDevice') {
       if (actorRole !== 'super_admin') return jsonResponse({ ok: false, error: 'Only Super Admin can manage devices.' });
       const devices = sheetToObjects(SHEETS.DEVICES);
-      const target = devices.find((d) => d.deviceId === payload.deviceId);
-      if (!target) return jsonResponse({ ok: false, error: 'Device not found' });
-      target.status = action === 'approveDevice' ? 'approved' : 'revoked';
-      target.approvedAt = new Date().toISOString();
-      upsertRow(SHEETS.DEVICES, 'deviceId', target.deviceId, target);
-      return jsonResponse({ ok: true, device: target });
+      const matches = devices.filter(
+        (d) =>
+          String(d.deviceId).trim() === String(payload.deviceId).trim() &&
+          (!payload.userId || String(d.userId).trim() === String(payload.userId).trim())
+      );
+      if (matches.length === 0) return jsonResponse({ ok: false, error: 'Device not found in Google Sheet.' });
+      const nextStatus = action === 'approveDevice' ? 'approved' : 'revoked';
+      matches.forEach((target) => {
+        target.status = nextStatus;
+        if (nextStatus === 'approved') target.approvedAt = new Date().toISOString();
+        upsertDeviceRow(target);
+      });
+      return jsonResponse({ ok: true, device: matches[0], updatedCount: matches.length });
     }
 
     if (action === 'saveUser') {

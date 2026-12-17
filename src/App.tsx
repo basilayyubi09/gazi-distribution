@@ -943,23 +943,41 @@ export function App() {
           onDeleteZoneById={handleDeleteZoneById}
           onAssignDistricts={handleAssignDistricts}
           onUnassignDistrict={handleUnassignDistrict}
-          onApproveDevice={async (devId) => {
+          onApproveDevice={async (devId, uId) => {
             updateDb((prev) => ({
               ...prev,
               devices: prev.devices.map((d) =>
-                d.deviceId === devId ? { ...d, status: 'approved', approvedAt: new Date().toISOString().slice(0, 10) } : d
+                d.deviceId === devId && (!uId || d.userId === uId)
+                  ? { ...d, status: 'approved', approvedAt: new Date().toISOString().slice(0, 10) }
+                  : d
               ),
             }));
-            await pushToGoogleSheets('approveDevice', currentUser.role, deviceId, { deviceId: devId });
-            showToast(`Device ${devId} approved!`);
+            const res = await pushToGoogleSheets('approveDevice', currentUser.role, deviceId, {
+              deviceId: devId,
+              userId: uId,
+            });
+            if (!res.ok) {
+              showToast(`Approved locally. Google Sheet warning: ${res.error}`);
+            } else {
+              showToast(`Device ${devId} approved!`);
+            }
           }}
-          onRevokeDevice={async (devId) => {
+          onRevokeDevice={async (devId, uId) => {
             updateDb((prev) => ({
               ...prev,
-              devices: prev.devices.map((d) => (d.deviceId === devId ? { ...d, status: 'revoked' } : d)),
+              devices: prev.devices.map((d) =>
+                d.deviceId === devId && (!uId || d.userId === uId) ? { ...d, status: 'revoked' } : d
+              ),
             }));
-            await pushToGoogleSheets('revokeDevice', currentUser.role, deviceId, { deviceId: devId });
-            showToast(`Device ${devId} revoked.`);
+            const res = await pushToGoogleSheets('revokeDevice', currentUser.role, deviceId, {
+              deviceId: devId,
+              userId: uId,
+            });
+            if (!res.ok) {
+              showToast(`Revoked locally. Google Sheet warning: ${res.error}`);
+            } else {
+              showToast(`Device ${devId} revoked.`);
+            }
           }}
           onAddUser={async (u) => {
             updateDb((prev) => ({ ...prev, users: [...prev.users, u] }));

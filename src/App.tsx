@@ -723,19 +723,20 @@ export function App() {
       note: `${distModalState?.mode === 'reorder' ? 'Repeat order' : 'Appointed'} · ${formatIN(form.packets)} packets`,
     };
 
+    const wasNewAppoint = distModalState?.mode === 'appoint' || !existingZone?.distributor;
+    const savedZoneRecord: ZoneRecord | null = existingZone
+      ? {
+          ...existingZone,
+          managedBy: form.managedBy,
+          distributor: distObj,
+          activeOrder: orderObj,
+          history: [histEntry, ...existingZone.history],
+        }
+      : null;
+
     updateDb((prev) => ({
       ...prev,
-      zones: prev.zones.map((z) =>
-        z.id === form.zoneId
-          ? {
-              ...z,
-              managedBy: form.managedBy,
-              distributor: distObj,
-              activeOrder: orderObj,
-              history: [histEntry, ...z.history],
-            }
-          : z
-      ),
+      zones: prev.zones.map((z) => (z.id === form.zoneId && savedZoneRecord ? savedZoneRecord : z)),
     }));
 
     setDistModalState(null);
@@ -746,6 +747,11 @@ export function App() {
       historyEntry: histEntry,
     });
     showToast(`${form.firmName} activated on ${form.zoneId} (GREEN)!`);
+    if (wasNewAppoint && savedZoneRecord) {
+      const distPop =
+        districts.find((d) => d.id === savedZoneRecord.districtId)?.population || savedZoneRecord.population;
+      setTerritoryZone(computeZoneMetrics(savedZoneRecord, distPop));
+    }
   };
 
   const handleRemoveDistributor = async (zId: string) => {

@@ -963,9 +963,21 @@ export function getZoneTerritoryCounts(zone: ZoneRecord): {
   };
 }
 
-export function buildZoneTerritoryReportText(computed: ZoneComputed): string {
+export function getExcludedDistrictTalukas(
+  zone: ZoneRecord,
+  districtCities?: CityGeo[]
+): CityGeo[] {
+  if (!districtCities || districtCities.length === 0) return [];
+  return districtCities.filter((c) => !isCityDuplicateOrCovered(c, zone.cities));
+}
+
+export function buildZoneTerritoryReportText(
+  computed: ZoneComputed,
+  districtCities?: CityGeo[]
+): string {
   const { zone, daysLeft, populationSharePct } = computed;
   const counts = getZoneTerritoryCounts(zone);
+  const excluded = getExcludedDistrictTalukas(zone, districtCities);
   const isAppointed = Boolean(zone.distributor && zone.activeOrder);
 
   const header = isAppointed
@@ -991,25 +1003,34 @@ export function buildZoneTerritoryReportText(computed: ZoneComputed): string {
     })
     .join('\n\n');
 
+  const excludedBlock =
+    excluded.length > 0
+      ? `\n\n*EXCLUDED AREAS (NOT IN THIS ZONE — ${zone.districtName} District):*\n${excluded.map((e) => e.name).join(', ')}`
+      : '';
+
   return (
     `${header}\n\n` +
     `• *Zone:* ${zone.name} (${zone.id})\n` +
     `• *District & State:* ${zone.districtName}, ${zone.stateName}\n` +
     partyBlock +
     `• *Assigned Telecaller:* ${zone.managedBy}\n` +
-    `• *Total Coverage:* ${counts.citiesCount} Cities | ${counts.pincodesCount} Pincodes | ~${formatIN(counts.villagesCount)} Villages\n` +
+    `• *Total Coverage:* ${counts.citiesCount} Talukas/Cities | ${counts.pincodesCount} Pincodes | ~${formatIN(counts.villagesCount)} Villages\n` +
     `• *Total Population:* *${formatIN(zone.population)}* (${formatLakhs(zone.population)} · ${populationSharePct}% of ${zone.districtName})\n` +
-    `• *Total Area:* ${formatIN(zone.areaKm2)} km²\n\n` +
-    `*ALLOTTED CITIES, PINCODES & VILLAGES:*\n` +
-    `${cityLines}\n\n` +
-    `_Note: These complete areas & pincodes fall exclusively under this zone._`
+    `• *Total Area:* ${formatIN(zone.areaKm2)} km²\n` +
+    `• *MASTER PINCODE LIST:* ${counts.allPincodes.join(', ') || 'See taluka details'}\n\n` +
+    `*EXACT ALLOTTED AREAS (TALUKAS, PINCODES & VILLAGES):*\n` +
+    `${cityLines}${excludedBlock}\n\n` +
+    `_Note: Only the listed Talukas, Pincodes & Villages above fall exclusively under ${zone.id}._`
   );
 }
 
-export function buildWhatsAppAllotmentUrl(computed: ZoneComputed): string {
+export function buildWhatsAppAllotmentUrl(
+  computed: ZoneComputed,
+  districtCities?: CityGeo[]
+): string {
   const phone = (computed.zone.distributor?.phone || '').replace(/\D/g, '');
   const fullPhone = phone.length === 10 ? `91${phone}` : phone;
-  const text = buildZoneTerritoryReportText(computed);
+  const text = buildZoneTerritoryReportText(computed, districtCities);
   return `https://wa.me/${fullPhone}?text=${encodeURIComponent(text)}`;
 }
 

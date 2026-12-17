@@ -446,8 +446,11 @@ export const SEED_ZONES: ZoneRecord[] = [
         lat: 20.5579,
         lng: 74.5089,
         pincodes: [
-          { code: '423203', lat: 20.5579, lng: 74.5089, villageCount: 48, villages: ['Malegaon Camp', 'Sangameshwar', 'Soygaon', 'Dabhad', 'Vadner', 'Chinchwad'] },
-          { code: '423105', lat: 20.52, lng: 74.41, villageCount: 36, villages: ['Ravalgaon', 'Karanjgavan', 'Zodga', 'Pimpalgaon'] },
+          { code: '423203', lat: 20.5579, lng: 74.5089, villageCount: 48, villages: ['Malegaon Town HO', 'Malegaon Market Yard', 'Malegaon Navapur Ward', 'Malegaon Sangameshwar', 'Soygaon'] },
+          { code: '423105', lat: 20.52, lng: 74.41, villageCount: 36, villages: ['Malegaon Camp', 'Karanjgavan', 'Zodga', 'Pimpalgaon'] },
+          { code: '423201', lat: 20.515, lng: 74.565, villageCount: 28, villages: ['Dabhadi', 'Girna SSK Dabhadi', 'Nimgaon'] },
+          { code: '423108', lat: 20.615, lng: 74.475, villageCount: 24, villages: ['Ravalgaon', 'Hiswal', 'Khadaki'] },
+          { code: '423206', lat: 20.495, lng: 74.485, villageCount: 22, villages: ['Vadner', 'Zodge', 'Kakani'] },
         ],
       },
       {

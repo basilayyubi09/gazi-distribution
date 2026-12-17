@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Copy, Download, Lock, MessageCircle, Printer, ShieldAlert, X } from 'lucide-react';
+import { Check, Copy, Download, Lock, MessageCircle, Printer, Search, ShieldAlert, X } from 'lucide-react';
 import type {
   ApprovedDevice,
   DistrictRecord,
@@ -15,7 +15,9 @@ import {
   computePolygonCentroid,
   formatIN,
   formatLakhs,
+  getExcludedDistrictTalukas,
   getZoneTerritoryCounts,
+  isCityDuplicateOrCovered,
   partitionPolygonVoronoi,
   STATUS_COLORS,
   todayISO,
@@ -862,6 +864,8 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
   const [districtRing, setDistrictRing] = useState<[number, number][] | undefined>(undefined);
   const [viewTab, setViewTab] = useState<'details' | 'certificate'>('details');
   const [copied, setCopied] = useState(false);
+  const [copiedPins, setCopiedPins] = useState(false);
+  const [areaCheckQuery, setAreaCheckQuery] = useState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -1030,11 +1034,26 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
             [fallbackBox[0], fallbackBox[1]],
           ];
 
-    // Partition all district cities (or district zones) inside parentRing
+    // Partition all district talukas cleanly without duplicating seeded/catalog names
     const allDistrictCitiesMap = new Map<string, typeof zone.cities[number]>();
-    (district?.cities || []).forEach((c) => allDistrictCitiesMap.set(c.id, c));
-    districtZones.forEach((dz) => dz.zone.cities.forEach((c) => allDistrictCitiesMap.set(c.id, c)));
-    zone.cities.forEach((c) => allDistrictCitiesMap.set(c.id, c));
+    const zonedList: typeof zone.cities = [];
+    zone.cities.forEach((c) => {
+      zonedList.push(c);
+      allDistrictCitiesMap.set(c.id, c);
+    });
+    districtZones.forEach((dz) =>
+      dz.zone.cities.forEach((c) => {
+        if (!isCityDuplicateOrCovered(c, zonedList) && !allDistrictCitiesMap.has(c.id)) {
+          zonedList.push(c);
+          allDistrictCitiesMap.set(c.id, c);
+        }
+      })
+    );
+    (district?.cities || []).forEach((c) => {
+      if (!isCityDuplicateOrCovered(c, zonedList) && !allDistrictCitiesMap.has(c.id)) {
+        allDistrictCitiesMap.set(c.id, c);
+      }
+    });
     const allCities = Array.from(allDistrictCitiesMap.values());
     const ownedCityIds = new Set(zone.cities.map((c) => c.id));
     const ownedCityNames = new Set(zone.cities.map((c) => c.name.toLowerCase()));
@@ -1255,13 +1274,57 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
   if (!computedZone) return null;
   const { zone, daysLeft, populationSharePct, status } = computedZone;
   const counts = getZoneTerritoryCounts(zone);
-  const fullText = buildZoneTerritoryReportText(computedZone);
+  const excludedTalukas = getExcludedDistrictTalukas(zone, district?.cities);
+  const fullText = buildZoneTerritoryReportText(computedZone, district?.cities);
+
+  const areaCheckResult = React.useMemo(() => {
+    const q = areaCheckQuery.trim().toLowerCase();
+    if (!q) return null;
+
+    const includedHits: string[] = [];
+    for (const ct of zone.cities) {
+      if (ct.name.toLowerCase().includes(q)) includedHits.push(`${ct.name} Taluka (All Pincodes)`);
+      for (const pin of ct.pincodes) {
+        if (pin.code.includes(q)) includedHits.push(`PIN ${pin.code} (${ct.name})`);
+        for (const v of pin.villages) {
+          if (v.toLowerCase().includes(q)) includedHits.push(`${v} — PIN ${pin.code} (${ct.name})`);
+        }
+      }
+    }
+    if (includedHits.length > 0) {
+      return { included: true as const, matches: includedHits.slice(0, 5) };
+    }
+
+    const outsideHits: string[] = [];
+    for (const ct of excludedTalukas) {
+      const otherZone = districtZones.find((dz) => isCityDuplicateOrCovered(ct, dz.zone.cities));
+      const locLabel = otherZone ? `${ct.name} (${otherZone.zone.id})` : `${ct.name} (Other/Unzoned)`;
+      if (ct.name.toLowerCase().includes(q)) outsideHits.push(locLabel);
+      for (const pin of ct.pincodes) {
+        if (pin.code.includes(q)) outsideHits.push(`PIN ${pin.code} → ${locLabel}`);
+        for (const v of pin.villages) {
+          if (v.toLowerCase().includes(q)) outsideHits.push(`${v} (PIN ${pin.code}) → ${locLabel}`);
+        }
+      }
+    }
+    return { included: false as const, matches: outsideHits.slice(0, 4) };
+  }, [areaCheckQuery, zone.cities, excludedTalukas, districtZones]);
 
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(fullText);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // ignore clipboard restrictions
+    }
+  };
+
+  const handleCopyPins = async () => {
+    try {
+      await navigator.clipboard.writeText(counts.allPincodes.join(', '));
+      setCopiedPins(true);
+      setTimeout(() => setCopiedPins(false), 2000);
     } catch {
       // ignore clipboard restrictions
     }
@@ -1303,7 +1366,7 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
               <span>{copied ? 'Copied!' : 'Copy Full List'}</span>
             </button>
             <a
-              href={buildWhatsAppAllotmentUrl(computedZone)}
+              href={buildWhatsAppAllotmentUrl(computedZone, district?.cities)}
               target="_blank"
               rel="noreferrer"
               className="px-3 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 font-bold flex items-center gap-1.5"
@@ -1351,17 +1414,79 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
         {viewTab === 'details' ? (
           <div className="space-y-4">
             {/* Call-Desk Spoken Script Box */}
-            <div className="p-3.5 rounded-2xl bg-emerald-950/60 border border-emerald-400/40 space-y-1.5">
+            <div className="p-3.5 rounded-2xl bg-emerald-950/60 border border-emerald-400/40 space-y-2">
               <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-emerald-300">
-                What to Tell Customer / Distributor
+                What to Tell {zone.distributor ? zone.distributor.firmName : 'Customer / Distributor'} on Call
               </div>
               <p className="text-slate-100 leading-relaxed">
                 &ldquo;Under <b className="text-white">{zone.name}</b> ({zone.id}, {zone.districtName}), your exclusive allotted area covers{' '}
-                <b className="text-emerald-300">{counts.citiesCount} Cities ({zone.cities.map((c) => c.name).join(', ')})</b>,{' '}
-                <b className="text-sky-300">{counts.pincodesCount} Pincodes</b>, ~<b className="text-amber-300">{formatIN(counts.villagesCount)} Villages</b>,{' '}
+                <b className="text-emerald-300">{counts.citiesCount} Talukas/Cities ({zone.cities.map((c) => c.name).join(', ')})</b>,{' '}
+                <b className="text-sky-300">{counts.pincodesCount} Pincodes ({counts.allPincodes.join(', ')})</b>, ~<b className="text-amber-300">{formatIN(counts.villagesCount)} Villages</b>,{' '}
                 covering <b className="text-white">{formatIN(zone.areaKm2)} km²</b> with a total population of{' '}
                 <b className="text-emerald-300">{formatIN(zone.population)} ({formatLakhs(zone.population)})</b>.&rdquo;
               </p>
+
+              {/* Master Pincode Copy Bar + Quick Area Inclusion Checker */}
+              <div className="pt-2 border-t border-emerald-400/20 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="text-[10.5px] font-bold text-sky-300 mr-1">Master Pincodes:</span>
+                  {counts.allPincodes.map((pc) => (
+                    <span key={pc} className="px-2 py-0.5 rounded bg-sky-500/20 border border-sky-400/30 font-mono font-bold text-sky-200 text-[10.5px]">
+                      {pc}
+                    </span>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCopyPins}
+                  className="px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 font-bold text-[10.5px] cursor-pointer shrink-0"
+                >
+                  {copiedPins ? '✓ Pincodes Copied' : 'Copy Only Pincodes'}
+                </button>
+              </div>
+            </div>
+
+            {/* Instant Verification: Check if a Village / Pincode / Town falls inside this Zone */}
+            <div className="p-3 rounded-2xl bg-slate-950/80 border border-white/15 space-y-2">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                <div className="relative flex-1">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                  <input
+                    value={areaCheckQuery}
+                    onChange={(e) => setAreaCheckQuery(e.target.value)}
+                    placeholder="Verify if a Village, Town, or Pincode falls in this Zone (e.g. Dabhadi, 423201, Deola)..."
+                    className="w-full pl-8 pr-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white text-xs"
+                  />
+                </div>
+                {areaCheckResult && (
+                  <div
+                    className={`px-3 py-1.5 rounded-xl border text-[11px] font-bold ${
+                      areaCheckResult.included
+                        ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                        : 'bg-red-500/20 border-red-400/50 text-red-300'
+                    }`}
+                  >
+                    {areaCheckResult.included
+                      ? `✓ YES, INCLUDED: ${areaCheckResult.matches.join(' · ')}`
+                      : areaCheckResult.matches.length > 0
+                        ? `✗ NOT IN THIS ZONE: Falls in ${areaCheckResult.matches.join(' · ')}`
+                        : `✗ NOT FOUND in ${zone.name} (${zone.districtName})`}
+                  </div>
+                )}
+              </div>
+
+              {excludedTalukas.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                  <div className="p-2 rounded-xl bg-emerald-950/35 border border-emerald-500/25">
+                    <span className="font-extrabold text-emerald-300">✓ INCLUDED TALUKAS ({zone.cities.length}): </span>
+                    <span className="text-slate-200">{zone.cities.map((c) => c.name).join(', ')}</span>
+                  </div>
+                  <div className="p-2 rounded-xl bg-red-950/25 border border-red-500/25">
+                    <span className="font-extrabold text-red-300">✗ EXCLUDED / NOT YOUR AREA ({excludedTalukas.length}): </span>
+                    <span className="text-slate-300">{excludedTalukas.map((c) => c.name).join(', ')}</span>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Summary KPIs */}

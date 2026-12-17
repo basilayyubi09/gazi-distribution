@@ -123,6 +123,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [stateFilter, setStateFilter] = useState('');
   const [query, setQuery] = useState('');
 
+  // Multi-zone count per distributor (by phone or normalized firmName)
+  const distZoneCountMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const cz of computedZones) {
+      if (!cz.zone.distributor) continue;
+      const key =
+        (cz.zone.distributor.phone || '').replace(/\D/g, '') ||
+        cz.zone.distributor.firmName.trim().toLowerCase();
+      if (key) map.set(key, (map.get(key) || 0) + 1);
+    }
+    return map;
+  }, [computedZones]);
+
   // Zone inline rename + rules editor
   const [editingZoneId, setEditingZoneId] = useState<string | null>(null);
   const [draftZoneName, setDraftZoneName] = useState('');
@@ -630,16 +643,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               {filteredZones.map((cz) => {
                 const m = STATUS_COLORS[cz.status];
                 const isEditingRules = rulesZoneId === cz.zone.id;
+                const distKey = cz.zone.distributor
+                  ? (cz.zone.distributor.phone || '').replace(/\D/g, '') ||
+                    cz.zone.distributor.firmName.trim().toLowerCase()
+                  : '';
+                const multiZoneCount = distKey ? distZoneCountMap.get(distKey) || 1 : 0;
                 return (
                   <div key={cz.zone.id} className="p-4 rounded-2xl border border-white/10 bg-slate-900/75 space-y-3 text-xs">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="font-mono font-bold text-emerald-400">{cz.zone.id}</span>
                             <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${m.badgeClass}`}>
                               {cz.zone.distributor ? `${cz.daysLeft}d left` : 'AVAILABLE'}
                             </span>
+                            {multiZoneCount > 1 && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-purple-500/20 text-purple-200 border border-purple-400/35">
+                                Handles {multiZoneCount} Zones
+                              </span>
+                            )}
                           </div>
                           {canEdit && (
                             <div className="flex items-center gap-1">

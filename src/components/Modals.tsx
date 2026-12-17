@@ -207,11 +207,13 @@ export const LoginGate: React.FC<LoginGateProps> = ({
 
 interface DistributorModalProps {
   zone: ZoneComputed | null;
+  allZones?: ZoneComputed[];
   mode: 'appoint' | 'reorder' | 'profile';
   telecallers: UserAccount[];
   onClose: () => void;
   onSave: (data: {
     zoneId: string;
+    extraZoneIds?: string[];
     firmName: string;
     ownerName: string;
     phone: string;
@@ -229,6 +231,7 @@ interface DistributorModalProps {
 
 export const DistributorModal: React.FC<DistributorModalProps> = ({
   zone,
+  allZones = [],
   mode,
   telecallers,
   onClose,
@@ -247,6 +250,30 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
   const [validityDays, setValidityDays] = useState(zone.zone.defaultValidityDays || 90);
   const [managedBy, setManagedBy] = useState(zone.zone.managedBy || telecallers[0]?.name || '');
   const [extendExisting, setExtendExisting] = useState(false);
+  const [extraZoneIds, setExtraZoneIds] = useState<string[]>([]);
+  const [showOtherDistrictZones, setShowOtherDistrictZones] = useState(false);
+
+  const sameDistrictOtherZones = React.useMemo(
+    () => allZones.filter((z) => z.zone.districtId === zone.zone.districtId && z.zone.id !== zone.zone.id),
+    [allZones, zone.zone.districtId, zone.zone.id]
+  );
+  const otherDistrictVacantZones = React.useMemo(
+    () =>
+      allZones.filter(
+        (z) =>
+          z.zone.districtId !== zone.zone.districtId &&
+          z.zone.stateId === zone.zone.stateId &&
+          !z.zone.distributor
+      ),
+    [allZones, zone.zone.districtId, zone.zone.stateId]
+  );
+  const candidateExtraZones = showOtherDistrictZones
+    ? [...sameDistrictOtherZones, ...otherDistrictVacantZones]
+    : sameDistrictOtherZones;
+  const selectedExtraPop = allZones
+    .filter((z) => extraZoneIds.includes(z.zone.id))
+    .reduce((sum, z) => sum + z.zone.population, 0);
+  const totalSelectedZones = 1 + (editTab === 'order' ? extraZoneIds.length : 0);
 
   const startDate = today;
   const baseDate =
@@ -256,12 +283,13 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
   const endDate = addDaysISO(baseDate, validityDays);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
       <form
         onSubmit={(e) => {
           e.preventDefault();
           onSave({
             zoneId: zone.zone.id,
+            extraZoneIds: editTab === 'order' && extraZoneIds.length > 0 ? extraZoneIds : undefined,
             firmName,
             ownerName,
             phone,
@@ -276,7 +304,7 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
             profileOnly: mode !== 'appoint' && editTab === 'profile',
           });
         }}
-        className="w-full max-w-lg hud-glass rounded-2xl p-5 space-y-4 border border-white/15 text-xs"
+        className="w-full max-w-lg hud-glass rounded-2xl p-4 sm:p-5 space-y-4 border border-white/15 text-xs my-auto max-h-[92vh] overflow-y-auto thin-scroll"
       >
         <div className="flex items-center justify-between">
           <div>
@@ -361,6 +389,84 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
           </div>
         </div>
 
+        {editTab === 'order' && candidateExtraZones.length > 0 && (
+          <div className="p-3 rounded-xl bg-slate-950/90 border border-sky-400/25 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-[11px] font-extrabold text-sky-300 uppercase tracking-wider">
+                  Assign Multiple Zones Together (Optional)
+                </div>
+                <div className="text-[10px] text-slate-400">
+                  Tick extra zones to appoint this distributor on multiple zones in 1 click.
+                </div>
+              </div>
+              {otherDistrictVacantZones.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowOtherDistrictZones((v) => !v)}
+                  className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] text-slate-200 font-bold cursor-pointer shrink-0"
+                >
+                  {showOtherDistrictZones ? 'Same District Only' : '+ Nearby Districts'}
+                </button>
+              )}
+            </div>
+
+            <div className="max-h-36 overflow-y-auto thin-scroll grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              {candidateExtraZones.map((cz) => {
+                const checked = extraZoneIds.includes(cz.zone.id);
+                const occupied = Boolean(cz.zone.distributor);
+                return (
+                  <label
+                    key={cz.zone.id}
+                    className={`flex items-start gap-2 p-2 rounded-lg border cursor-pointer transition ${
+                      checked
+                        ? 'bg-emerald-500/15 border-emerald-400/50 text-white'
+                        : occupied
+                          ? 'bg-amber-500/5 border-amber-500/20 text-slate-300'
+                          : 'bg-white/5 border-white/10 text-slate-200 hover:bg-white/10'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setExtraZoneIds((prev) =>
+                          prev.includes(cz.zone.id) ? prev.filter((id) => id !== cz.zone.id) : [...prev, cz.zone.id]
+                        )
+                      }
+                      className="mt-0.5 accent-emerald-500"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold text-[11px] truncate">
+                        {cz.zone.id.split('-').pop()} · {cz.zone.name}
+                      </div>
+                      <div className="text-[9.5px] text-slate-400 truncate">
+                        {cz.zone.districtName} · {formatLakhs(cz.zone.population)} ·{' '}
+                        {occupied ? (
+                          <span className="text-amber-300">Has: {cz.zone.distributor?.firmName}</span>
+                        ) : (
+                          <span className="text-emerald-300">Available</span>
+                        )}
+                      </div>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+
+            {extraZoneIds.length > 0 && (
+              <div className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-400/35 text-[11px] text-emerald-200 font-semibold flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  Combined: <b>{totalSelectedZones} Zones</b> · {formatLakhs(zone.zone.population + selectedExtraPop)} Pop
+                </span>
+                <span>
+                  {formatIN(packets)} pkts/zone = <b>{formatIN(packets * totalSelectedZones)} Total Pkts</b>
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
         {editTab === 'order' && mode === 'reorder' && zone.daysLeft > 0 && (
           <label className="flex items-center gap-2 p-2.5 rounded-xl bg-white/5 border border-white/10 cursor-pointer">
             <input type="checkbox" checked={extendExisting} onChange={(e) => setExtendExisting(e.target.checked)} className="accent-emerald-500" />
@@ -373,12 +479,18 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
         {editTab === 'order' && (
           <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between text-emerald-300">
             <span>Validity Window: <b>{startDate}</b> → <b>{endDate}</b></span>
-            <span className="font-bold">Zone turns GREEN</span>
+            <span className="font-bold">
+              {totalSelectedZones > 1 ? `${totalSelectedZones} Zones turn GREEN` : 'Zone turns GREEN'}
+            </span>
           </div>
         )}
 
         <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm cursor-pointer">
-          {editTab === 'profile' ? 'Update Distributor Profile' : 'Save Distributor & Activate Zone'}
+          {editTab === 'profile'
+            ? 'Update Distributor Profile'
+            : totalSelectedZones > 1
+              ? `Save Distributor & Activate ${totalSelectedZones} Zones`
+              : 'Save Distributor & Activate Zone'}
         </button>
       </form>
     </div>
@@ -1929,6 +2041,7 @@ interface QuickAddModalProps {
   onAutoCreateDistrictZones: (district: DistrictRecord) => void;
   onSave: (data: {
     zoneId: string;
+    extraZoneIds?: string[];
     firmName: string;
     ownerName: string;
     phone: string;
@@ -1961,6 +2074,7 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
 
   const [zoneId, setZoneId] = useState(distZones[0]?.zone.id || '');
   const selectedZone = distZones.find((z) => z.zone.id === zoneId) || distZones[0] || null;
+  const [extraZoneIds, setExtraZoneIds] = useState<string[]>([]);
 
   const [firmName, setFirmName] = useState('');
   const [ownerName, setOwnerName] = useState('');
@@ -1969,6 +2083,10 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
   const [packets, setPackets] = useState(6000);
   const [validityDays, setValidityDays] = useState(90);
   const [managedBy, setManagedBy] = useState(selectedZone?.zone.managedBy || telecallers[0]?.name || 'Unassigned');
+
+  const validExtraZoneIds = extraZoneIds.filter((id) => id !== selectedZone?.zone.id);
+  const otherDistZones = distZones.filter((z) => z.zone.id !== selectedZone?.zone.id);
+  const totalSelectedZones = 1 + validExtraZoneIds.length;
 
   const quickCityHits = React.useMemo(() => {
     const q = citySearch.trim().toLowerCase();
@@ -2002,6 +2120,7 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
           if (!selectedZone) return;
           onSave({
             zoneId: selectedZone.zone.id,
+            extraZoneIds: validExtraZoneIds.length > 0 ? validExtraZoneIds : undefined,
             firmName,
             ownerName,
             phone,
@@ -2125,6 +2244,43 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
                 </option>
               ))}
             </select>
+            {otherDistZones.length > 0 && (
+              <div className="mt-2 p-2.5 rounded-xl bg-slate-950/80 border border-white/10 space-y-1.5">
+                <div className="text-[10.5px] font-bold text-sky-300">
+                  + Also Assign Extra Zones in {activeDistrict?.name} (Multi-Zone Distributor):
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {otherDistZones.map((oz) => {
+                    const checked = validExtraZoneIds.includes(oz.zone.id);
+                    return (
+                      <button
+                        key={oz.zone.id}
+                        type="button"
+                        onClick={() =>
+                          setExtraZoneIds((prev) =>
+                            prev.includes(oz.zone.id) ? prev.filter((id) => id !== oz.zone.id) : [...prev, oz.zone.id]
+                          )
+                        }
+                        className={`px-2 py-1 rounded-lg border text-[10px] font-bold cursor-pointer transition ${
+                          checked
+                            ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                            : 'bg-white/5 text-slate-200 border-white/10 hover:bg-white/10'
+                        }`}
+                      >
+                        {checked ? '✓ ' : '+ '}
+                        {oz.zone.id.split('-').pop()} · {oz.zone.name.slice(0, 22)}
+                      </button>
+                    );
+                  })}
+                </div>
+                {validExtraZoneIds.length > 0 && (
+                  <div className="text-[10px] text-emerald-300 font-semibold">
+                    Selected {totalSelectedZones} Zones · {formatIN(packets)} pkts/zone ={' '}
+                    <b>{formatIN(packets * totalSelectedZones)} Total Packets</b>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -2171,7 +2327,7 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
           disabled={!selectedZone}
           className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-extrabold text-sm cursor-pointer"
         >
-          Save Distributor & Activate Zone ({today} → {endDate})
+          Save Distributor & Activate {totalSelectedZones > 1 ? `${totalSelectedZones} Zones` : 'Zone'} ({today} → {endDate})
         </button>
       </form>
     </div>

@@ -559,6 +559,41 @@ export function App() {
     showToast(`Updated ${targetZoneId}!`);
   };
 
+  const handleMoveCityBetweenZones = async (city: CityGeo, fromZoneId: string, toZoneId: string) => {
+    if (!currentUser || currentUser.role === 'telecaller' || !selectedDistrict || fromZoneId === toZoneId) return;
+    const sourceZone = db.zones.find((z) => z.id === fromZoneId);
+    const destZone = db.zones.find((z) => z.id === toZoneId);
+    if (!sourceZone || !destZone) return;
+    if (sourceZone.cities.length <= 1) {
+      showToast(`Cannot leave ${fromZoneId} empty — use Zone Studio to merge or delete it.`);
+      return;
+    }
+    const districtRing = await fetchDistrictRing(selectedDistrict);
+    const distZones = db.zones
+      .filter((z) => z.districtId === selectedDistrict.id)
+      .map((z, idx) => {
+        if (z.id === fromZoneId) {
+          const left = z.cities.filter((c) => c.id !== city.id);
+          return left.length > 0 ? recalcZoneTotals({ ...z, cities: left }, idx) : z;
+        }
+        if (z.id === toZoneId) {
+          if (z.cities.some((c) => c.id === city.id)) return z;
+          return recalcZoneTotals({ ...z, cities: [...z.cities, city] }, idx);
+        }
+        return z;
+      });
+    const rebalanced = rebalanceDistrictZonePolygons(distZones, selectedDistrict, districtRing);
+    updateDb((prev) => ({
+      ...prev,
+      zones: [...prev.zones.filter((z) => z.districtId !== selectedDistrict.id), ...rebalanced],
+    }));
+    const updatedSource = rebalanced.find((z) => z.id === fromZoneId);
+    const updatedDest = rebalanced.find((z) => z.id === toZoneId);
+    if (updatedSource) await pushToGoogleSheets('saveZone', currentUser.role, deviceId, updatedSource);
+    if (updatedDest) await pushToGoogleSheets('saveZone', currentUser.role, deviceId, updatedDest);
+    showToast(`Moved ${city.name} → ${updatedDest?.name || toZoneId}!`);
+  };
+
   const handleDeleteZone = async (targetZoneId: string) => {
     if (!currentUser || currentUser.role === 'telecaller' || !selectedDistrict) return;
     const targetZone = db.zones.find((z) => z.id === targetZoneId);
@@ -668,6 +703,7 @@ export function App() {
 
   const handleSaveDistributor = async (form: {
     zoneId: string;
+    extraZoneIds?: string[];
     firmName: string;
     ownerName: string;
     phone: string;
@@ -683,8 +719,9 @@ export function App() {
   }) => {
     if (!currentUser || currentUser.role === 'telecaller') return;
     const existingZone = db.zones.find((z) => z.id === form.zoneId);
+    const baseDistId = existingZone?.distributor?.id || `DST-${Date.now().toString().slice(-5)}`;
     const distObj = {
-      id: existingZone?.distributor?.id || `DST-${Date.now().toString().slice(-5)}`,
+      id: baseDistId,
       firmName: form.firmName,
       ownerName: form.ownerName,
       phone: form.phone,
@@ -718,57 +755,83 @@ export function App() {
       return;
     }
 
-    const orderObj = {
-      id: `ORD-${Date.now().toString().slice(-5)}`,
-      zoneId: form.zoneId,
-      distributorName: form.firmName,
-      packets: form.packets,
-      validityDays: form.validityDays,
-      startDate: form.startDate,
-      endDate: form.endDate,
-      managedBy: form.managedBy,
-      createdAt: form.startDate,
-    };
-    const histEntry = {
-      id: `HIS-${Date.now().toString().slice(-5)}`,
-      zoneId: form.zoneId,
-      distributorName: form.firmName,
-      phone: form.phone,
-      startDate: form.startDate,
-      endDate: form.endDate,
-      totalPackets: form.packets,
-      outcome: (distModalState?.mode === 'reorder' ? 'renewed' : 'active') as 'renewed' | 'active',
-      note: `${distModalState?.mode === 'reorder' ? 'Repeat order' : 'Appointed'} · ${formatIN(form.packets)} packets`,
-    };
+    const targetZoneIds = Array.from(new Set([form.zoneId, ...(form.extraZoneIds || [])]));
+    const stamp = Date.now().toString().slice(-5);
+    const updatedMap = new Map<string, ZoneRecord>();
+    const payloads: Array<{
+      zoneId: string;
+      distributor: NonNullable<ZoneRecord['distributor']>;
+      order: NonNullable<ZoneRecord['activeOrder']>;
+      historyEntry: ZoneRecord['history'][number];
+    }> = [];
 
-    const wasNewAppoint = distModalState?.mode === 'appoint' || !existingZone?.distributor;
-    const savedZoneRecord: ZoneRecord | null = existingZone
-      ? {
-          ...existingZone,
-          managedBy: form.managedBy,
-          distributor: distObj,
-          activeOrder: orderObj,
-          history: [histEntry, ...existingZone.history],
-        }
-      : null;
+    targetZoneIds.forEach((zId, idx) => {
+      const zRec = db.zones.find((z) => z.id === zId);
+      if (!zRec) return;
+      const suffix = targetZoneIds.length > 1 ? `-${idx + 1}` : '';
+      const orderObj: NonNullable<ZoneRecord['activeOrder']> = {
+        id: `ORD-${stamp}${suffix}`,
+        zoneId: zId,
+        distributorName: form.firmName,
+        packets: form.packets,
+        validityDays: form.validityDays,
+        startDate: form.startDate,
+        endDate: form.endDate,
+        managedBy: form.managedBy,
+        createdAt: form.startDate,
+      };
+      const histEntry: ZoneRecord['history'][number] = {
+        id: `HIS-${stamp}${suffix}`,
+        zoneId: zId,
+        distributorName: form.firmName,
+        phone: form.phone,
+        startDate: form.startDate,
+        endDate: form.endDate,
+        totalPackets: form.packets,
+        outcome: (distModalState?.mode === 'reorder' ? 'renewed' : 'active') as 'renewed' | 'active',
+        note: `${distModalState?.mode === 'reorder' ? 'Repeat order' : 'Appointed'} · ${formatIN(form.packets)} packets`,
+      };
+      const zoneDistributor: NonNullable<ZoneRecord['distributor']> = {
+        ...distObj,
+        id: zRec.distributor?.id || `${baseDistId}${suffix}`,
+      };
+      const nextZone: ZoneRecord = {
+        ...zRec,
+        managedBy: form.managedBy,
+        distributor: zoneDistributor,
+        activeOrder: orderObj,
+        history: [histEntry, ...zRec.history],
+      };
+      updatedMap.set(zId, nextZone);
+      payloads.push({
+        zoneId: zId,
+        distributor: zoneDistributor,
+        order: orderObj,
+        historyEntry: histEntry,
+      });
+    });
 
     updateDb((prev) => ({
       ...prev,
-      zones: prev.zones.map((z) => (z.id === form.zoneId && savedZoneRecord ? savedZoneRecord : z)),
+      zones: prev.zones.map((z) => updatedMap.get(z.id) || z),
     }));
 
     setDistModalState(null);
-    await pushToGoogleSheets('saveDistributorAndOrder', currentUser.role, deviceId, {
-      zoneId: form.zoneId,
-      distributor: distObj,
-      order: orderObj,
-      historyEntry: histEntry,
-    });
-    showToast(`${form.firmName} activated on ${form.zoneId} (GREEN)!`);
-    if (wasNewAppoint && savedZoneRecord) {
+    for (const p of payloads) {
+      await pushToGoogleSheets('saveDistributorAndOrder', currentUser.role, deviceId, p);
+    }
+
+    const wasNewAppoint = distModalState?.mode === 'appoint' || !existingZone?.distributor;
+    const primarySaved = updatedMap.get(form.zoneId);
+    showToast(
+      targetZoneIds.length > 1
+        ? `${form.firmName} activated across ${targetZoneIds.length} Zones (GREEN)!`
+        : `${form.firmName} activated on ${form.zoneId} (GREEN)!`
+    );
+    if (wasNewAppoint && primarySaved) {
       const distPop =
-        districts.find((d) => d.id === savedZoneRecord.districtId)?.population || savedZoneRecord.population;
-      setTerritoryZone(computeZoneMetrics(savedZoneRecord, distPop));
+        districts.find((d) => d.id === primarySaved.districtId)?.population || primarySaved.population;
+      setTerritoryZone(computeZoneMetrics(primarySaved, distPop));
     }
   };
 
@@ -1616,6 +1679,7 @@ export function App() {
         onCreateZoneFromCities={handleCreateZoneFromCitiesList}
         onAddCityToZone={handleAddCityToZone}
         onRemoveCityFromZone={handleRemoveCityFromZone}
+        onMoveCityBetweenZones={handleMoveCityBetweenZones}
         onDeleteZone={handleDeleteZone}
         onRenameZone={handleRenameZone}
         onOpenDistributorModal={(z, mode) => setDistModalState({ zone: z, mode })}
@@ -1631,6 +1695,7 @@ export function App() {
       {distModalState && (
         <DistributorModal
           zone={distModalState.zone}
+          allZones={computedZones}
           mode={distModalState.mode}
           telecallers={db.users.filter((u) => u.role === 'telecaller')}
           onClose={() => setDistModalState(null)}

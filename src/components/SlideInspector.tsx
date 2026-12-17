@@ -59,6 +59,7 @@ interface SlideInspectorProps {
   onCreateZoneFromCities?: (district: DistrictRecord, cities: CityGeo[]) => void;
   onAddCityToZone?: (zoneId: string, city: CityGeo) => void;
   onRemoveCityFromZone?: (zoneId: string, cityId: string) => void;
+  onMoveCityBetweenZones?: (city: CityGeo, fromZoneId: string, toZoneId: string) => void;
   onDeleteZone?: (zoneId: string) => void;
   onRenameZone?: (zoneId: string, newName: string) => void;
   onOpenDistributorModal: (zone: ZoneComputed, mode: 'appoint' | 'reorder') => void;
@@ -89,6 +90,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
   onCreateZoneFromCities,
   onAddCityToZone,
   onRemoveCityFromZone,
+  onMoveCityBetweenZones,
   onDeleteZone,
   onRenameZone,
   onOpenDistributorModal,
@@ -551,6 +553,27 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                                       {ct.areaKm2} km² · PIN: {ct.pincodes.map((p) => p.code).join(', ')}
                                     </div>
                                   </button>
+                                  {canEdit && onMoveCityBetweenZones && districtZones.length > 1 && cz.zone.cities.length > 1 && (
+                                    <select
+                                      value=""
+                                      title="Move city directly to another zone"
+                                      onChange={(e) => {
+                                        if (e.target.value) {
+                                          onMoveCityBetweenZones(ct, cz.zone.id, e.target.value);
+                                        }
+                                      }}
+                                      className="rounded bg-slate-900 border border-sky-400/35 text-sky-300 text-[9.5px] font-bold px-1 py-0.5 cursor-pointer shrink-0 max-w-[74px]"
+                                    >
+                                      <option value="">Move ▾</option>
+                                      {districtZones
+                                        .filter((oz) => oz.zone.id !== cz.zone.id)
+                                        .map((oz, oIdx) => (
+                                          <option key={oz.zone.id} value={oz.zone.id}>
+                                            → {oz.zone.id.split('-').pop() || `Z${oIdx + 1}`}
+                                          </option>
+                                        ))}
+                                    </select>
+                                  )}
                                   {canEdit && onRemoveCityFromZone && cz.zone.cities.length > 1 && (
                                     <button
                                       type="button"

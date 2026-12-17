@@ -834,14 +834,23 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
 
               {activeZone.zone.distributor && activeZone.zone.activeOrder ? (
                 <>
-                  <div className="text-slate-300 flex items-center justify-between">
+                  <div className="text-slate-300 flex flex-wrap items-center justify-between gap-2">
                     <span>Owner: <b>{activeZone.zone.distributor.ownerName}</b></span>
-                    <a
-                      href={`tel:${activeZone.zone.distributor.phone}`}
-                      className="text-emerald-400 hover:underline flex items-center gap-1 font-mono"
-                    >
-                      <Phone className="w-3 h-3" /> {activeZone.zone.distributor.phone}
-                    </a>
+                    <div className="flex items-center gap-2 font-mono text-[10.5px]">
+                      {activeZone.zone.distributor.panNumber && (
+                        <span className="px-1.5 py-0.5 rounded bg-white/10 text-sky-300">
+                          PAN: {activeZone.zone.distributor.panNumber}
+                        </span>
+                      )}
+                      {activeZone.zone.distributor.phone && (
+                        <a
+                          href={`tel:${activeZone.zone.distributor.phone}`}
+                          className="text-emerald-400 hover:underline flex items-center gap-1"
+                        >
+                          <Phone className="w-3 h-3" /> {activeZone.zone.distributor.phone}
+                        </a>
+                      )}
+                    </div>
                   </div>
 
                   {/* Validity Progress Bar */}

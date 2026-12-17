@@ -49,21 +49,35 @@ export interface DistributorInfo {
   id: string;
   firmName: string;
   ownerName: string;
-  phone: string;
+  phone?: string;
+  panNumber?: string;
   city: string;
   gstNumber?: string;
 }
 
+export type OrderDispatchStatus = 'confirmed' | 'dispatched' | 'delivered' | 'cancelled';
+
 export interface OrderRecord {
   id: string;
   zoneId: string;
+  zoneName?: string;
+  districtId?: string;
+  districtName?: string;
+  stateId?: string;
+  stateName?: string;
   distributorName: string;
+  ownerName?: string;
+  panNumber?: string;
+  gstNumber?: string;
   packets: number;
   validityDays: number;
   startDate: string; // YYYY-MM-DD
   endDate: string;   // YYYY-MM-DD
   managedBy: string;
   createdAt: string;
+  orderType?: 'new' | 'renewal';
+  status?: OrderDispatchStatus;
+  dispatchRef?: string;
   notes?: string;
 }
 
@@ -71,7 +85,8 @@ export interface DistributorHistoryEntry {
   id: string;
   zoneId: string;
   distributorName: string;
-  phone: string;
+  phone?: string;
+  panNumber?: string;
   startDate: string;
   endDate: string;
   totalPackets: number;

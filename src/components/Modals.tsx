@@ -216,7 +216,8 @@ interface DistributorModalProps {
     extraZoneIds?: string[];
     firmName: string;
     ownerName: string;
-    phone: string;
+    phone?: string;
+    panNumber?: string;
     city: string;
     gstNumber: string;
     packets: number;
@@ -243,7 +244,7 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
   const [editTab, setEditTab] = useState<'order' | 'profile'>(mode === 'profile' ? 'profile' : 'order');
   const [firmName, setFirmName] = useState(zone.zone.distributor?.firmName || '');
   const [ownerName, setOwnerName] = useState(zone.zone.distributor?.ownerName || '');
-  const [phone, setPhone] = useState(zone.zone.distributor?.phone || '');
+  const [panNumber, setPanNumber] = useState(zone.zone.distributor?.panNumber || '');
   const [city, setCity] = useState(zone.zone.distributor?.city || zone.zone.cities[0]?.name || '');
   const [gstNumber, setGstNumber] = useState(zone.zone.distributor?.gstNumber || '');
   const [packets, setPackets] = useState(zone.zone.activeOrder?.packets || zone.zone.targetPackets || 6000);
@@ -292,7 +293,8 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
             extraZoneIds: editTab === 'order' && extraZoneIds.length > 0 ? extraZoneIds : undefined,
             firmName,
             ownerName,
-            phone,
+            phone: zone.zone.distributor?.phone || '',
+            panNumber: panNumber.trim().toUpperCase(),
             city,
             gstNumber,
             packets,
@@ -355,8 +357,14 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
             <input value={ownerName} onChange={(e) => setOwnerName(e.target.value)} required className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white" />
           </div>
           <div>
-            <label className="block text-slate-300 mb-1">Mobile / WhatsApp *</label>
-            <input value={phone} onChange={(e) => setPhone(e.target.value)} required className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white" />
+            <label className="block text-slate-300 mb-1">PAN Card (Optional)</label>
+            <input
+              value={panNumber}
+              onChange={(e) => setPanNumber(e.target.value.toUpperCase())}
+              maxLength={10}
+              placeholder="e.g. ABCDE1234F"
+              className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white font-mono uppercase"
+            />
           </div>
           <div>
             <label className="block text-slate-300 mb-1">City</label>
@@ -2044,7 +2052,8 @@ interface QuickAddModalProps {
     extraZoneIds?: string[];
     firmName: string;
     ownerName: string;
-    phone: string;
+    phone?: string;
+    panNumber?: string;
     city: string;
     gstNumber: string;
     packets: number;
@@ -2078,7 +2087,8 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
 
   const [firmName, setFirmName] = useState('');
   const [ownerName, setOwnerName] = useState('');
-  const [phone, setPhone] = useState('');
+  const [panNumber, setPanNumber] = useState('');
+  const [gstNumber, setGstNumber] = useState('');
   const [city, setCity] = useState('');
   const [packets, setPackets] = useState(6000);
   const [validityDays, setValidityDays] = useState(90);
@@ -2123,9 +2133,10 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
             extraZoneIds: validExtraZoneIds.length > 0 ? validExtraZoneIds : undefined,
             firmName,
             ownerName,
-            phone,
+            phone: '',
+            panNumber: panNumber.trim().toUpperCase(),
             city: city || selectedZone.zone.cities[0]?.name || activeDistrict?.name || '',
-            gstNumber: '',
+            gstNumber: gstNumber.trim().toUpperCase(),
             packets,
             validityDays,
             startDate: today,
@@ -2295,12 +2306,27 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
             <input value={ownerName} onChange={(e) => setOwnerName(e.target.value)} required placeholder="Contact person" className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white" />
           </div>
           <div>
-            <label className="block text-slate-300 mb-1">Mobile / WhatsApp *</label>
-            <input value={phone} onChange={(e) => setPhone(e.target.value)} required placeholder="10-digit number" className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white" />
+            <label className="block text-slate-300 mb-1">PAN Card (Optional)</label>
+            <input
+              value={panNumber}
+              onChange={(e) => setPanNumber(e.target.value.toUpperCase())}
+              maxLength={10}
+              placeholder="e.g. ABCDE1234F"
+              className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white font-mono uppercase"
+            />
           </div>
           <div>
             <label className="block text-slate-300 mb-1">City / Taluka</label>
             <input value={city} onChange={(e) => setCity(e.target.value)} placeholder="e.g. Malegaon" className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white" />
+          </div>
+          <div>
+            <label className="block text-slate-300 mb-1">GST Number (Optional)</label>
+            <input
+              value={gstNumber}
+              onChange={(e) => setGstNumber(e.target.value.toUpperCase())}
+              placeholder="e.g. 27ABCDE1234F1Z5"
+              className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white font-mono uppercase"
+            />
           </div>
           <div>
             <label className="block text-slate-300 mb-1">Total Packets *</label>

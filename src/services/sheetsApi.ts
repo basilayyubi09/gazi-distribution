@@ -1,6 +1,7 @@
 import type {
   ApprovedDevice,
   DistrictAssignment,
+  OrderRecord,
   UserAccount,
   ZoneRecord,
 } from '../types';
@@ -15,6 +16,7 @@ const STORAGE_KEYS = {
   DEVICES: 'gazi_devices_v1',
   ASSIGNMENTS: 'gazi_assignments_v1',
   ZONES: 'gazi_zones_v1',
+  ORDERS: 'gazi_orders_v1',
   SESSION_USER: 'gazi_session_user_v1',
 };
 
@@ -23,6 +25,74 @@ export interface AppDbState {
   devices: ApprovedDevice[];
   assignments: DistrictAssignment[];
   zones: ZoneRecord[];
+  orders: OrderRecord[];
+}
+
+export function deriveOrdersFromZones(zones: ZoneRecord[], existingOrders: OrderRecord[] = []): OrderRecord[] {
+  const byId = new Map<string, OrderRecord>();
+  existingOrders.forEach((o) => byId.set(o.id, o));
+
+  zones.forEach((z) => {
+    const baseMeta = {
+      zoneName: z.name,
+      districtId: z.districtId,
+      districtName: z.districtName,
+      stateId: z.stateId,
+      stateName: z.stateName,
+      ownerName: z.distributor?.ownerName,
+      panNumber: z.distributor?.panNumber,
+      gstNumber: z.distributor?.gstNumber,
+    };
+
+    if (z.activeOrder && !byId.has(z.activeOrder.id)) {
+      byId.set(z.activeOrder.id, {
+        ...z.activeOrder,
+        ...baseMeta,
+        orderType: z.activeOrder.orderType || (z.history.some((h) => h.outcome === 'renewed') ? 'renewal' : 'new'),
+        status: z.activeOrder.status || 'confirmed',
+      });
+    }
+
+    (z.history || []).forEach((h) => {
+      if (byId.has(h.id)) return;
+      // Avoid duplicating if activeOrder already covers exact same startDate + distributorName + packets
+      const sameActive =
+        z.activeOrder &&
+        z.activeOrder.distributorName === h.distributorName &&
+        z.activeOrder.startDate === h.startDate &&
+        z.activeOrder.packets === h.totalPackets;
+      if (sameActive) return;
+
+      byId.set(h.id, {
+        id: h.id,
+        zoneId: z.id,
+        zoneName: z.name,
+        districtId: z.districtId,
+        districtName: z.districtName,
+        stateId: z.stateId,
+        stateName: z.stateName,
+        distributorName: h.distributorName,
+        panNumber: h.panNumber,
+        packets: h.totalPackets,
+        validityDays: Math.max(
+          1,
+          Math.round(
+            (new Date(h.endDate + 'T00:00:00').getTime() - new Date(h.startDate + 'T00:00:00').getTime()) /
+              (1000 * 60 * 60 * 24)
+          ) || z.defaultValidityDays || 90
+        ),
+        startDate: h.startDate,
+        endDate: h.endDate,
+        managedBy: z.managedBy || 'Unassigned',
+        createdAt: h.startDate,
+        orderType: h.outcome === 'renewed' ? 'renewal' : 'new',
+        status: h.outcome === 'removed' ? 'cancelled' : 'delivered',
+        notes: h.note,
+      });
+    });
+  });
+
+  return Array.from(byId.values()).sort((a, b) => (b.createdAt || b.startDate).localeCompare(a.createdAt || a.startDate));
 }
 
 export const DEFAULT_SHEETS_API_URL =
@@ -55,6 +125,7 @@ export function resetLocalToSeedDb(existingDevices?: ApprovedDevice[]): AppDbSta
     devices: mergedDevices,
     assignments: SEED_ASSIGNMENTS,
     zones: SEED_ZONES,
+    orders: deriveOrdersFromZones(SEED_ZONES),
   };
   localStorage.setItem(STORAGE_KEYS.VERSION, DB_SCHEMA_VERSION);
   saveLocalDb(db);
@@ -71,12 +142,17 @@ export function loadLocalDb(): AppDbState {
   const devRaw = localStorage.getItem(STORAGE_KEYS.DEVICES);
   const assignRaw = localStorage.getItem(STORAGE_KEYS.ASSIGNMENTS);
   const zonesRaw = localStorage.getItem(STORAGE_KEYS.ZONES);
+  const ordersRaw = localStorage.getItem(STORAGE_KEYS.ORDERS);
+
+  const zones: ZoneRecord[] = zonesRaw ? JSON.parse(zonesRaw) : SEED_ZONES;
+  const parsedOrders: OrderRecord[] = ordersRaw ? JSON.parse(ordersRaw) : [];
 
   const db: AppDbState = {
     users: usersRaw ? JSON.parse(usersRaw) : SEED_USERS,
     devices: devRaw ? JSON.parse(devRaw) : getSeedDevices(),
     assignments: assignRaw ? JSON.parse(assignRaw) : SEED_ASSIGNMENTS,
-    zones: zonesRaw ? JSON.parse(zonesRaw) : SEED_ZONES,
+    zones,
+    orders: parsedOrders.length > 0 ? parsedOrders : deriveOrdersFromZones(zones),
   };
 
   saveLocalDb(db);
@@ -88,6 +164,7 @@ export function saveLocalDb(db: AppDbState): void {
   localStorage.setItem(STORAGE_KEYS.DEVICES, JSON.stringify(db.devices));
   localStorage.setItem(STORAGE_KEYS.ASSIGNMENTS, JSON.stringify(db.assignments));
   localStorage.setItem(STORAGE_KEYS.ZONES, JSON.stringify(db.zones));
+  localStorage.setItem(STORAGE_KEYS.ORDERS, JSON.stringify(db.orders || []));
 }
 
 export function getSavedSessionUser(): UserAccount | null {
@@ -148,8 +225,9 @@ export async function syncFromGoogleSheets(apiUrl: string): Promise<Partial<AppD
               id: String(dist.id),
               firmName: String(dist.firmName),
               ownerName: String(dist.ownerName),
-              phone: String(dist.phone),
-              city: String(dist.city),
+              phone: dist.phone ? String(dist.phone) : undefined,
+              panNumber: dist.panNumber ? String(dist.panNumber) : undefined,
+              city: String(dist.city || ''),
               gstNumber: dist.gstNumber ? String(dist.gstNumber) : undefined,
             }
           : null,
@@ -164,12 +242,31 @@ export async function syncFromGoogleSheets(apiUrl: string): Promise<Partial<AppD
               endDate: String(ord.endDate).slice(0, 10),
               managedBy: String(ord.managedBy),
               createdAt: String(ord.createdAt),
+              orderType: ord.orderType ? String(ord.orderType) as OrderRecord['orderType'] : undefined,
+              status: ord.status ? String(ord.status) as OrderRecord['status'] : undefined,
+              dispatchRef: ord.dispatchRef ? String(ord.dispatchRef) : undefined,
               notes: ord.notes ? String(ord.notes) : undefined,
             }
           : null,
         history: histMap.get(String(z.id)) || [],
       };
     });
+
+    const syncedOrders: OrderRecord[] = (data.orders || []).map((ord: any) => ({
+      id: String(ord.id),
+      zoneId: String(ord.zoneId),
+      distributorName: String(ord.distributorName),
+      packets: Number(ord.packets) || 0,
+      validityDays: Number(ord.validityDays) || 90,
+      startDate: String(ord.startDate).slice(0, 10),
+      endDate: String(ord.endDate).slice(0, 10),
+      managedBy: String(ord.managedBy || 'Unassigned'),
+      createdAt: String(ord.createdAt || ord.startDate).slice(0, 10),
+      orderType: ord.orderType ? (String(ord.orderType) as OrderRecord['orderType']) : undefined,
+      status: ord.status ? (String(ord.status) as OrderRecord['status']) : undefined,
+      dispatchRef: ord.dispatchRef ? String(ord.dispatchRef) : undefined,
+      notes: ord.notes ? String(ord.notes) : undefined,
+    }));
 
     const devices: ApprovedDevice[] = (data.devices || []).map((d: any) => {
       const rawStatus = String(d.status || 'pending').trim().toLowerCase();
@@ -193,6 +290,7 @@ export async function syncFromGoogleSheets(apiUrl: string): Promise<Partial<AppD
       devices,
       assignments: data.assignments,
       zones: zones.length > 0 ? zones : undefined,
+      orders: zones.length > 0 ? deriveOrdersFromZones(zones, syncedOrders) : undefined,
     };
   } catch (err) {
     return { ok: false, error: String(err) };

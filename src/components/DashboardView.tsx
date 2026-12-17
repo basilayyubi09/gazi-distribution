@@ -28,6 +28,8 @@ import type {
   ApprovedDevice,
   DistrictAssignment,
   DistrictRecord,
+  OrderDispatchStatus,
+  OrderRecord,
   StateRecord,
   UserAccount,
   UserRole,
@@ -46,6 +48,7 @@ import {
   STATUS_COLORS,
 } from '../utils/zoneLogic';
 import { ZoneDivisionControls } from './ZoneDivisionControls';
+import { OrdersReportsView } from './OrdersReportsView';
 import { getSheetsApiUrl, setSheetsApiUrl } from '../services/sheetsApi';
 
 interface DashboardViewProps {
@@ -58,6 +61,10 @@ interface DashboardViewProps {
   districts: DistrictRecord[];
   assignments: DistrictAssignment[];
   computedZones: ZoneComputed[];
+  orders: OrderRecord[];
+  onSaveOrder: (order: OrderRecord, alsoUpdateZoneActive?: boolean) => Promise<void> | void;
+  onUpdateOrderStatus: (orderId: string, status: OrderDispatchStatus) => Promise<void> | void;
+  onDeleteOrder: (orderId: string) => Promise<void> | void;
   onJumpToZoneOnMap: (zone: ZoneComputed) => void;
   onJumpToDistrictOnMap?: (district: DistrictRecord) => void;
   onOpenZoneTerritory?: (zone: ZoneComputed) => void;
@@ -86,6 +93,7 @@ interface DashboardViewProps {
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   role,
+  currentUserName,
   currentDeviceId,
   users,
   devices,
@@ -93,6 +101,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   districts,
   assignments,
   computedZones,
+  orders,
+  onSaveOrder,
+  onUpdateOrderStatus,
+  onDeleteOrder,
   onJumpToZoneOnMap,
   onJumpToDistrictOnMap,
   onOpenZoneTerritory,
@@ -118,8 +130,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const canEdit = role === 'super_admin' || role === 'admin';
   const isSuper = role === 'super_admin';
 
-  // 4-Tab Enterprise Workspace
-  const [subTab, setSubTab] = useState<'overview' | 'distributors' | 'zones_team' | 'admin'>('distributors');
+  // 7-Tab Enterprise & Reports Workspace
+  const [subTab, setSubTab] = useState<
+    'overview' | 'distributors' | 'orders' | 'performance' | 'expiry' | 'zones_team' | 'admin'
+  >(role === 'telecaller' ? 'performance' : 'distributors');
   const [statusFilter, setStatusFilter] = useState<ZoneStatus | 'all'>('all');
   const [stateFilter, setStateFilter] = useState('');
   const [query, setQuery] = useState('');
@@ -283,6 +297,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           cz.zone.managedBy.toLowerCase().includes(q) ||
           (cz.zone.distributor?.firmName || '').toLowerCase().includes(q) ||
           (cz.zone.distributor?.ownerName || '').toLowerCase().includes(q) ||
+          (cz.zone.distributor?.panNumber || '').toLowerCase().includes(q) ||
+          (cz.zone.distributor?.gstNumber || '').toLowerCase().includes(q) ||
           (cz.zone.distributor?.phone || '').includes(q)
         );
       })
@@ -384,44 +400,86 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        {/* 4-Tab Switcher */}
-        <div className="flex flex-wrap gap-2 border-b border-white/10 pb-3 text-xs">
+        {/* Tab Switcher (Overview, Distributors, Orders, Telecaller Performance, Expiry, Planner, Admin) */}
+        <div className="flex flex-wrap gap-1.5 border-b border-white/10 pb-3 text-xs">
           <button
             onClick={() => setSubTab('overview')}
-            className={`px-3.5 py-2 rounded-xl font-bold flex items-center gap-1.5 cursor-pointer transition ${
+            className={`px-3 py-2 rounded-xl font-bold flex items-center gap-1.5 cursor-pointer transition ${
               subTab === 'overview' ? 'bg-emerald-500 text-slate-950' : 'bg-white/5 text-slate-300 hover:bg-white/10'
             }`}
           >
             <BarChart3 className="w-3.5 h-3.5" />
-            1. Executive Dashboard
+            Overview
           </button>
           <button
             onClick={() => setSubTab('distributors')}
-            className={`px-3.5 py-2 rounded-xl font-bold cursor-pointer transition ${
+            className={`px-3 py-2 rounded-xl font-bold cursor-pointer transition ${
               subTab === 'distributors' ? 'bg-emerald-500 text-slate-950' : 'bg-white/5 text-slate-300 hover:bg-white/10'
             }`}
           >
-            2. Distributors & Zones CRUD ({computedZones.length})
+            Distributors & Zones ({computedZones.length})
+          </button>
+          <button
+            onClick={() => setSubTab('orders')}
+            className={`px-3 py-2 rounded-xl font-bold cursor-pointer transition ${
+              subTab === 'orders' ? 'bg-emerald-500 text-slate-950' : 'bg-white/5 text-slate-300 hover:bg-white/10'
+            }`}
+          >
+            Orders Ledger ({orders.length})
+          </button>
+          <button
+            onClick={() => setSubTab('performance')}
+            className={`px-3 py-2 rounded-xl font-bold cursor-pointer transition ${
+              subTab === 'performance' ? 'bg-amber-400 text-slate-950' : 'bg-amber-500/10 text-amber-200 border border-amber-400/25 hover:bg-amber-500/20'
+            }`}
+          >
+            {role === 'telecaller' ? 'My Performance & Empty Zones' : 'Telecaller Performance (Salary)'}
+          </button>
+          <button
+            onClick={() => setSubTab('expiry')}
+            className={`px-3 py-2 rounded-xl font-bold cursor-pointer transition ${
+              subTab === 'expiry' ? 'bg-emerald-500 text-slate-950' : 'bg-white/5 text-slate-300 hover:bg-white/10'
+            }`}
+          >
+            Current vs Expired
           </button>
           <button
             onClick={() => setSubTab('zones_team')}
-            className={`px-3.5 py-2 rounded-xl font-bold cursor-pointer transition ${
+            className={`px-3 py-2 rounded-xl font-bold cursor-pointer transition ${
               subTab === 'zones_team' ? 'bg-emerald-500 text-slate-950' : 'bg-white/5 text-slate-300 hover:bg-white/10'
             }`}
           >
-            3. Territory Planner & Telecallers
+            Planner & Team
           </button>
           {isSuper && (
             <button
               onClick={() => setSubTab('admin')}
-              className={`px-3.5 py-2 rounded-xl font-bold cursor-pointer transition ${
+              className={`px-3 py-2 rounded-xl font-bold cursor-pointer transition ${
                 subTab === 'admin' ? 'bg-emerald-500 text-slate-950' : 'bg-white/5 text-slate-300 hover:bg-white/10'
               }`}
             >
-              4. Team, Devices & Google Sheet
+              Team, Devices & Sheet
             </button>
           )}
         </div>
+
+        {(subTab === 'orders' || subTab === 'performance' || subTab === 'expiry') && (
+          <OrdersReportsView
+            mode={subTab}
+            role={role}
+            currentUserName={currentUserName}
+            states={states}
+            users={users}
+            assignments={assignments}
+            computedZones={computedZones}
+            orders={orders}
+            onSaveOrder={onSaveOrder}
+            onUpdateOrderStatus={onUpdateOrderStatus}
+            onDeleteOrder={onDeleteOrder}
+            onJumpToZoneOnMap={onJumpToZoneOnMap}
+            onOpenDistributorModal={onOpenDistributorModal}
+          />
+        )}
 
         {/* ================= TAB 1: EXECUTIVE DASHBOARD OVERVIEW ================= */}
         {subTab === 'overview' && (
@@ -832,7 +890,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     {cz.zone.activeOrder ? (
                       <div className="space-y-1">
                         <div className="flex justify-between text-[11px] text-slate-300">
-                          <span>{formatIN(cz.zone.activeOrder.packets)} packets · {cz.zone.distributor?.phone}</span>
+                          <span>
+                            {formatIN(cz.zone.activeOrder.packets)} pkts
+                            {cz.zone.distributor?.panNumber ? ` · PAN: ${cz.zone.distributor.panNumber}` : ''}
+                            {cz.zone.distributor?.phone ? ` · ${cz.zone.distributor.phone}` : ''}
+                          </span>
                           <span>Exp: {cz.zone.activeOrder.endDate}</span>
                         </div>
                         <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">

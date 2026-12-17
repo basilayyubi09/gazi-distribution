@@ -43,6 +43,8 @@ import type {
   DistrictRecord,
   MapLevel,
   MapTheme,
+  OrderDispatchStatus,
+  OrderRecord,
   PincodeGeo,
   SearchHit,
   StateRecord,
@@ -142,6 +144,7 @@ export function App() {
               devices: res.devices?.length ? res.devices : prev.devices,
               assignments: res.assignments?.length ? res.assignments : prev.assignments,
               zones: res.zones?.length ? res.zones : prev.zones,
+              orders: res.orders?.length ? res.orders : prev.orders,
             };
             saveLocalDb(next);
             return next;
@@ -706,7 +709,8 @@ export function App() {
     extraZoneIds?: string[];
     firmName: string;
     ownerName: string;
-    phone: string;
+    phone?: string;
+    panNumber?: string;
     city: string;
     gstNumber: string;
     packets: number;
@@ -720,13 +724,16 @@ export function App() {
     if (!currentUser || currentUser.role === 'telecaller') return;
     const existingZone = db.zones.find((z) => z.id === form.zoneId);
     const baseDistId = existingZone?.distributor?.id || `DST-${Date.now().toString().slice(-5)}`;
+    const cleanPhone = form.phone?.trim() || existingZone?.distributor?.phone || '';
+    const cleanPan = form.panNumber?.trim().toUpperCase() || existingZone?.distributor?.panNumber || undefined;
     const distObj = {
       id: baseDistId,
       firmName: form.firmName,
       ownerName: form.ownerName,
-      phone: form.phone,
+      phone: cleanPhone || undefined,
+      panNumber: cleanPan,
       city: form.city,
-      gstNumber: form.gstNumber,
+      gstNumber: form.gstNumber || undefined,
     };
 
     if (form.profileOnly && existingZone?.distributor) {
@@ -739,10 +746,15 @@ export function App() {
                 managedBy: form.managedBy,
                 distributor: distObj,
                 activeOrder: z.activeOrder
-                  ? { ...z.activeOrder, distributorName: form.firmName, managedBy: form.managedBy }
+                  ? { ...z.activeOrder, distributorName: form.firmName, panNumber: cleanPan, managedBy: form.managedBy }
                   : null,
               }
             : z
+        ),
+        orders: (prev.orders || []).map((o) =>
+          o.zoneId === form.zoneId && o.id === existingZone.activeOrder?.id
+            ? { ...o, distributorName: form.firmName, panNumber: cleanPan, managedBy: form.managedBy }
+            : o
         ),
       }));
       setDistModalState(null);
@@ -758,6 +770,7 @@ export function App() {
     const targetZoneIds = Array.from(new Set([form.zoneId, ...(form.extraZoneIds || [])]));
     const stamp = Date.now().toString().slice(-5);
     const updatedMap = new Map<string, ZoneRecord>();
+    const newOrdersList: OrderRecord[] = [];
     const payloads: Array<{
       zoneId: string;
       distributor: NonNullable<ZoneRecord['distributor']>;
@@ -769,22 +782,34 @@ export function App() {
       const zRec = db.zones.find((z) => z.id === zId);
       if (!zRec) return;
       const suffix = targetZoneIds.length > 1 ? `-${idx + 1}` : '';
-      const orderObj: NonNullable<ZoneRecord['activeOrder']> = {
+      const isRenewal = distModalState?.mode === 'reorder' || Boolean(zRec.distributor);
+      const orderObj: OrderRecord = {
         id: `ORD-${stamp}${suffix}`,
         zoneId: zId,
+        zoneName: zRec.name,
+        districtId: zRec.districtId,
+        districtName: zRec.districtName,
+        stateId: zRec.stateId,
+        stateName: zRec.stateName,
         distributorName: form.firmName,
+        ownerName: form.ownerName,
+        panNumber: cleanPan,
+        gstNumber: form.gstNumber || undefined,
         packets: form.packets,
         validityDays: form.validityDays,
         startDate: form.startDate,
         endDate: form.endDate,
         managedBy: form.managedBy,
         createdAt: form.startDate,
+        orderType: isRenewal ? 'renewal' : 'new',
+        status: 'confirmed',
       };
       const histEntry: ZoneRecord['history'][number] = {
         id: `HIS-${stamp}${suffix}`,
         zoneId: zId,
         distributorName: form.firmName,
-        phone: form.phone,
+        phone: cleanPhone || undefined,
+        panNumber: cleanPan,
         startDate: form.startDate,
         endDate: form.endDate,
         totalPackets: form.packets,
@@ -803,6 +828,7 @@ export function App() {
         history: [histEntry, ...zRec.history],
       };
       updatedMap.set(zId, nextZone);
+      newOrdersList.push(orderObj);
       payloads.push({
         zoneId: zId,
         distributor: zoneDistributor,
@@ -814,6 +840,7 @@ export function App() {
     updateDb((prev) => ({
       ...prev,
       zones: prev.zones.map((z) => updatedMap.get(z.id) || z),
+      orders: [...newOrdersList, ...(prev.orders || [])],
     }));
 
     setDistModalState(null);
@@ -833,6 +860,61 @@ export function App() {
         districts.find((d) => d.id === primarySaved.districtId)?.population || primarySaved.population;
       setTerritoryZone(computeZoneMetrics(primarySaved, distPop));
     }
+  };
+
+  const handleSaveOrder = async (order: OrderRecord, alsoUpdateZoneActive = true) => {
+    if (!currentUser || currentUser.role === 'telecaller') return;
+    updateDb((prev) => {
+      const exists = (prev.orders || []).some((o) => o.id === order.id);
+      const nextOrders = exists
+        ? prev.orders.map((o) => (o.id === order.id ? order : o))
+        : [order, ...(prev.orders || [])];
+      const nextZones = alsoUpdateZoneActive
+        ? prev.zones.map((z) => {
+            if (z.id !== order.zoneId) return z;
+            const nextDist = z.distributor || {
+              id: `DST-${Date.now().toString().slice(-5)}`,
+              firmName: order.distributorName,
+              ownerName: order.ownerName || order.distributorName,
+              panNumber: order.panNumber,
+              city: z.cities[0]?.name || z.districtName,
+              gstNumber: order.gstNumber,
+            };
+            return {
+              ...z,
+              managedBy: order.managedBy || z.managedBy,
+              distributor: { ...nextDist, firmName: order.distributorName, panNumber: order.panNumber || nextDist.panNumber },
+              activeOrder: order.status === 'cancelled' ? z.activeOrder : order,
+            };
+          })
+        : prev.zones;
+      return { ...prev, orders: nextOrders, zones: nextZones };
+    });
+    await pushToGoogleSheets('saveOrder', currentUser.role, deviceId, order);
+    showToast(`Order ${order.id} saved (${formatIN(order.packets)} pkts)!`);
+  };
+
+  const handleUpdateOrderStatus = async (orderId: string, status: OrderDispatchStatus) => {
+    if (!currentUser || currentUser.role === 'telecaller') return;
+    updateDb((prev) => ({
+      ...prev,
+      orders: (prev.orders || []).map((o) => (o.id === orderId ? { ...o, status } : o)),
+      zones: prev.zones.map((z) =>
+        z.activeOrder?.id === orderId ? { ...z, activeOrder: { ...z.activeOrder, status } } : z
+      ),
+    }));
+    await pushToGoogleSheets('updateOrderStatus', currentUser.role, deviceId, { orderId, status });
+    showToast(`Order ${orderId} marked ${status.toUpperCase()}.`);
+  };
+
+  const handleDeleteOrder = async (orderId: string) => {
+    if (!currentUser || currentUser.role === 'telecaller') return;
+    updateDb((prev) => ({
+      ...prev,
+      orders: (prev.orders || []).filter((o) => o.id !== orderId),
+    }));
+    await pushToGoogleSheets('deleteOrder', currentUser.role, deviceId, { orderId });
+    showToast(`Deleted order ${orderId}.`);
   };
 
   const handleRemoveDistributor = async (zId: string) => {
@@ -995,6 +1077,10 @@ export function App() {
           districts={districts}
           assignments={db.assignments}
           computedZones={computedZones}
+          orders={db.orders || []}
+          onSaveOrder={handleSaveOrder}
+          onUpdateOrderStatus={handleUpdateOrderStatus}
+          onDeleteOrder={handleDeleteOrder}
           onJumpToZoneOnMap={(cz) => {
             setViewMode('map');
             handleSelectZone(cz.zone.id);
@@ -1065,6 +1151,7 @@ export function App() {
                 devices: res.devices?.length ? res.devices : prev.devices,
                 assignments: res.assignments?.length ? res.assignments : prev.assignments,
                 zones: res.zones?.length ? res.zones : prev.zones,
+                orders: res.orders?.length ? res.orders : prev.orders,
               }));
               showToast('Synced live with Google Sheets!');
             } else {

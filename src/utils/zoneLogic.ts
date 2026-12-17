@@ -1172,7 +1172,8 @@ export function buildZoneTerritoryReportText(
 
   const partyBlock = isAppointed
     ? `• *Distributor:* ${zone.distributor!.firmName} (${zone.distributor!.ownerName})\n` +
-      `• *Mobile:* ${zone.distributor!.phone}\n` +
+      (zone.distributor!.panNumber ? `• *PAN:* ${zone.distributor!.panNumber}\n` : '') +
+      (zone.distributor!.gstNumber ? `• *GST:* ${zone.distributor!.gstNumber}\n` : '') +
       `• *Order & Validity:* ${formatIN(zone.activeOrder!.packets)} pkts | ${zone.activeOrder!.startDate} to ${zone.activeOrder!.endDate} (${daysLeft}d left)\n`
     : `• *Status:* AVAILABLE (Open for Appointment)\n` +
       `• *Target MOQ:* ${formatIN(zone.targetPackets)} packets / ${zone.defaultValidityDays} days\n`;
@@ -1249,7 +1250,8 @@ export function exportZonesToCSV(computedZones: ZoneComputed[], filename = 'gazi
     'Status',
     'Distributor Firm',
     'Owner Name',
-    'Phone',
+    'PAN Card',
+    'GST Number',
     'Packets Ordered',
     'Target Packets',
     'Start Date',
@@ -1270,7 +1272,8 @@ export function exportZonesToCSV(computedZones: ZoneComputed[], filename = 'gazi
     c.status.toUpperCase(),
     c.zone.distributor?.firmName || 'VACANT',
     c.zone.distributor?.ownerName || '',
-    c.zone.distributor?.phone || '',
+    c.zone.distributor?.panNumber || '',
+    c.zone.distributor?.gstNumber || '',
     c.zone.activeOrder?.packets || 0,
     c.zone.targetPackets,
     c.zone.activeOrder?.startDate || '',
@@ -1283,8 +1286,16 @@ export function exportZonesToCSV(computedZones: ZoneComputed[], filename = 'gazi
     c.zone.cities.map((ct) => ct.name).join(' | '),
   ]);
 
+  downloadCSVFile(headers, rows, filename);
+}
+
+export function downloadCSVFile(
+  headers: string[],
+  rows: Array<Array<string | number>>,
+  filename: string
+): void {
   const csv = [headers, ...rows]
-    .map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
+    .map((r) => r.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(','))
     .join('\n');
 
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });

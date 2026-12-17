@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Copy, Download, Eye, EyeOff, Lock, MessageCircle, Printer, Search, ShieldAlert, X } from 'lucide-react';
+import { ArrowLeft, Check, Copy, Download, Eye, EyeOff, Lock, MessageCircle, Printer, Search, ShieldAlert, X } from 'lucide-react';
 import type {
   ApprovedDevice,
   DistrictRecord,
@@ -1540,9 +1540,7 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
   }, [computedZone, district, districtRing, districtZones, logoLoaded]);
 
   useEffect(() => {
-    if (viewTab === 'certificate') {
-      drawCertificate();
-    }
+    drawCertificate();
   }, [viewTab, drawCertificate]);
 
   if (!computedZone) return null;
@@ -1608,10 +1606,33 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
     drawCertificate();
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const a = document.createElement('a');
-    a.download = `${zone.id.toLowerCase()}-allotted-territory.png`;
-    a.href = canvas.toDataURL('image/png');
-    a.click();
+    const filename = `${zone.id.toLowerCase()}-allotted-territory.png`;
+    const triggerAnchor = (href: string, revokeAfter = false) => {
+      const a = document.createElement('a');
+      a.download = filename;
+      a.href = href;
+      a.rel = 'noopener';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      if (revokeAfter) setTimeout(() => URL.revokeObjectURL(href), 2000);
+    };
+
+    if (typeof canvas.toBlob === 'function') {
+      canvas.toBlob((blob) => {
+        if (blob) {
+          triggerAnchor(URL.createObjectURL(blob), true);
+        } else {
+          try {
+            triggerAnchor(canvas.toDataURL('image/png'));
+          } catch {
+            // fallback handled
+          }
+        }
+      }, 'image/png');
+    } else {
+      triggerAnchor(canvas.toDataURL('image/png'));
+    }
   };
 
   return (
@@ -1619,16 +1640,30 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
       <div className="w-full max-w-5xl bg-slate-900 border border-white/15 rounded-3xl p-4 sm:p-6 space-y-4 text-xs my-auto max-h-[94vh] overflow-y-auto thin-scroll">
         {/* Top Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-mono font-black text-emerald-400">{zone.id}</span>
-              <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${STATUS_COLORS[status].badgeClass}`}>
-                {zone.distributor ? `ACTIVE · ${daysLeft}d left` : 'AVAILABLE ZONE'}
-              </span>
+          <div className="flex items-start gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (viewTab === 'certificate') setViewTab('details');
+                else onClose();
+              }}
+              aria-label="Back"
+              className="mt-0.5 px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold flex items-center gap-1 cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>{viewTab === 'certificate' ? 'Back' : 'Close'}</span>
+            </button>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-mono font-black text-emerald-400">{zone.id}</span>
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${STATUS_COLORS[status].badgeClass}`}>
+                  {zone.distributor ? `ACTIVE · ${daysLeft}d left` : 'AVAILABLE ZONE'}
+                </span>
+              </div>
+              <h3 className="text-sm sm:text-lg font-extrabold text-white mt-0.5 truncate">
+                {zone.name} — Complete Allotted Area & Population
+              </h3>
             </div>
-            <h3 className="text-base sm:text-lg font-extrabold text-white mt-0.5">
-              {zone.name} — Complete Allotted Area & Population
-            </h3>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <button
@@ -1651,13 +1686,13 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
               type="button"
               onClick={() => {
                 setViewTab('certificate');
-                setTimeout(downloadPng, 60);
+                requestAnimationFrame(() => downloadPng());
               }}
               className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold flex items-center gap-1.5 cursor-pointer"
             >
               <Download className="w-4 h-4" /> Download PNG
             </button>
-            <button onClick={onClose} className="p-2 rounded-xl hover:bg-white/10 text-slate-300 cursor-pointer">
+            <button onClick={onClose} aria-label="Close modal" className="p-2 rounded-xl hover:bg-white/10 text-slate-300 cursor-pointer">
               <X className="w-4 h-4" />
             </button>
           </div>
@@ -1685,7 +1720,7 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
           </button>
         </div>
 
-        {viewTab === 'details' ? (
+        {viewTab === 'details' && (
           <div className="space-y-4">
             {/* Call-Desk Spoken Script Box */}
             <div className="p-3.5 rounded-2xl bg-emerald-950/60 border border-emerald-400/40 space-y-2">
@@ -1838,12 +1873,31 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
               ))}
             </div>
           </div>
-        ) : (
-          <div className="space-y-2">
-            <div className="rounded-2xl overflow-hidden border border-white/20 bg-slate-100 shadow-2xl">
-              <canvas ref={canvasRef} className="w-full h-auto block" />
+        )}
+
+        {/* Always-mounted Certificate Canvas + Mobile/Desktop Sticky Action Bar */}
+        <div className={viewTab === 'certificate' ? 'space-y-3' : 'hidden'}>
+          <div className="rounded-2xl overflow-hidden border border-white/20 bg-slate-100 shadow-2xl">
+            <canvas ref={canvasRef} className="w-full h-auto block" />
+          </div>
+          <div className="sticky bottom-0 z-10 bg-slate-900/95 backdrop-blur py-2.5 px-2 -mx-2 border-t border-white/15 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setViewTab('details')}
+                className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" /> Back to Details
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/15 text-slate-300 font-bold cursor-pointer"
+              >
+                Close
+              </button>
             </div>
-            <div className="flex justify-end gap-2">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={downloadPng}
@@ -1860,7 +1914,7 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
               </button>
             </div>
           </div>
-        )}
+        </div>
       </div>
     </div>
   );

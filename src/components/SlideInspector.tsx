@@ -64,6 +64,7 @@ interface SlideInspectorProps {
   onRemoveDistributor: (zoneId: string) => void;
   onOpenPoster: (district: DistrictRecord) => void;
   onOpenZoneTerritory?: (zone: ZoneComputed) => void;
+  onOpenZoneStudio?: (district: DistrictRecord) => void;
 }
 
 export const SlideInspector: React.FC<SlideInspectorProps> = ({
@@ -93,6 +94,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
   onRemoveDistributor,
   onOpenPoster,
   onOpenZoneTerritory,
+  onOpenZoneStudio,
 }) => {
   const [zoneCount, setZoneCount] = React.useState(5);
   const [pickedFreeCityIds, setPickedFreeCityIds] = React.useState<string[]>([]);
@@ -355,6 +357,16 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                 <div className="text-[10px] text-slate-400">
                   1 distributor covers whole Cities cleanly (never splits a city).
                 </div>
+                {onOpenZoneStudio && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenZoneStudio(selectedDistrict)}
+                    className="w-full py-2 px-3 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Open Advanced Zone Studio (MOQ, Merge & Custom Cities)
+                  </button>
+                )}
               </div>
             )}
 

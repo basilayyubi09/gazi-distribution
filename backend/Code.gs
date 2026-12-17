@@ -219,6 +219,25 @@ function doPost(e) {
       return jsonResponse({ ok: true });
     }
 
+    if (action === 'deleteZone') {
+      deleteRowByKey(SHEETS.ZONES, 'id', payload.zoneId);
+      return jsonResponse({ ok: true });
+    }
+
+    if (action === 'replaceDistrictZones') {
+      deleteRowByKey(SHEETS.ZONES, 'districtId', payload.districtId);
+      (payload.zones || []).forEach((z) => {
+        upsertRow(SHEETS.ZONES, 'id', z.id, {
+          ...z,
+          cityIdsJson: JSON.stringify(z.cityIds || []),
+          citiesJson: JSON.stringify(z.cities || []),
+          polygonJson: JSON.stringify(z.polygon || []),
+          centerJson: JSON.stringify(z.center || []),
+        });
+      });
+      return jsonResponse({ ok: true, count: (payload.zones || []).length });
+    }
+
     if (action === 'saveDistributorAndOrder') {
       if (payload.distributor) {
         upsertRow(SHEETS.DISTRIBUTORS, 'zoneId', payload.zoneId, {

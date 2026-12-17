@@ -591,6 +591,105 @@ export function autoSuggestZonesForDistrict(
   return zones;
 }
 
+export function getNextZoneNumber(existingZones: ZoneRecord[]): number {
+  let maxNum = 0;
+  existingZones.forEach((z) => {
+    const m = z.id.match(/Z(\d+)$/i);
+    if (m) {
+      const n = Number(m[1]);
+      if (n > maxNum) maxNum = n;
+    }
+  });
+  return Math.max(maxNum, existingZones.length) + 1;
+}
+
+/**
+ * Preserves active Distributors, Orders, and History when regrouping District zones
+ * by matching overlapping City IDs or Names.
+ */
+export function preserveDistributorsOnRegroup(
+  oldZones: ZoneRecord[],
+  nextZones: ZoneRecord[]
+): ZoneRecord[] {
+  const withDist = oldZones.filter((z) => Boolean(z.distributor));
+  if (withDist.length === 0) return nextZones;
+
+  const usedOldIds = new Set<string>();
+  return nextZones.map((nz) => {
+    const nCityIds = new Set(nz.cities.map((c) => c.id));
+    const nCityNames = new Set(nz.cities.map((c) => c.name.toLowerCase()));
+    const match = withDist.find(
+      (oz) =>
+        !usedOldIds.has(oz.id) &&
+        oz.cities.some((c) => nCityIds.has(c.id) || nCityNames.has(c.name.toLowerCase()))
+    );
+    if (!match) return nz;
+    usedOldIds.add(match.id);
+    return {
+      ...nz,
+      distributor: match.distributor,
+      activeOrder: match.activeOrder,
+      history: match.history,
+      managedBy: match.managedBy || nz.managedBy,
+      defaultValidityDays: match.defaultValidityDays || nz.defaultValidityDays,
+      alertDaysThreshold: match.alertDaysThreshold || nz.alertDaysThreshold,
+    };
+  });
+}
+
+export interface DistrictZoneAudit {
+  totalCatalogCities: number;
+  coveredCitiesCount: number;
+  coveragePct: number;
+  uncoveredCities: CityGeo[];
+  duplicateCityNames: string[];
+  emptyZones: ZoneRecord[];
+  activeDistributorCount: number;
+}
+
+export function auditDistrictZones(
+  district: DistrictRecord,
+  zones: ZoneRecord[]
+): DistrictZoneAudit {
+  const assignedCounts = new Map<string, number>();
+  zones.forEach((z) => {
+    const seenInZone = new Set<string>();
+    z.cities.forEach((c) => {
+      const key = c.name.toLowerCase();
+      if (!seenInZone.has(key)) {
+        seenInZone.add(key);
+        assignedCounts.set(key, (assignedCounts.get(key) || 0) + 1);
+      }
+    });
+  });
+
+  const duplicateCityNames: string[] = [];
+  assignedCounts.forEach((count, name) => {
+    if (count > 1) duplicateCityNames.push(name);
+  });
+
+  const uncoveredCities = district.cities.filter(
+    (c) => !assignedCounts.has(c.name.toLowerCase())
+  );
+  const coveredCitiesCount = district.cities.length - uncoveredCities.length;
+  const coveragePct =
+    district.cities.length > 0
+      ? Math.round((coveredCitiesCount / district.cities.length) * 100)
+      : zones.length > 0
+        ? 100
+        : 0;
+
+  return {
+    totalCatalogCities: district.cities.length,
+    coveredCitiesCount,
+    coveragePct,
+    uncoveredCities,
+    duplicateCityNames,
+    emptyZones: zones.filter((z) => z.cities.length === 0),
+    activeDistributorCount: zones.filter((z) => Boolean(z.distributor)).length,
+  };
+}
+
 /**
  * Merges 1 or more Cities tapped on the District map into a single Zone, using Voronoi inside the district ring.
  */
@@ -602,7 +701,7 @@ export function buildZoneFromCities(
   districtRing?: [number, number][]
 ): ZoneRecord {
   const distCode = district.name.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || 'DST';
-  const nextNum = existingZones.length + 1;
+  const nextNum = getNextZoneNumber(existingZones);
   const zId = `${district.stateId}-${distCode}-Z${String(nextNum).padStart(2, '0')}`;
 
   const avgLng = selectedCities.reduce((s, c) => s + c.lng, 0) / selectedCities.length;
@@ -669,7 +768,7 @@ export function splitCityIntoZones(
   const cells = partitionPolygonVoronoi(parentRing, seeds);
 
   const out: ZoneRecord[] = [];
-  let seq = existingZones.filter((z) => !z.cityIds.includes(city.id)).length;
+  let seq = getNextZoneNumber(existingZones.filter((z) => !z.cityIds.includes(city.id))) - 1;
 
   for (let idx = 0; idx < count; idx++) {
     seq++;

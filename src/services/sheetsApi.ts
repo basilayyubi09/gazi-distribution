@@ -170,3 +170,23 @@ export async function pushToGoogleSheets(
     return { ok: false, error: String(err) };
   }
 }
+
+export async function syncDistrictZonesToSheets(
+  actorRole: string,
+  actorDeviceId: string,
+  districtId: string,
+  zones: ZoneRecord[]
+): Promise<{ ok: boolean; error?: string }> {
+  const res = await pushToGoogleSheets('replaceDistrictZones', actorRole, actorDeviceId, {
+    districtId,
+    zones,
+  });
+  // Backwards-compatible fallback if Apps Script Web App has not been re-deployed yet
+  if (!res.ok && res.error === 'Unknown POST action') {
+    for (const z of zones) {
+      await pushToGoogleSheets('saveZone', actorRole, actorDeviceId, z);
+    }
+    return { ok: true };
+  }
+  return res;
+}

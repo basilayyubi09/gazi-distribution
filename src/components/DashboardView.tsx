@@ -51,6 +51,7 @@ interface DashboardViewProps {
   onJumpToZoneOnMap: (zone: ZoneComputed) => void;
   onJumpToDistrictOnMap?: (district: DistrictRecord) => void;
   onOpenZoneTerritory?: (zone: ZoneComputed) => void;
+  onOpenZoneStudio?: (district: DistrictRecord) => void;
   onOpenQuickAdd: () => void;
   onOpenDistributorModal: (zone: ZoneComputed, mode: 'appoint' | 'reorder') => void;
   onRemoveDistributor: (zoneId: string) => void;
@@ -77,6 +78,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onJumpToZoneOnMap,
   onJumpToDistrictOnMap,
   onOpenZoneTerritory,
+  onOpenZoneStudio,
   onOpenQuickAdd,
   onOpenDistributorModal,
   onRemoveDistributor,
@@ -639,6 +641,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         Create {zoneCount} Zones
                       </button>
                     </div>
+                    {onOpenZoneStudio && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenZoneStudio(selectedBuilderDist)}
+                        className="w-full py-2.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 font-extrabold flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        Open Production Zone Studio (Live Map + MOQ + Merge + Missing Cities)
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

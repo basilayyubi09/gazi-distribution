@@ -698,7 +698,15 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
 
         const cityZoneMap = new Map<string, ZoneComputed[]>();
         const allCitiesMap = new Map<string, CityGeo>();
-        selectedDistrict.cities.forEach((c) => allCitiesMap.set(c.id, c));
+        const splitParents = new Set<string>();
+        distZones.forEach((cz) => {
+          cz.zone.cities.forEach((c) => {
+            if (c.id.includes('-S')) splitParents.add(c.id.replace(/-S\d+$/, ''));
+          });
+        });
+        selectedDistrict.cities.forEach((c) => {
+          if (!splitParents.has(c.id)) allCitiesMap.set(c.id, c);
+        });
         distZones.forEach((cz) => {
           cz.zone.cities.forEach((c) => {
             if (!allCitiesMap.has(c.id)) allCitiesMap.set(c.id, c);

@@ -18,6 +18,7 @@ import {
 import { IndiaMap3D } from './components/IndiaMap3D';
 import { DashboardView } from './components/DashboardView';
 import { SlideInspector } from './components/SlideInspector';
+import { ZoneStudioModal } from './components/ZoneStudioModal';
 import {
   DistributorModal,
   LoginGate,
@@ -32,6 +33,7 @@ import {
   pushToGoogleSheets,
   saveLocalDb,
   saveSessionUser,
+  syncDistrictZonesToSheets,
   syncFromGoogleSheets,
 } from './services/sheetsApi';
 import type { AppDbState } from './services/sheetsApi';
@@ -57,6 +59,7 @@ import {
   formatLakhs,
   getOrCreateDeviceId,
   getRecommendedZoneCount,
+  preserveDistributorsOnRegroup,
   rebalanceDistrictZonePolygons,
   recalcZoneTotals,
   splitCityIntoZones,
@@ -111,6 +114,7 @@ export function App() {
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [posterDistrict, setPosterDistrict] = useState<DistrictRecord | null>(null);
   const [territoryZone, setTerritoryZone] = useState<ZoneComputed | null>(null);
+  const [studioDistrict, setStudioDistrict] = useState<DistrictRecord | null>(null);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -434,22 +438,30 @@ export function App() {
   };
 
   // Business Actions
+  const handlePublishDistrictZones = async (district: DistrictRecord, nextZones: ZoneRecord[]) => {
+    if (!currentUser || currentUser.role === 'telecaller') return;
+    updateDb((prev) => ({
+      ...prev,
+      zones: [...prev.zones.filter((z) => z.districtId !== district.id), ...nextZones],
+    }));
+    const res = await syncDistrictZonesToSheets(currentUser.role, deviceId, district.id, nextZones);
+    if (!res.ok) {
+      showToast(`Saved locally. Sheets sync warning: ${res.error}`);
+    } else {
+      showToast(`Saved & synced ${nextZones.length} Zones in ${district.name}!`);
+    }
+  };
+
   const handleAutoSuggestZones = async (district: DistrictRecord, targetPop: number, overrideCount?: number) => {
     if (!currentUser || currentUser.role === 'telecaller') return;
     const owner = db.assignments.find((a) => a.districtId === district.id)?.telecallerName || 'Unassigned';
     const districtRing = await fetchDistrictRing(district);
+    const prevDistZones = db.zones.filter((z) => z.districtId === district.id);
 
-    const newZones = autoSuggestZonesForDistrict(district, targetPop, owner, districtRing, overrideCount);
+    const generated = autoSuggestZonesForDistrict(district, targetPop, owner, districtRing, overrideCount);
+    const newZones = preserveDistributorsOnRegroup(prevDistZones, generated);
 
-    updateDb((prev) => ({
-      ...prev,
-      zones: [...prev.zones.filter((z) => z.districtId !== district.id), ...newZones],
-    }));
-
-    for (const z of newZones) {
-      await pushToGoogleSheets('saveZone', currentUser.role, deviceId, z);
-    }
-    showToast(`Created ${newZones.length} Zones in ${district.name}!`);
+    await handlePublishDistrictZones(district, newZones);
   };
 
   const handleCreateZoneFromCitiesList = async (district: DistrictRecord, pickedCities: CityGeo[]) => {
@@ -472,14 +484,7 @@ export function App() {
     const newZone = buildZoneFromCities(district, pickedCities, cleanedExisting, owner, districtRing);
     const rebalanced = rebalanceDistrictZonePolygons([...cleanedExisting, newZone], district, districtRing);
 
-    updateDb((prev) => ({
-      ...prev,
-      zones: [...prev.zones.filter((z) => z.districtId !== district.id), ...rebalanced],
-    }));
-    for (const z of rebalanced) {
-      await pushToGoogleSheets('saveZone', currentUser.role, deviceId, z);
-    }
-    showToast(`Created ${newZone.id} (${pickedCities.map((c) => c.name).join(' + ')})!`);
+    await handlePublishDistrictZones(district, rebalanced);
   };
 
   const handleSaveCitiesAsZone = async () => {
@@ -536,18 +541,19 @@ export function App() {
 
   const handleDeleteZone = async (targetZoneId: string) => {
     if (!currentUser || currentUser.role === 'telecaller' || !selectedDistrict) return;
+    const targetZone = db.zones.find((z) => z.id === targetZoneId);
+    if (targetZone?.distributor) {
+      showToast('Remove active distributor before deleting this zone.');
+      return;
+    }
     const districtRing = await fetchDistrictRing(selectedDistrict);
     const remaining = db.zones.filter((z) => z.districtId === selectedDistrict.id && z.id !== targetZoneId);
     const rebalanced = rebalanceDistrictZonePolygons(remaining, selectedDistrict, districtRing);
-    updateDb((prev) => ({
-      ...prev,
-      zones: [...prev.zones.filter((z) => z.districtId !== selectedDistrict.id), ...rebalanced],
-    }));
+    await handlePublishDistrictZones(selectedDistrict, rebalanced);
     if (zoneId === targetZoneId) {
       setZoneId(null);
       setLevel('district');
     }
-    showToast(`Deleted zone ${targetZoneId}. Cities returned to Unzoned pool.`);
   };
 
   const handleRenameZone = async (targetZoneId: string, nextName: string) => {
@@ -578,14 +584,7 @@ export function App() {
     const untouched = db.zones.filter((z) => z.districtId === selectedDistrict.id && !z.cityIds.includes(city.id));
     const rebalanced = rebalanceDistrictZonePolygons([...untouched, ...newParts], selectedDistrict, districtRing);
 
-    updateDb((prev) => ({
-      ...prev,
-      zones: [...prev.zones.filter((z) => z.districtId !== selectedDistrict.id), ...rebalanced],
-    }));
-    for (const z of rebalanced) {
-      await pushToGoogleSheets('saveZone', currentUser.role, deviceId, z);
-    }
-    showToast(`Split ${city.name} into ${newParts.length} Zones!`);
+    await handlePublishDistrictZones(selectedDistrict, rebalanced);
   };
 
   const handleSaveDistributor = async (form: {
@@ -827,6 +826,7 @@ export function App() {
             handleSelectDistrict(d.id);
           }}
           onOpenZoneTerritory={(z) => setTerritoryZone(z)}
+          onOpenZoneStudio={(d) => setStudioDistrict(d)}
           onOpenQuickAdd={() => setQuickAddOpen(true)}
           onOpenDistributorModal={(z, mode) => setDistModalState({ zone: z, mode })}
           onRemoveDistributor={handleRemoveDistributor}
@@ -1325,6 +1325,13 @@ export function App() {
             >
               <span>Auto ({getRecommendedZoneCount(selectedDistrict)}Z)</span>
             </button>
+            <button
+              onClick={() => setStudioDistrict(selectedDistrict)}
+              className="rounded-2xl px-3 py-2 text-xs font-extrabold flex items-center gap-1 bg-indigo-400 text-slate-950 shadow-lg cursor-pointer shrink-0"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Zone Studio</span>
+            </button>
           </>
         )}
 
@@ -1413,6 +1420,7 @@ export function App() {
         onRemoveDistributor={handleRemoveDistributor}
         onOpenPoster={(d) => setPosterDistrict(d)}
         onOpenZoneTerritory={(z) => setTerritoryZone(z)}
+        onOpenZoneStudio={(d) => setStudioDistrict(d)}
       />
       </>
       )}
@@ -1464,6 +1472,20 @@ export function App() {
           />
         );
       })()}
+
+      {studioDistrict && (
+        <ZoneStudioModal
+          district={studioDistrict}
+          stateSlug={(states.find((s) => s.id === studioDistrict.stateId) as any)?.slug}
+          initialZones={db.zones.filter((z) => z.districtId === studioDistrict.id)}
+          telecallers={db.users.filter((u) => u.role === 'telecaller')}
+          defaultTelecaller={
+            db.assignments.find((a) => a.districtId === studioDistrict.id)?.telecallerName || 'Unassigned'
+          }
+          onClose={() => setStudioDistrict(null)}
+          onSaveDistrictZones={handlePublishDistrictZones}
+        />
+      )}
 
       {/* TOAST */}
       {toast && (

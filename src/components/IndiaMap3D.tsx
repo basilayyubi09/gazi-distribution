@@ -37,6 +37,7 @@ interface IndiaMap3DProps {
   filterStatus: ZoneStatus | 'all';
   whitespaceMode: boolean;
   myAssignedOnly: boolean;
+  showPlaceLabels?: boolean;
   currentUserName: string;
   cityBuilderMode: boolean;
   selectedBuilderCityIds: string[];
@@ -72,7 +73,7 @@ function getDistinctStateColor(stateId: string): string {
   return STATE_FILL_PALETTE[hash % STATE_FILL_PALETTE.length];
 }
 
-function getRasterStyle(theme: MapTheme): maplibregl.StyleSpecification {
+function getRasterStyle(theme: MapTheme, showPlaceLabels = true): maplibregl.StyleSpecification {
   const tiles: Record<MapTheme, string[]> = {
     satellite: [
       'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
@@ -97,6 +98,16 @@ function getRasterStyle(theme: MapTheme): maplibregl.StyleSpecification {
         tiles: tiles[theme],
         tileSize: 256,
       },
+      hybridLabels: {
+        type: 'raster',
+        tiles: [
+          'https://mt0.google.com/vt/lyrs=h&hl=en&x={x}&y={y}&z={z}',
+          'https://mt1.google.com/vt/lyrs=h&hl=en&x={x}&y={y}&z={z}',
+          'https://mt2.google.com/vt/lyrs=h&hl=en&x={x}&y={y}&z={z}',
+          'https://mt3.google.com/vt/lyrs=h&hl=en&x={x}&y={y}&z={z}',
+        ],
+        tileSize: 256,
+      },
     },
     layers: [
       {
@@ -104,9 +115,21 @@ function getRasterStyle(theme: MapTheme): maplibregl.StyleSpecification {
         type: 'raster',
         source: 'basemap',
         paint: {
-          'raster-brightness-max': theme === 'satellite' ? 0.78 : 1,
-          'raster-saturation': theme === 'satellite' ? -0.2 : 0,
+          'raster-brightness-max': theme === 'satellite' ? 0.8 : 1,
+          'raster-saturation': theme === 'satellite' ? -0.15 : 0,
           'raster-contrast': theme === 'satellite' ? 0.08 : 0,
+        },
+      },
+      {
+        id: 'basemap-hybrid-labels',
+        type: 'raster',
+        source: 'hybridLabels',
+        minzoom: 7.5,
+        layout: {
+          visibility: showPlaceLabels ? 'visible' : 'none',
+        },
+        paint: {
+          'raster-opacity': theme === 'satellite' ? 0.96 : 0.72,
         },
       },
     ],
@@ -140,6 +163,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
   filterStatus,
   whitespaceMode,
   myAssignedOnly,
+  showPlaceLabels = true,
   currentUserName,
   cityBuilderMode,
   selectedBuilderCityIds,
@@ -236,7 +260,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
 
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: getRasterStyle(theme),
+      style: getRasterStyle(theme, showPlaceLabels),
       bounds: INDIA_FIT_BOUNDS,
       fitBoundsOptions: { padding: getResponsivePadding() },
       minZoom: 1.5,
@@ -351,14 +375,18 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
     const map = mapRef.current;
     if (!map || !mapReady) return;
     const src = map.getSource('basemap') as maplibregl.RasterTileSource | undefined;
-    const nextStyle = getRasterStyle(theme);
+    const nextStyle = getRasterStyle(theme, showPlaceLabels);
     const nextTiles = (nextStyle.sources.basemap as any).tiles;
     if (src && typeof (src as any).setTiles === 'function') {
       (src as any).setTiles(nextTiles);
+      if (map.getLayer('basemap-hybrid-labels')) {
+        map.setLayoutProperty('basemap-hybrid-labels', 'visibility', showPlaceLabels ? 'visible' : 'none');
+        map.setPaintProperty('basemap-hybrid-labels', 'raster-opacity', theme === 'satellite' ? 0.96 : 0.72);
+      }
     } else {
       map.setStyle(nextStyle);
     }
-  }, [theme, mapReady]);
+  }, [theme, showPlaceLabels, mapReady]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -1045,6 +1073,17 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             });
           }
 
+          if (map.getLayer('basemap-hybrid-labels')) {
+            const topVector = map.getLayer('city-dots')
+              ? 'city-dots'
+              : map.getLayer('pincode-dots')
+                ? 'pincode-dots'
+                : undefined;
+            try {
+              map.moveLayer('basemap-hybrid-labels', topVector);
+            } catch {}
+          }
+
           const bbox = selectedDistrict.bbox;
           if (bbox) {
             map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding: pad, pitch: 20, duration: 900, maxZoom: 11.4 });
@@ -1104,6 +1143,82 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
               'text-halo-width': 2,
             },
           });
+
+          // Zone-level key Towns/Villages + Google hybrid roads & villages above tinted fill
+          const zVillagesFeats: any[] = [];
+          const seenZVil = new Set<string>();
+          selectedZone.zone.cities.forEach((city) => {
+            city.pincodes.forEach((pin, pIdx) => {
+              const pAngle = (pIdx / Math.max(1, city.pincodes.length)) * Math.PI * 2;
+              const anchorLng =
+                Math.hypot(pin.lng - city.lng, pin.lat - city.lat) < 0.35 && Math.hypot(pin.lng - city.lng, pin.lat - city.lat) > 0.005
+                  ? pin.lng
+                  : city.lng + Math.cos(pAngle) * 0.028;
+              const anchorLat =
+                Math.hypot(pin.lng - city.lng, pin.lat - city.lat) < 0.35 && Math.hypot(pin.lng - city.lng, pin.lat - city.lat) > 0.005
+                  ? pin.lat
+                  : city.lat + Math.sin(pAngle) * 0.022;
+              pin.villages.slice(0, 4).forEach((vName, vIdx) => {
+                const vk = vName.toLowerCase();
+                if (seenZVil.has(vk)) return;
+                seenZVil.add(vk);
+                const va = (vIdx / 4) * Math.PI * 2 + pIdx * 0.6;
+                zVillagesFeats.push({
+                  type: 'Feature',
+                  geometry: {
+                    type: 'Point',
+                    coordinates: [anchorLng + Math.cos(va) * 0.015, anchorLat + Math.sin(va) * 0.012],
+                  },
+                  properties: { label: vName },
+                });
+              });
+            });
+          });
+          if (zVillagesFeats.length > 0) {
+            map.addSource('village-src', {
+              type: 'geojson',
+              data: { type: 'FeatureCollection', features: zVillagesFeats },
+            });
+            map.addLayer({
+              id: 'village-dots',
+              type: 'circle',
+              source: 'village-src',
+              minzoom: 9.2,
+              paint: {
+                'circle-radius': 2.8,
+                'circle-color': '#fde047',
+                'circle-stroke-color': '#020617',
+                'circle-stroke-width': 1,
+              },
+            });
+            map.addLayer({
+              id: 'village-labels-layer',
+              type: 'symbol',
+              source: 'village-src',
+              minzoom: 9.6,
+              layout: {
+                'text-field': ['get', 'label'],
+                'text-size': 10,
+                'text-font': ['Open Sans Semibold'],
+                'text-offset': [0, 1.0],
+                'text-anchor': 'top',
+                'text-allow-overlap': false,
+                'text-padding': 4,
+              },
+              paint: {
+                'text-color': '#fef08a',
+                'text-halo-color': 'rgba(2, 6, 23, 0.94)',
+                'text-halo-width': 1.6,
+              },
+            });
+          }
+
+          if (map.getLayer('basemap-hybrid-labels')) {
+            const topVector = map.getLayer('city-dots') ? 'city-dots' : undefined;
+            try {
+              map.moveLayer('basemap-hybrid-labels', topVector);
+            } catch {}
+          }
 
           map.flyTo({ center: selectedZone.zone.center, zoom: 10.1, pitch: 28, duration: 900 });
           return;
@@ -1294,6 +1409,82 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
                 'text-halo-width': 1.8,
               },
             });
+          }
+
+          // Catalog Villages under this Taluka (plotted cleanly alongside Google hybrid road/village labels!)
+          const cityVillagesFeats: any[] = [];
+          const seenVillageLabels = new Set<string>();
+          selectedCity.pincodes.forEach((pin, pIdx) => {
+            const pAngle = (pIdx / Math.max(1, selectedCity.pincodes.length)) * Math.PI * 2;
+            const anchorLng =
+              Math.hypot(pin.lng - cCenterLng, pin.lat - cCenterLat) < 0.35 && Math.hypot(pin.lng - cCenterLng, pin.lat - cCenterLat) > 0.005
+                ? pin.lng
+                : cCenterLng + Math.cos(pAngle) * 0.032;
+            const anchorLat =
+              Math.hypot(pin.lng - cCenterLng, pin.lat - cCenterLat) < 0.35 && Math.hypot(pin.lng - cCenterLng, pin.lat - cCenterLat) > 0.005
+                ? pin.lat
+                : cCenterLat - 0.008 + Math.sin(pAngle) * 0.024;
+            pin.villages.slice(0, 6).forEach((vName, vIdx) => {
+              const vKey = vName.toLowerCase();
+              if (seenVillageLabels.has(vKey)) return;
+              seenVillageLabels.add(vKey);
+              const vAngle = (vIdx / 6) * Math.PI * 2 + pIdx * 0.5;
+              cityVillagesFeats.push({
+                type: 'Feature',
+                geometry: {
+                  type: 'Point',
+                  coordinates: [anchorLng + Math.cos(vAngle) * 0.015, anchorLat + Math.sin(vAngle) * 0.012],
+                },
+                properties: {
+                  label: vName,
+                },
+              });
+            });
+          });
+          if (cityVillagesFeats.length > 0) {
+            map.addSource('village-src', {
+              type: 'geojson',
+              data: { type: 'FeatureCollection', features: cityVillagesFeats },
+            });
+            map.addLayer({
+              id: 'village-dots',
+              type: 'circle',
+              source: 'village-src',
+              minzoom: 9.2,
+              paint: {
+                'circle-radius': 3,
+                'circle-color': '#fde047',
+                'circle-stroke-color': '#020617',
+                'circle-stroke-width': 1,
+              },
+            });
+            map.addLayer({
+              id: 'village-labels-layer',
+              type: 'symbol',
+              source: 'village-src',
+              minzoom: 9.6,
+              layout: {
+                'text-field': ['get', 'label'],
+                'text-size': 10,
+                'text-font': ['Open Sans Semibold'],
+                'text-offset': [0, 1.0],
+                'text-anchor': 'top',
+                'text-allow-overlap': false,
+                'text-padding': 4,
+              },
+              paint: {
+                'text-color': '#fef08a',
+                'text-halo-color': 'rgba(2, 6, 23, 0.94)',
+                'text-halo-width': 1.6,
+              },
+            });
+          }
+
+          if (map.getLayer('basemap-hybrid-labels')) {
+            const topVector = map.getLayer('city-dots') ? 'city-dots' : undefined;
+            try {
+              map.moveLayer('basemap-hybrid-labels', topVector);
+            } catch {}
           }
 
           map.flyTo({ center: [cCenterLng, cCenterLat], zoom: 11.1, pitch: 30, duration: 900 });

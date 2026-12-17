@@ -89,6 +89,7 @@ export function App() {
 
   // Map & Navigation state
   const [theme, setTheme] = useState<MapTheme>('satellite');
+  const [showPlaceLabels, setShowPlaceLabels] = useState(true);
   const [level, setLevel] = useState<MapLevel>('india');
   const [stateId, setStateId] = useState<string | null>(null);
   const [districtId, setDistrictId] = useState<string | null>(null);
@@ -260,10 +261,13 @@ export function App() {
           });
         }
         for (const pin of ct.pincodes) {
-          if (pin.code.includes(q)) {
+          const matchedVillage = pin.villages.find((v) => v.toLowerCase().includes(q));
+          if (pin.code.includes(q) || matchedVillage) {
             hits.push({
               type: 'pincode',
-              title: `PIN ${pin.code} (${ct.name}) → ${cz.zone.name}`,
+              title: matchedVillage
+                ? `${matchedVillage} (PIN ${pin.code}, ${ct.name}) → ${cz.zone.name}`
+                : `PIN ${pin.code} (${ct.name}) → ${cz.zone.name}`,
               subtitle: `Handles: ${allZoneCities} · ${statusStr}`,
               stateId: cz.zone.stateId,
               districtId: cz.zone.districtId,
@@ -315,10 +319,13 @@ export function App() {
             });
           }
           for (const pin of ct.pincodes) {
-            if (pin.code.includes(q) && !hits.some((h) => h.pincode === pin.code)) {
+            const matchedVillage = pin.villages.find((v) => v.toLowerCase().includes(q));
+            if ((pin.code.includes(q) || matchedVillage) && !hits.some((h) => h.pincode === pin.code && h.cityId === ct.id)) {
               hits.push({
                 type: 'pincode',
-                title: `PIN ${pin.code} (${ct.name})`,
+                title: matchedVillage
+                  ? `${matchedVillage} · PIN ${pin.code} (${ct.name})`
+                  : `PIN ${pin.code} (${ct.name})`,
                 subtitle: `${d.name}, ${d.stateName} · ${pin.villageCount || pin.villages.length} villages`,
                 stateId: d.stateId,
                 districtId: d.id,
@@ -899,6 +906,7 @@ export function App() {
           filterStatus={filterStatus}
           whitespaceMode={whitespaceMode}
           myAssignedOnly={myAssignedOnly}
+          showPlaceLabels={showPlaceLabels}
           currentUserName={currentUser.name}
           cityBuilderMode={cityBuilderMode}
           selectedBuilderCityIds={selectedBuilderCityIds}
@@ -1573,6 +1581,17 @@ export function App() {
             </button>
           );
         })}
+        <button
+          type="button"
+          onClick={() => setShowPlaceLabels((v) => !v)}
+          title="Show Google Roads, Towns & Villages"
+          className={`px-2.5 py-1.5 rounded-xl flex items-center gap-1.5 font-semibold transition cursor-pointer border-t border-white/10 mt-0.5 ${
+            showPlaceLabels ? 'bg-sky-400/20 text-sky-300' : 'text-slate-400 hover:bg-white/10'
+          }`}
+        >
+          <Globe className="w-3.5 h-3.5" />
+          <span className="hidden md:inline">Villages {showPlaceLabels ? 'ON' : 'OFF'}</span>
+        </button>
       </div>
 
       {/* FLOATING SLIDE-OVER INSPECTOR (Only visible when inspecting a State/District/Zone/City/Pincode!) */}

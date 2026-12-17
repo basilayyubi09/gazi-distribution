@@ -6,6 +6,7 @@ import {
   Lock,
   MapPin,
   Plus,
+  Search,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -57,6 +58,10 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
     district ? getRecommendedZoneCount(district) : 5
   );
   const [pickedUnassigned, setPickedUnassigned] = useState<string[]>([]);
+  const [areaFilter, setAreaFilter] = useState('');
+  const [expandedCityIds, setExpandedCityIds] = useState<string[]>([]);
+  const [inlineAreaTargetZoneId, setInlineAreaTargetZoneId] = useState<string | null>(null);
+  const [inlineAreaForm, setInlineAreaForm] = useState({ name: '', pincode: '', population: '25000' });
   const [showAddCity, setShowAddCity] = useState(false);
   const [newCity, setNewCity] = useState({
     name: '',
@@ -319,6 +324,53 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
 
   const handleDeleteZoneDraft = (zId: string) => {
     setDraftZones((prev) => prev.filter((z) => z.id !== zId));
+  };
+
+  const handleAddInlineAreaToZone = (targetZoneId: string, name: string, pinCode: string, popNum: number) => {
+    const cleanName = name.trim();
+    if (!cleanName) return;
+    const cleanPin = pinCode.trim() || '000000';
+    setDraftZones((prev) =>
+      prev.map((z, idx) => {
+        if (z.id !== targetZoneId) return z;
+        // If this zone already has a primary city, append village + pincode onto the matching city OR add as an explicit area entry
+        const existingCities = [...z.cities];
+        const hostCityIdx = existingCities.findIndex((c) => c.pincodes.some((p) => p.code === cleanPin));
+        if (hostCityIdx >= 0) {
+          const host = existingCities[hostCityIdx];
+          const updatedHost: CityGeo = {
+            ...host,
+            pincodes: host.pincodes.map((p) =>
+              p.code === cleanPin && !p.villages.some((v) => v.toLowerCase() === cleanName.toLowerCase())
+                ? { ...p, villageCount: (p.villageCount || p.villages.length) + 1, villages: [...p.villages, cleanName] }
+                : p
+            ),
+          };
+          existingCities[hostCityIdx] = updatedHost;
+          return recalcZoneTotals({ ...z, cities: existingCities }, idx);
+        }
+
+        const areaCity: CityGeo = {
+          id: `${district.id}-AREA-${Date.now().toString(36).toUpperCase()}`,
+          name: cleanName,
+          population: Math.max(2000, popNum || 25000),
+          areaKm2: 35,
+          lat: z.center[1] || district.center[1],
+          lng: z.center[0] || district.center[0],
+          pincodes: [
+            {
+              code: cleanPin,
+              lat: z.center[1] || district.center[1],
+              lng: z.center[0] || district.center[0],
+              villageCount: 1,
+              villages: [cleanName],
+            },
+          ],
+        };
+        setCustomCities((prevC) => [...prevC, areaCity]);
+        return recalcZoneTotals({ ...z, cities: [...existingCities, areaCity] }, idx);
+      })
+    );
   };
 
   const handleAddCustomCity = (e: React.FormEvent) => {
@@ -633,11 +685,11 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
               )}
             </div>
 
-            {/* Unassigned Cities Pool */}
+            {/* Unassigned Cities & Villages Pool */}
             <div className="p-3.5 rounded-2xl bg-slate-950/70 border border-white/10 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-bold text-amber-300">
-                  Unassigned Cities ({audit.uncoveredCities.length})
+                  Unassigned Talukas &amp; Areas ({audit.uncoveredCities.length})
                 </span>
                 {pickedUnassigned.length > 0 && (
                   <button
@@ -650,50 +702,102 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
                 )}
               </div>
 
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+                <input
+                  value={areaFilter}
+                  onChange={(e) => setAreaFilter(e.target.value)}
+                  placeholder="Search Taluka, Village, or Pincode (e.g. Dabhadi, Ravalgaon, 423201)..."
+                  className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-[11px] text-white"
+                />
+              </div>
+
               {audit.uncoveredCities.length === 0 ? (
                 <div className="text-emerald-300/90 text-[11px] py-2">
-                  All {audit.totalCatalogCities} cities in {district.name} are covered by Zones!
+                  All {audit.totalCatalogCities} Talukas/Areas in {district.name} are covered by Zones!
                 </div>
               ) : (
-                <div className="space-y-1.5 max-h-60 overflow-y-auto thin-scroll">
-                  {audit.uncoveredCities.map((uc) => (
-                    <div key={uc.id} className="p-2 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between gap-2">
-                      <label className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={pickedUnassigned.includes(uc.id)}
-                          onChange={() =>
-                            setPickedUnassigned((prev) =>
-                              prev.includes(uc.id) ? prev.filter((x) => x !== uc.id) : [...prev, uc.id]
-                            )
-                          }
-                          className="accent-emerald-500 shrink-0"
-                        />
-                        <div className="min-w-0">
-                          <div className="font-bold text-white truncate">{uc.name}</div>
-                          <div className="text-[10px] text-slate-400">
-                            {formatLakhs(uc.population)} · {uc.areaKm2} km² · PIN {uc.pincodes.map((p) => p.code).join(', ')}
+                <div className="space-y-1.5 max-h-72 overflow-y-auto thin-scroll">
+                  {audit.uncoveredCities
+                    .filter((uc) => {
+                      const q = areaFilter.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        uc.name.toLowerCase().includes(q) ||
+                        uc.pincodes.some(
+                          (p) => p.code.includes(q) || p.villages.some((v) => v.toLowerCase().includes(q))
+                        )
+                      );
+                    })
+                    .map((uc) => {
+                      const villagesList = uc.pincodes.flatMap((p) => p.villages);
+                      const isExpanded = expandedCityIds.includes(uc.id) || areaFilter.trim().length > 0;
+                      return (
+                        <div key={uc.id} className="p-2 rounded-xl bg-white/5 border border-white/10 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={pickedUnassigned.includes(uc.id)}
+                                onChange={() =>
+                                  setPickedUnassigned((prev) =>
+                                    prev.includes(uc.id) ? prev.filter((x) => x !== uc.id) : [...prev, uc.id]
+                                  )
+                                }
+                                className="accent-emerald-500 shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <div className="font-bold text-white truncate">{uc.name}</div>
+                                <div className="text-[10px] text-slate-400">
+                                  {formatLakhs(uc.population)} · {uc.areaKm2} km² · {uc.pincodes.length} Pins · {villagesList.length} Villages
+                                </div>
+                              </div>
+                            </label>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {villagesList.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedCityIds((prev) =>
+                                      prev.includes(uc.id) ? prev.filter((x) => x !== uc.id) : [...prev, uc.id]
+                                    )
+                                  }
+                                  className="px-1.5 py-1 rounded-lg bg-white/10 text-sky-300 text-[10px] font-bold cursor-pointer"
+                                >
+                                  {isExpanded ? 'Hide' : 'Areas'}
+                                </button>
+                              )}
+                              {draftZones.length > 0 && (
+                                <select
+                                  value=""
+                                  onChange={(e) => {
+                                    if (e.target.value) handleMoveCity(uc, null, e.target.value);
+                                  }}
+                                  className="rounded-lg bg-slate-900 border border-white/15 px-2 py-1 text-[10.5px] text-emerald-300 font-semibold max-w-[110px]"
+                                >
+                                  <option value="">Assign ▾</option>
+                                  {draftZones.map((z, idx) => (
+                                    <option key={z.id} value={z.id}>
+                                      Zone {idx + 1}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                            </div>
                           </div>
+                          {isExpanded && villagesList.length > 0 && (
+                            <div className="pl-6 flex flex-wrap gap-1 pt-1 border-t border-white/10">
+                              {uc.pincodes.map((p) => (
+                                <span key={p.code} className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-200 font-mono text-[9.5px]">
+                                  {p.code}: {p.villages.slice(0, 6).join(', ')}
+                                  {p.villages.length > 6 ? ` +${p.villages.length - 6}` : ''}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                         </div>
-                      </label>
-                      {draftZones.length > 0 && (
-                        <select
-                          value=""
-                          onChange={(e) => {
-                            if (e.target.value) handleMoveCity(uc, null, e.target.value);
-                          }}
-                          className="rounded-lg bg-slate-900 border border-white/15 px-2 py-1 text-[10.5px] text-emerald-300 font-semibold max-w-[125px]"
-                        >
-                          <option value="">Assign ▾</option>
-                          {draftZones.map((z, idx) => (
-                            <option key={z.id} value={z.id}>
-                              Zone {idx + 1}
-                            </option>
-                          ))}
-                        </select>
-                      )}
-                    </div>
-                  ))}
+                      );
+                    })}
                 </div>
               )}
             </div>
@@ -845,35 +949,118 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
                           Empty Zone — Assign at least 1 City from the left or delete this Zone before saving.
                         </div>
                       ) : (
-                        z.cities.map((ct) => (
-                          <div key={ct.id} className="p-2 rounded-xl bg-white/5 border border-white/10 flex flex-wrap items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <span className="font-bold text-white">{ct.name}</span>
-                              <span className="text-slate-400 ml-2">
-                                {formatIN(ct.population)} · {ct.areaKm2} km² · PIN: {ct.pincodes.map((p) => p.code).join(', ')}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-1.5">
-                              <select
-                                value=""
-                                onChange={(e) => {
-                                  if (e.target.value) handleMoveCity(ct, z.id, e.target.value);
-                                }}
-                                className="rounded-lg bg-slate-900 border border-white/15 px-2 py-1 text-[10.5px] text-slate-200 cursor-pointer"
-                              >
-                                <option value="">Move City ▾</option>
-                                {draftZones
-                                  .filter((other) => other.id !== z.id)
-                                  .map((other, oIdx) => (
-                                    <option key={other.id} value={other.id}>
-                                      → Zone {draftZones.indexOf(other) + 1} ({other.id || oIdx + 1})
-                                    </option>
+                        z.cities.map((ct) => {
+                          const cityVillages = ct.pincodes.flatMap((p) => p.villages);
+                          const isExp = expandedCityIds.includes(ct.id) || areaFilter.trim().length > 0;
+                          return (
+                            <div key={ct.id} className="p-2 rounded-xl bg-white/5 border border-white/10 space-y-1.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="min-w-0 flex-1">
+                                  <span className="font-bold text-white">{ct.name}</span>
+                                  <span className="text-slate-400 ml-2">
+                                    {formatIN(ct.population)} · {ct.areaKm2} km² · {ct.pincodes.length} Pins · {cityVillages.length} Villages
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  {cityVillages.length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setExpandedCityIds((prev) =>
+                                          prev.includes(ct.id) ? prev.filter((x) => x !== ct.id) : [...prev, ct.id]
+                                        )
+                                      }
+                                      className="px-2 py-1 rounded-lg bg-white/10 text-sky-300 text-[10px] font-bold cursor-pointer"
+                                    >
+                                      {isExp ? 'Hide Villages' : 'Villages'}
+                                    </button>
+                                  )}
+                                  <select
+                                    value=""
+                                    onChange={(e) => {
+                                      if (e.target.value) handleMoveCity(ct, z.id, e.target.value);
+                                    }}
+                                    className="rounded-lg bg-slate-900 border border-white/15 px-2 py-1 text-[10.5px] text-slate-200 cursor-pointer"
+                                  >
+                                    <option value="">Move Area ▾</option>
+                                    {draftZones
+                                      .filter((other) => other.id !== z.id)
+                                      .map((other, oIdx) => (
+                                        <option key={other.id} value={other.id}>
+                                          → Zone {draftZones.indexOf(other) + 1} ({other.id || oIdx + 1})
+                                        </option>
+                                      ))}
+                                    <option value="unassigned">→ Unassign</option>
+                                  </select>
+                                </div>
+                              </div>
+                              {isExp && cityVillages.length > 0 && (
+                                <div className="flex flex-wrap gap-1 pt-1 border-t border-white/10">
+                                  {ct.pincodes.map((pin) => (
+                                    <span key={pin.code} className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-200 text-[10px]">
+                                      <b className="font-mono text-sky-300">{pin.code}</b>: {pin.villages.slice(0, 8).join(', ')}
+                                      {pin.villages.length > 8 ? ` +${pin.villages.length - 8}` : ''}
+                                    </span>
                                   ))}
-                                <option value="unassigned">→ Unassign City</option>
-                              </select>
+                                </div>
+                              )}
                             </div>
+                          );
+                        })
+                      )}
+
+                      {/* Direct + Add Specific Village / Town / Sub-Area to this Zone */}
+                      {inlineAreaTargetZoneId === z.id ? (
+                        <div className="p-2 rounded-xl bg-slate-900 border border-emerald-500/40 grid grid-cols-1 sm:grid-cols-4 gap-1.5">
+                          <input
+                            placeholder="Village / Town (e.g. Aghar Bk)"
+                            value={inlineAreaForm.name}
+                            onChange={(e) => setInlineAreaForm((p) => ({ ...p, name: e.target.value }))}
+                            className="sm:col-span-2 rounded-lg bg-slate-950 border border-white/15 px-2 py-1 text-[11px] text-white"
+                          />
+                          <input
+                            placeholder="Pincode (423201)"
+                            value={inlineAreaForm.pincode}
+                            onChange={(e) => setInlineAreaForm((p) => ({ ...p, pincode: e.target.value }))}
+                            className="rounded-lg bg-slate-950 border border-white/15 px-2 py-1 text-[11px] text-white font-mono"
+                          />
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleAddInlineAreaToZone(
+                                  z.id,
+                                  inlineAreaForm.name,
+                                  inlineAreaForm.pincode,
+                                  Number(inlineAreaForm.population)
+                                );
+                                setInlineAreaForm({ name: '', pincode: '', population: '25000' });
+                                setInlineAreaTargetZoneId(null);
+                              }}
+                              className="flex-1 py-1 rounded-lg bg-emerald-500 text-slate-950 font-extrabold text-[10.5px] cursor-pointer"
+                            >
+                              Add
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setInlineAreaTargetZoneId(null)}
+                              className="px-2 py-1 rounded-lg bg-white/10 text-slate-300 text-[10.5px] cursor-pointer"
+                            >
+                              ✕
+                            </button>
                           </div>
-                        ))
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setInlineAreaTargetZoneId(z.id);
+                            setInlineAreaForm({ name: '', pincode: z.cities[0]?.pincodes[0]?.code || '', population: '25000' });
+                          }}
+                          className="text-[10.5px] font-bold text-emerald-300 hover:text-emerald-200 flex items-center gap-1 cursor-pointer pt-0.5"
+                        >
+                          <Plus className="w-3 h-3" /> + Add Village / Town / Sub-Area to Zone {zIdx + 1}
+                        </button>
                       )}
                     </div>
 

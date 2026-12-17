@@ -24,6 +24,7 @@ import type {
   MapLevel,
   PincodeGeo,
   StateRecord,
+  UserAccount,
   UserRole,
   ZoneComputed,
 } from '../types';
@@ -51,6 +52,8 @@ interface SlideInspectorProps {
   stateDistricts: DistrictRecord[];
   districtZones: ZoneComputed[];
   assignedTelecaller: string;
+  telecallers?: UserAccount[];
+  onAssignDistrictTelecaller?: (districtId: string, telecaller: UserAccount | null) => void;
   onClose: () => void;
   onSelectDistrict: (id: string) => void;
   onSelectZone: (id: string) => void;
@@ -82,6 +85,8 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
   stateDistricts,
   districtZones,
   assignedTelecaller,
+  telecallers = [],
+  onAssignDistrictTelecaller,
   onClose,
   onSelectDistrict,
   onSelectZone,
@@ -213,9 +218,30 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                 {selectedDistrict.stateName} · District View
               </span>
               <h2 className="text-base font-bold text-white truncate">{selectedDistrict.name} District</h2>
-              <p className="text-xs text-slate-400">
-                Managed By: <span className="text-slate-200 font-semibold">{assignedTelecaller}</span>
-              </p>
+              <div className="text-xs text-slate-400 flex items-center gap-1.5 flex-wrap">
+                <span>District Telecaller:</span>
+                {canEdit && onAssignDistrictTelecaller && telecallers.length > 0 ? (
+                  <select
+                    value={assignedTelecaller}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === 'Unassigned') onAssignDistrictTelecaller(selectedDistrict.id, null);
+                      else {
+                        const match = telecallers.find((t) => t.name === val) || null;
+                        onAssignDistrictTelecaller(selectedDistrict.id, match);
+                      }
+                    }}
+                    className="rounded-lg bg-slate-900 border border-emerald-400/40 px-2 py-0.5 text-[11px] font-bold text-emerald-300 cursor-pointer"
+                  >
+                    <option value="Unassigned">Unassigned</option>
+                    {telecallers.map((t) => (
+                      <option key={t.id} value={t.name}>{t.name}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="text-emerald-300 font-bold">{assignedTelecaller}</span>
+                )}
+              </div>
             </>
           ) : selectedState ? (
             <>

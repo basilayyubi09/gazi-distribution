@@ -220,8 +220,13 @@ export function App() {
 
   const assignedTelecaller = useMemo(() => {
     if (!selectedDistrict) return 'Unassigned';
-    return db.assignments.find((a) => a.districtId === selectedDistrict.id)?.telecallerName || 'Unassigned';
-  }, [selectedDistrict, db.assignments]);
+    const explicit = db.assignments.find((a) => a.districtId === selectedDistrict.id)?.telecallerName;
+    if (explicit) return explicit;
+    const zoneFallback = db.zones.find(
+      (z) => z.districtId === selectedDistrict.id && z.managedBy && z.managedBy !== 'Unassigned'
+    )?.managedBy;
+    return zoneFallback || 'Unassigned';
+  }, [selectedDistrict, db.assignments, db.zones]);
 
   // Global Instant Search across States, 737 Districts, Zones, Cities & Pincodes
   const searchResults: SearchHit[] = useMemo(() => {
@@ -1360,6 +1365,39 @@ export function App() {
                 </>
               )}
             </div>
+            {selectedDistrict && (
+              <div className="hud-glass rounded-full px-3 py-1 text-[11px] flex items-center gap-1.5 border border-emerald-400/40 bg-emerald-950/75">
+                <UserCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span className="text-slate-300 hidden sm:inline">District Telecaller:</span>
+                {currentUser.role === 'super_admin' || currentUser.role === 'admin' ? (
+                  <select
+                    value={assignedTelecaller}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === 'Unassigned') {
+                        handleUnassignDistrict(selectedDistrict.id);
+                      } else {
+                        const tcUser = db.users.find((u) => u.name === val);
+                        if (tcUser) handleAssignDistricts(tcUser.id, tcUser.name, [selectedDistrict.id]);
+                      }
+                    }}
+                    title="Assign Entire District to Telecaller"
+                    className="bg-transparent font-extrabold text-emerald-300 cursor-pointer focus:outline-none"
+                  >
+                    <option value="Unassigned" className="bg-slate-900 text-slate-300">Unassigned</option>
+                    {db.users
+                      .filter((u) => u.role === 'telecaller')
+                      .map((t) => (
+                        <option key={t.id} value={t.name} className="bg-slate-900 text-white">
+                          {t.name}
+                        </option>
+                      ))}
+                  </select>
+                ) : (
+                  <span className="font-extrabold text-emerald-300">{assignedTelecaller}</span>
+                )}
+              </div>
+            )}
           </div>
         </div>
         )}
@@ -1761,6 +1799,11 @@ export function App() {
         stateDistricts={stateDistricts}
         districtZones={districtZones}
         assignedTelecaller={assignedTelecaller}
+        telecallers={db.users.filter((u) => u.role === 'telecaller')}
+        onAssignDistrictTelecaller={(dId, tc) => {
+          if (!tc) handleUnassignDistrict(dId);
+          else handleAssignDistricts(tc.id, tc.name, [dId]);
+        }}
         onClose={() => setInspectorOpen(false)}
         onSelectDistrict={handleSelectDistrict}
         onSelectZone={handleSelectZone}

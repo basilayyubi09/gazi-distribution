@@ -202,16 +202,31 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
   };
 
   const { districtStatusMap, stateStatusMap, assignedMap } = useMemo(() => {
+    const aMap = new Map<string, string>();
+    assignments.forEach((a) => {
+      if (a.telecallerName) aMap.set(a.districtId, a.telecallerName);
+    });
+    // Also infer from zones if district assignment isn't explicitly set
+    computedZones.forEach((cz) => {
+      if (!aMap.has(cz.zone.districtId) && cz.zone.managedBy && cz.zone.managedBy !== 'Unassigned') {
+        aMap.set(cz.zone.districtId, cz.zone.managedBy);
+      }
+    });
+
     const dZones = new Map<string, ZoneComputed[]>();
     computedZones.forEach((cz) => {
-      if (myAssignedOnly && cz.zone.managedBy.toLowerCase() !== currentUserName.toLowerCase()) return;
+      const distOwner = aMap.get(cz.zone.districtId) || cz.zone.managedBy;
+      if (
+        myAssignedOnly &&
+        cz.zone.managedBy.toLowerCase() !== currentUserName.toLowerCase() &&
+        distOwner.toLowerCase() !== currentUserName.toLowerCase()
+      ) {
+        return;
+      }
       const arr = dZones.get(cz.zone.districtId) || [];
       arr.push(cz);
       dZones.set(cz.zone.districtId, arr);
     });
-
-    const aMap = new Map<string, string>();
-    assignments.forEach((a) => aMap.set(a.districtId, a.telecallerName));
 
     const dStatus = new Map<string, ZoneStatus>();
     const sBuckets = new Map<string, Set<ZoneStatus>>();
@@ -515,14 +530,32 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
           },
         });
 
-        const stateLabelFeatures = states.map((s) => ({
-          type: 'Feature',
-          geometry: { type: 'Point', coordinates: s.center },
-          properties: {
-            stateId: s.id,
-            label: `${s.name}\n${formatLakhs(s.population)} · ${formatIN(s.areaKm2)} km²`,
-          },
-        }));
+        const stateLabelFeatures = states.map((s) => {
+          const stTelecallers = Array.from(
+            new Set(
+              districts
+                .filter((d) => d.stateId === s.id)
+                .map((d) => assignedMap.get(d.id))
+                .filter((name): name is string => Boolean(name && name !== 'Unassigned'))
+            )
+          );
+          const tcTag =
+            stTelecallers.length === 1
+              ? `\n👤 ${stTelecallers[0]}`
+              : stTelecallers.length === 2
+                ? `\n👤 ${stTelecallers.join(', ')}`
+                : stTelecallers.length > 2
+                  ? `\n👤 ${stTelecallers.length} Telecallers`
+                  : '';
+          return {
+            type: 'Feature',
+            geometry: { type: 'Point', coordinates: s.center },
+            properties: {
+              stateId: s.id,
+              label: `${s.name}\n${formatLakhs(s.population)} · ${formatIN(s.areaKm2)} km²${tcTag}`,
+            },
+          };
+        });
 
         map.addSource('state-labels-src', {
           type: 'geojson',
@@ -656,12 +689,14 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
         if (level === 'state') {
           const distLabels = stateDistricts.map((d) => {
             const mgr = assignedMap.get(d.id) || d.managedBy || 'Unassigned';
+            const isAssigned = mgr && mgr !== 'Unassigned';
             return {
               type: 'Feature',
               geometry: { type: 'Point', coordinates: d.center },
               properties: {
                 districtId: d.id,
-                label: `${d.name}\n${formatLakhs(d.population)} · ${formatIN(d.areaKm2)} km²${mgr !== 'Unassigned' ? `\nBy ${mgr.split(' ')[0]}` : ''}`,
+                sortKey: isAssigned ? 0 : 10,
+                label: `${d.name}\n${formatLakhs(d.population)} · ${formatIN(d.areaKm2)} km²${isAssigned ? `\n👤 ${mgr}` : ''}`,
               },
             };
           });
@@ -677,15 +712,16 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             source: 'dist-labels-src',
             layout: {
               'text-field': ['get', 'label'],
-              'text-size': 10,
+              'text-size': 10.5,
               'text-font': ['Open Sans Semibold'],
+              'symbol-sort-key': ['get', 'sortKey'],
               'text-allow-overlap': false,
-              'text-padding': 4,
+              'text-padding': 2,
             },
             paint: {
               'text-color': '#ffffff',
               'text-halo-color': 'rgba(2, 6, 23, 0.95)',
-              'text-halo-width': 1.8,
+              'text-halo-width': 1.9,
             },
           });
 
@@ -961,6 +997,12 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             const poly = cityPolyById.get(city.id);
             const [labelLng, labelLat] = poly ? computePolygonCentroid(poly) : [city.lng, city.lat];
             const zNum = primaryZone?.zone.id.match(/Z(\d+)$/i)?.[1];
+            const distOwner = assignedMap.get(selectedDistrict.id) || 'Unassigned';
+            const zoneMgr =
+              primaryZone && primaryZone.zone.managedBy && primaryZone.zone.managedBy !== 'Unassigned'
+                ? primaryZone.zone.managedBy
+                : distOwner;
+            const tcShort = zoneMgr !== 'Unassigned' ? ` · 👤 ${zoneMgr}` : '';
             const zBadge = primaryZone
               ? ` · Z${Number(zNum || 1)}${primaryZone.zone.distributor ? ` (${primaryZone.daysLeft}d)` : ' OPEN'}`
               : '';
@@ -973,7 +1015,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
                 dotColor,
                 strokeColor: isPicked ? '#a7f3d0' : '#020617',
                 radius: isPicked ? 7 : 4.5,
-                label: `${isPicked ? '✓ ' : ''}${city.name}${zBadge}\n${formatLakhs(city.population)} · ${formatIN(city.areaKm2)} km²`,
+                label: `${isPicked ? '✓ ' : ''}${city.name}${zBadge}\n${formatLakhs(city.population)} · ${formatIN(city.areaKm2)} km²${tcShort}`,
               },
             });
 

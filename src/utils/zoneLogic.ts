@@ -772,16 +772,95 @@ export function buildWhatsAppRenewalUrl(zone: ZoneRecord, daysLeft: number): str
   return `https://wa.me/${fullPhone}?text=${encodeURIComponent(msg)}`;
 }
 
+export function getZoneTerritoryCounts(zone: ZoneRecord): {
+  citiesCount: number;
+  pincodesCount: number;
+  villagesCount: number;
+  allPincodes: string[];
+} {
+  const pinSet = new Set<string>();
+  let villagesCount = 0;
+  zone.cities.forEach((ct) => {
+    ct.pincodes.forEach((p) => {
+      pinSet.add(p.code);
+      villagesCount += p.villageCount || p.villages.length || 0;
+    });
+  });
+  return {
+    citiesCount: zone.cities.length,
+    pincodesCount: pinSet.size,
+    villagesCount,
+    allPincodes: Array.from(pinSet),
+  };
+}
+
+export function buildZoneTerritoryReportText(computed: ZoneComputed): string {
+  const { zone, daysLeft, populationSharePct } = computed;
+  const counts = getZoneTerritoryCounts(zone);
+  const isAppointed = Boolean(zone.distributor && zone.activeOrder);
+
+  const header = isAppointed
+    ? `*GAZI TALBINA PRIVATE LIMITED — OFFICIAL ALLOTTED DISTRIBUTOR TERRITORY*`
+    : `*GAZI TALBINA PRIVATE LIMITED — EXCLUSIVE DISTRIBUTORSHIP TERRITORY SHEET*`;
+
+  const partyBlock = isAppointed
+    ? `• *Distributor:* ${zone.distributor!.firmName} (${zone.distributor!.ownerName})\n` +
+      `• *Mobile:* ${zone.distributor!.phone}\n` +
+      `• *Order & Validity:* ${formatIN(zone.activeOrder!.packets)} pkts | ${zone.activeOrder!.startDate} to ${zone.activeOrder!.endDate} (${daysLeft}d left)\n`
+    : `• *Status:* AVAILABLE (Open for Appointment)\n` +
+      `• *Target MOQ:* ${formatIN(zone.targetPackets)} packets / ${zone.defaultValidityDays} days\n`;
+
+  const cityLines = zone.cities
+    .map((ct, idx) => {
+      const pinDetails = ct.pincodes
+        .map(
+          (p) =>
+            `    - PIN ${p.code} (~${p.villageCount || p.villages.length} villages): ${p.villages.join(', ')}`
+        )
+        .join('\n');
+      return `${idx + 1}. *${ct.name}* — Pop: *${formatIN(ct.population)}* | Area: ${formatIN(ct.areaKm2)} km²\n${pinDetails}`;
+    })
+    .join('\n\n');
+
+  return (
+    `${header}\n\n` +
+    `• *Zone:* ${zone.name} (${zone.id})\n` +
+    `• *District & State:* ${zone.districtName}, ${zone.stateName}\n` +
+    partyBlock +
+    `• *Assigned Telecaller:* ${zone.managedBy}\n` +
+    `• *Total Coverage:* ${counts.citiesCount} Cities | ${counts.pincodesCount} Pincodes | ~${formatIN(counts.villagesCount)} Villages\n` +
+    `• *Total Population:* *${formatIN(zone.population)}* (${formatLakhs(zone.population)} · ${populationSharePct}% of ${zone.districtName})\n` +
+    `• *Total Area:* ${formatIN(zone.areaKm2)} km²\n\n` +
+    `*ALLOTTED CITIES, PINCODES & VILLAGES:*\n` +
+    `${cityLines}\n\n` +
+    `_Note: These complete areas & pincodes fall exclusively under this zone._`
+  );
+}
+
+export function buildWhatsAppAllotmentUrl(computed: ZoneComputed): string {
+  const phone = (computed.zone.distributor?.phone || '').replace(/\D/g, '');
+  const fullPhone = phone.length === 10 ? `91${phone}` : phone;
+  const text = buildZoneTerritoryReportText(computed);
+  return `https://wa.me/${fullPhone}?text=${encodeURIComponent(text)}`;
+}
+
 export function buildWhatsAppPitchUrl(zone: ZoneRecord): string {
+  const counts = getZoneTerritoryCounts(zone);
+  const cityBreakdown = zone.cities
+    .map(
+      (c, i) =>
+        `  ${i + 1}. ${c.name} — Pop: ${formatIN(c.population)} | ${c.areaKm2} km² | PIN: ${c.pincodes.map((p) => p.code).join(', ')}`
+    )
+    .join('\n');
   const msg =
-    `*Gazi Talbina Private Limited — Exclusive Distributorship Opportunity*\n\n` +
-    `• Zone ID: *${zone.id}*\n` +
-    `• Territory: ${zone.name} (${zone.districtName}, ${zone.stateName})\n` +
-    `• Population Covered: ${formatIN(zone.population)} (${formatLakhs(zone.population)})\n` +
-    `• Area Covered: ${formatIN(zone.areaKm2)} km²\n` +
-    `• Cities/Talukas: ${zone.cities.map((c) => c.name).join(', ')}\n` +
+    `*Gazi Talbina Private Limited — Exclusive Distributorship Territory*\n\n` +
+    `• Zone ID: *${zone.id}* (${zone.name})\n` +
+    `• District: ${zone.districtName}, ${zone.stateName}\n` +
+    `• Total Population: *${formatIN(zone.population)}* (${formatLakhs(zone.population)})\n` +
+    `• Coverage: ${counts.citiesCount} Cities · ${counts.pincodesCount} Pincodes · ~${formatIN(counts.villagesCount)} Villages · ${formatIN(zone.areaKm2)} km²\n` +
     `• Target MOQ: ${formatIN(zone.targetPackets)} packets / ${zone.defaultValidityDays} days\n\n` +
-    `Reply to book this exclusive zone before it is allotted!`;
+    `*Included Areas & Population:*\n${cityBreakdown}\n\n` +
+    `Reply to book this exclusive zone!`;
   return `https://wa.me/?text=${encodeURIComponent(msg)}`;
 }
 

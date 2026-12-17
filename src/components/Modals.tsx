@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Download, Lock, Printer, ShieldAlert, X } from 'lucide-react';
+import { Check, Copy, Download, Lock, MessageCircle, Printer, ShieldAlert, X } from 'lucide-react';
 import type {
   ApprovedDevice,
   DistrictRecord,
@@ -9,10 +9,14 @@ import type {
 } from '../types';
 import {
   addDaysISO,
+  buildWhatsAppAllotmentUrl,
+  buildZoneTerritoryReportText,
   computeDistrictVoronoiPolygons,
   computePolygonCentroid,
   formatIN,
   formatLakhs,
+  getZoneTerritoryCounts,
+  partitionPolygonVoronoi,
   STATUS_COLORS,
   todayISO,
   ZONE_VISUAL_PALETTE,
@@ -798,6 +802,630 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, z
         <div className="rounded-2xl overflow-hidden border border-white/20 bg-slate-100 shadow-2xl">
           <canvas ref={canvasRef} className="w-full h-auto block" />
         </div>
+      </div>
+    </div>
+  );
+};
+
+interface ZoneTerritoryModalProps {
+  computedZone: ZoneComputed | null;
+  district: DistrictRecord | null;
+  districtZones: ZoneComputed[];
+  stateSlug?: string;
+  onClose: () => void;
+}
+
+export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
+  computedZone,
+  district,
+  districtZones,
+  stateSlug,
+  onClose,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [districtRing, setDistrictRing] = useState<[number, number][] | undefined>(undefined);
+  const [viewTab, setViewTab] = useState<'details' | 'certificate'>('details');
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!district || !stateSlug) return;
+    fetch(`./data/geo/states/${stateSlug}.geojson`)
+      .then((r) => r.json())
+      .then((geo) => {
+        if (cancelled) return;
+        const feat = geo.features?.find(
+          (f: any) =>
+            String(f.properties?.district || f.properties?.dt_nm || '').toLowerCase() ===
+            district.name.toLowerCase()
+        );
+        if (feat?.geometry?.type === 'Polygon') {
+          setDistrictRing(feat.geometry.coordinates[0]);
+        } else if (feat?.geometry?.type === 'MultiPolygon') {
+          setDistrictRing(
+            feat.geometry.coordinates.reduce(
+              (best: any[], poly: any[]) => (poly[0].length > best.length ? poly[0] : best),
+              feat.geometry.coordinates[0][0]
+            )
+          );
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [district?.id, stateSlug]);
+
+  const drawCertificate = React.useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !computedZone) return;
+    const { zone, daysLeft, populationSharePct, status } = computedZone;
+    const counts = getZoneTerritoryCounts(zone);
+    const isAppointed = Boolean(zone.distributor && zone.activeOrder);
+
+    const W = 1600;
+    const citiesCount = Math.max(1, zone.cities.length);
+    const rowH = citiesCount <= 4 ? 128 : Math.max(82, Math.floor(540 / citiesCount));
+    const H = Math.max(1020, 320 + citiesCount * (rowH + 12) + 120);
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    // 1. Crisp cream-white certificate background
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, H);
+    bgGrad.addColorStop(0, '#f0fdf4');
+    bgGrad.addColorStop(0.5, '#ffffff');
+    bgGrad.addColorStop(1, '#f1f5f9');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Outer subtle gold border
+    ctx.strokeStyle = '#d97706';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(18, 18, W - 36, H - 36);
+
+    // 2. Top Forest Emerald Banner
+    ctx.fillStyle = '#062c22';
+    ctx.beginPath();
+    ctx.roundRect(42, 34, W - 84, 96, 22);
+    ctx.fill();
+
+    ctx.fillStyle = '#fde047';
+    ctx.font = '900 18px sans-serif';
+    ctx.fillText('GAZI TALBINA PRIVATE LIMITED', 70, 68);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 32px sans-serif';
+    ctx.fillText(
+      isAppointed
+        ? `OFFICIAL ALLOTTED TERRITORY CERTIFICATE · ${zone.id}`
+        : `DISTRIBUTOR TERRITORY COVERAGE SHEET · ${zone.id}`,
+      70,
+      108
+    );
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = isAppointed ? '#34d399' : '#38bdf8';
+    ctx.font = '900 22px sans-serif';
+    ctx.fillText(
+      isAppointed ? `ACTIVE (${daysLeft}d LEFT)` : 'AVAILABLE ZONE',
+      W - 70,
+      82
+    );
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = 'bold 16px sans-serif';
+    ctx.fillText(`${zone.districtName}, ${zone.stateName}`, W - 70, 110);
+    ctx.textAlign = 'left';
+
+    // 3. Distributor / Summary KPI Strip
+    const infoCards = [
+      {
+        label: isAppointed ? 'ALLOTTED DISTRIBUTOR' : 'ZONE STATUS',
+        val: isAppointed ? zone.distributor!.firmName.slice(0, 26) : 'OPEN FOR APPOINTMENT',
+        sub: isAppointed
+          ? `${zone.distributor!.ownerName} · ${zone.distributor!.phone}`
+          : `Target MOQ: ${formatIN(zone.targetPackets)} pkts / ${zone.defaultValidityDays}d`,
+      },
+      {
+        label: 'TOTAL ZONE POPULATION',
+        val: `${formatIN(zone.population)} (${formatLakhs(zone.population)})`,
+        sub: `${populationSharePct}% share of ${zone.districtName} District`,
+      },
+      {
+        label: 'TOTAL COVERAGE AREA',
+        val: `${formatIN(zone.areaKm2)} km² · ${counts.citiesCount} Cities`,
+        sub: `${counts.pincodesCount} Pincodes · ~${formatIN(counts.villagesCount)} Villages`,
+      },
+      {
+        label: isAppointed ? 'ORDER & VALIDITY' : 'ASSIGNED TELECALLER',
+        val: isAppointed ? `${formatIN(zone.activeOrder!.packets)} Packets` : zone.managedBy,
+        sub: isAppointed
+          ? `${zone.activeOrder!.startDate} → ${zone.activeOrder!.endDate} · By ${zone.managedBy}`
+          : 'Gazi Territory Desk',
+      },
+    ];
+    infoCards.forEach((c, idx) => {
+      const cw = (W - 84 - 36) / 4;
+      const cx = 42 + idx * (cw + 12);
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(cx, 148, cw, 92, 16);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#047857';
+      ctx.font = 'bold 13px sans-serif';
+      ctx.fillText(c.label, cx + 16, 174);
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '900 20px sans-serif';
+      ctx.fillText(c.val, cx + 16, 203);
+      ctx.fillStyle = '#475569';
+      ctx.font = '13px sans-serif';
+      ctx.fillText(c.sub.slice(0, 40), cx + 16, 226);
+    });
+
+    // 4. LEFT SIDE: Highlighted Territory Map (THIS Zone bright, rest of District dimmed!)
+    const mapBox = { x: 42, y: 260, w: 690, h: H - 332 };
+    ctx.fillStyle = '#eaf4fb';
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(mapBox.x, mapBox.y, mapBox.w, mapBox.h, 20);
+    ctx.fill();
+    ctx.stroke();
+
+    const fallbackBox = district?.bbox || [
+      zone.center[0] - 0.35,
+      zone.center[1] - 0.35,
+      zone.center[0] + 0.35,
+      zone.center[1] + 0.35,
+    ];
+    const parentRing: [number, number][] =
+      districtRing && districtRing.length >= 4
+        ? districtRing
+        : [
+            [fallbackBox[0], fallbackBox[1]],
+            [fallbackBox[2], fallbackBox[1]],
+            [fallbackBox[2], fallbackBox[3]],
+            [fallbackBox[0], fallbackBox[3]],
+            [fallbackBox[0], fallbackBox[1]],
+          ];
+
+    // Partition all district cities (or district zones) inside parentRing
+    const allDistrictCitiesMap = new Map<string, typeof zone.cities[number]>();
+    (district?.cities || []).forEach((c) => allDistrictCitiesMap.set(c.id, c));
+    districtZones.forEach((dz) => dz.zone.cities.forEach((c) => allDistrictCitiesMap.set(c.id, c)));
+    zone.cities.forEach((c) => allDistrictCitiesMap.set(c.id, c));
+    const allCities = Array.from(allDistrictCitiesMap.values());
+    const ownedCityIds = new Set(zone.cities.map((c) => c.id));
+    const ownedCityNames = new Set(zone.cities.map((c) => c.name.toLowerCase()));
+
+    const cityPolys =
+      allCities.length > 0
+        ? partitionPolygonVoronoi(
+            parentRing,
+            allCities.map((c) => [c.lng, c.lat])
+          )
+        : computeDistrictVoronoiPolygons(
+            districtZones.map((dz) => dz.zone),
+            parentRing
+          );
+
+    let minLng = Infinity;
+    let minLat = Infinity;
+    let maxLng = -Infinity;
+    let maxLat = -Infinity;
+    parentRing.forEach(([lng, lat]) => {
+      if (lng < minLng) minLng = lng;
+      if (lat < minLat) minLat = lat;
+      if (lng > maxLng) maxLng = lng;
+      if (lat > maxLat) maxLat = lat;
+    });
+    const spanLng = Math.max(0.05, maxLng - minLng);
+    const spanLat = Math.max(0.05, maxLat - minLat);
+    const cosLat = Math.cos((((minLat + maxLat) * 0.5) * Math.PI) / 180);
+    const drawW = mapBox.w - 64;
+    const drawH = mapBox.h - 100;
+    const scale = Math.min(drawW / (spanLng * cosLat), drawH / spanLat);
+    const offsetX = mapBox.x + 32 + (drawW - spanLng * cosLat * scale) / 2;
+    const offsetY = mapBox.y + 56 + (drawH - spanLat * scale) / 2;
+
+    const project = ([lng, lat]: [number, number]): [number, number] => [
+      offsetX + (lng - minLng) * cosLat * scale,
+      offsetY + (maxLat - lat) * scale,
+    ];
+
+    ctx.fillStyle = '#062c22';
+    ctx.font = '900 18px sans-serif';
+    ctx.fillText(`HIGHLIGHTED TERRITORY MAP (${zone.districtName.toUpperCase()})`, mapBox.x + 22, mapBox.y + 34);
+
+    if (allCities.length > 0) {
+      allCities.forEach((city, idx) => {
+        const poly = cityPolys[idx];
+        if (!poly || poly.length < 3) return;
+        const isOwned = ownedCityIds.has(city.id) || ownedCityNames.has(city.name.toLowerCase());
+        ctx.beginPath();
+        poly.forEach((pt, pIdx) => {
+          const [px, py] = project(pt);
+          if (pIdx === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        });
+        ctx.closePath();
+        ctx.fillStyle = isOwned
+          ? isAppointed
+            ? STATUS_COLORS[status].hex
+            : '#0284c7'
+          : '#cbd5e1';
+        ctx.fill();
+        ctx.strokeStyle = isOwned ? '#ffffff' : '#94a3b8';
+        ctx.lineWidth = isOwned ? 3.5 : 1.5;
+        ctx.stroke();
+      });
+
+      // Labels on owned vs non-owned cities
+      allCities.forEach((city, idx) => {
+        const poly = cityPolys[idx];
+        if (!poly || poly.length < 3) return;
+        const isOwned = ownedCityIds.has(city.id) || ownedCityNames.has(city.name.toLowerCase());
+        const [cx, cy] = project(computePolygonCentroid(poly));
+        ctx.textAlign = 'center';
+        if (isOwned) {
+          ctx.fillStyle = 'rgba(2, 6, 23, 0.85)';
+          ctx.beginPath();
+          ctx.roundRect(cx - 72, cy - 22, 144, 44, 10);
+          ctx.fill();
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 14px sans-serif';
+          ctx.fillText(city.name.slice(0, 18), cx, cy - 3);
+          ctx.fillStyle = '#fef08a';
+          ctx.font = 'bold 13px sans-serif';
+          ctx.fillText(`${formatIN(city.population)}`, cx, cy + 15);
+        } else {
+          ctx.fillStyle = '#475569';
+          ctx.font = '12px sans-serif';
+          ctx.fillText(city.name.slice(0, 14), cx, cy + 4);
+        }
+      });
+      ctx.textAlign = 'left';
+    }
+
+    // Map Legend
+    ctx.fillStyle = isAppointed ? STATUS_COLORS[status].hex : '#0284c7';
+    ctx.fillRect(mapBox.x + 22, mapBox.y + mapBox.h - 34, 18, 18);
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 14px sans-serif';
+    ctx.fillText('Your Allotted Cities / Zone', mapBox.x + 48, mapBox.y + mapBox.h - 20);
+
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(mapBox.x + 275, mapBox.y + mapBox.h - 34, 18, 18);
+    ctx.fillStyle = '#475569';
+    ctx.font = '14px sans-serif';
+    ctx.fillText(`Other Areas in ${zone.districtName}`, mapBox.x + 301, mapBox.y + mapBox.h - 20);
+
+    // 5. RIGHT SIDE: COMPLETE ALLOTTED AREA BREAKDOWN TABLE (Cities, Population, Area, Pincodes, Villages!)
+    const rx = 752;
+    const rw = W - rx - 42;
+    const ry = 260;
+
+    ctx.fillStyle = '#062c22';
+    ctx.beginPath();
+    ctx.roundRect(rx, ry, rw, 48, 12);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 17px sans-serif';
+    ctx.fillText('ALLOTTED CITY / AREA', rx + 20, ry + 30);
+    ctx.fillText('PINCODES & VILLAGES', rx + 290, ry + 30);
+    ctx.fillText('POPULATION & AREA', rx + 595, ry + 30);
+
+    let cursorY = ry + 60;
+    zone.cities.forEach((ct, idx) => {
+      const hex = ZONE_VISUAL_PALETTE[idx % ZONE_VISUAL_PALETTE.length];
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(rx, cursorY, rw, rowH, 14);
+      ctx.fill();
+      ctx.stroke();
+
+      // City pill
+      ctx.fillStyle = hex;
+      ctx.beginPath();
+      ctx.roundRect(rx + 14, cursorY + 14, 240, 34, 8);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 16px sans-serif';
+      ctx.fillText(`${idx + 1}. ${ct.name.slice(0, 21)}`, rx + 24, cursorY + 37);
+
+      const cityVillages = ct.pincodes.reduce((s, p) => s + (p.villageCount || p.villages.length), 0);
+      ctx.fillStyle = '#475569';
+      ctx.font = '13px sans-serif';
+      ctx.fillText(`${ct.pincodes.length} Pincodes · ~${cityVillages} Villages`, rx + 18, cursorY + 68);
+
+      // Pincodes + sample villages
+      const pinText = ct.pincodes.map((p) => p.code).join(', ');
+      ctx.fillStyle = '#0369a1';
+      ctx.font = 'bold 15px monospace';
+      ctx.fillText(`PIN: ${pinText.slice(0, 30)}`, rx + 290, cursorY + 34);
+
+      const villagesList = ct.pincodes.flatMap((p) => p.villages).slice(0, 6).join(', ');
+      ctx.fillStyle = '#334155';
+      ctx.font = '13px sans-serif';
+      ctx.fillText(villagesList.slice(0, 40), rx + 290, cursorY + 58);
+      if (villagesList.length > 40) {
+        ctx.fillText(villagesList.slice(40, 80), rx + 290, cursorY + 78);
+      }
+
+      // Population & Area
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '900 20px sans-serif';
+      ctx.fillText(formatIN(ct.population), rx + 595, cursorY + 38);
+      ctx.fillStyle = '#047857';
+      ctx.font = 'bold 14px sans-serif';
+      ctx.fillText(`${formatIN(ct.areaKm2)} km²`, rx + 595, cursorY + 64);
+
+      cursorY += rowH + 12;
+    });
+
+    // Bottom Total Summary Strip
+    ctx.fillStyle = '#ecfdf5';
+    ctx.strokeStyle = '#10b981';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(rx, cursorY + 4, rw, 66, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#064e3b';
+    ctx.font = '900 18px sans-serif';
+    ctx.fillText(
+      `TOTAL ALLOTTED COVERAGE: ${counts.citiesCount} Cities · ${counts.pincodesCount} Pincodes · ~${formatIN(counts.villagesCount)} Villages`,
+      rx + 20,
+      cursorY + 32
+    );
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 16px sans-serif';
+    ctx.fillText(
+      `Combined Population: ${formatIN(zone.population)} (${formatLakhs(zone.population)}) · Total Area: ${formatIN(zone.areaKm2)} km²`,
+      rx + 20,
+      cursorY + 56
+    );
+
+    // 6. Footer
+    ctx.fillStyle = '#062c22';
+    ctx.fillRect(0, H - 44, W, 44);
+    ctx.fillStyle = '#d1fae5';
+    ctx.font = '14px sans-serif';
+    ctx.fillText(
+      `ⓘ Gazi Talbina Private Limited · Official Zone Boundary & Territory Record (${zone.id}) · Generated on ${todayISO()}`,
+      42,
+      H - 16
+    );
+  }, [computedZone, district, districtRing, districtZones]);
+
+  useEffect(() => {
+    if (viewTab === 'certificate') {
+      drawCertificate();
+    }
+  }, [viewTab, drawCertificate]);
+
+  if (!computedZone) return null;
+  const { zone, daysLeft, populationSharePct, status } = computedZone;
+  const counts = getZoneTerritoryCounts(zone);
+  const fullText = buildZoneTerritoryReportText(computedZone);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(fullText);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // ignore clipboard restrictions
+    }
+  };
+
+  const downloadPng = () => {
+    drawCertificate();
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const a = document.createElement('a');
+    a.download = `${zone.id.toLowerCase()}-allotted-territory.png`;
+    a.href = canvas.toDataURL('image/png');
+    a.click();
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto">
+      <div className="w-full max-w-5xl bg-slate-900 border border-white/15 rounded-3xl p-4 sm:p-6 space-y-4 text-xs my-auto max-h-[94vh] overflow-y-auto thin-scroll">
+        {/* Top Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="font-mono font-black text-emerald-400">{zone.id}</span>
+              <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${STATUS_COLORS[status].badgeClass}`}>
+                {zone.distributor ? `ACTIVE · ${daysLeft}d left` : 'AVAILABLE ZONE'}
+              </span>
+            </div>
+            <h3 className="text-base sm:text-lg font-extrabold text-white mt-0.5">
+              {zone.name} — Complete Allotted Area & Population
+            </h3>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleCopy}
+              className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+              <span>{copied ? 'Copied!' : 'Copy Full List'}</span>
+            </button>
+            <a
+              href={buildWhatsAppAllotmentUrl(computedZone)}
+              target="_blank"
+              rel="noreferrer"
+              className="px-3 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 font-bold flex items-center gap-1.5"
+            >
+              <MessageCircle className="w-4 h-4" /> Send on WhatsApp
+            </a>
+            <button
+              type="button"
+              onClick={() => {
+                setViewTab('certificate');
+                setTimeout(downloadPng, 60);
+              }}
+              className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Download className="w-4 h-4" /> Download PNG
+            </button>
+            <button onClick={onClose} className="p-2 rounded-xl hover:bg-white/10 text-slate-300 cursor-pointer">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* View Toggle: Complete Area Breakdown vs Certificate Visual */}
+        <div className="flex items-center gap-2 border-b border-white/10 pb-2.5">
+          <button
+            type="button"
+            onClick={() => setViewTab('details')}
+            className={`px-3.5 py-1.5 rounded-xl font-bold cursor-pointer ${
+              viewTab === 'details' ? 'bg-emerald-500 text-slate-950' : 'bg-white/5 text-slate-300'
+            }`}
+          >
+            1. Complete Area, Pincodes & Villages ({counts.citiesCount} Cities)
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewTab('certificate')}
+            className={`px-3.5 py-1.5 rounded-xl font-bold cursor-pointer ${
+              viewTab === 'certificate' ? 'bg-emerald-500 text-slate-950' : 'bg-white/5 text-slate-300'
+            }`}
+          >
+            2. Territory Certificate Map (PNG Preview)
+          </button>
+        </div>
+
+        {viewTab === 'details' ? (
+          <div className="space-y-4">
+            {/* Call-Desk Spoken Script Box */}
+            <div className="p-3.5 rounded-2xl bg-emerald-950/60 border border-emerald-400/40 space-y-1.5">
+              <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-emerald-300">
+                What to Tell Customer / Distributor
+              </div>
+              <p className="text-slate-100 leading-relaxed">
+                &ldquo;Under <b className="text-white">{zone.name}</b> ({zone.id}, {zone.districtName}), your exclusive allotted area covers{' '}
+                <b className="text-emerald-300">{counts.citiesCount} Cities ({zone.cities.map((c) => c.name).join(', ')})</b>,{' '}
+                <b className="text-sky-300">{counts.pincodesCount} Pincodes</b>, ~<b className="text-amber-300">{formatIN(counts.villagesCount)} Villages</b>,{' '}
+                covering <b className="text-white">{formatIN(zone.areaKm2)} km²</b> with a total population of{' '}
+                <b className="text-emerald-300">{formatIN(zone.population)} ({formatLakhs(zone.population)})</b>.&rdquo;
+              </p>
+            </div>
+
+            {/* Summary KPIs */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div className="p-3 rounded-xl bg-white/5 border border-white/10">
+                <div className="text-slate-400">{zone.distributor ? 'Allotted Distributor' : 'Status'}</div>
+                <div className="font-bold text-white mt-0.5 truncate">
+                  {zone.distributor ? zone.distributor.firmName : 'AVAILABLE (Open)'}
+                </div>
+                <div className="text-[11px] text-slate-400 truncate">
+                  {zone.distributor ? `${zone.distributor.ownerName} · ${zone.distributor.phone}` : `Target ${formatIN(zone.targetPackets)} pkts`}
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-white/5 border border-white/10">
+                <div className="text-slate-400">Zone Population</div>
+                <div className="font-black text-emerald-300 text-sm mt-0.5">{formatIN(zone.population)}</div>
+                <div className="text-[11px] text-slate-400">{populationSharePct}% of {zone.districtName}</div>
+              </div>
+              <div className="p-3 rounded-xl bg-white/5 border border-white/10">
+                <div className="text-slate-400">Total Territory Size</div>
+                <div className="font-black text-white text-sm mt-0.5">{formatIN(zone.areaKm2)} km²</div>
+                <div className="text-[11px] text-sky-300">{counts.citiesCount} Cities · {counts.pincodesCount} Pins</div>
+              </div>
+              <div className="p-3 rounded-xl bg-white/5 border border-white/10">
+                <div className="text-slate-400">Managed By</div>
+                <div className="font-bold text-white mt-0.5">{zone.managedBy}</div>
+                <div className="text-[11px] text-slate-400">
+                  {zone.activeOrder ? `${zone.activeOrder.startDate} → ${zone.activeOrder.endDate}` : `${zone.defaultValidityDays}d cycle`}
+                </div>
+              </div>
+            </div>
+
+            {/* City -> Pincode -> Villages Complete Tree */}
+            <div className="space-y-2.5">
+              <div className="font-bold text-slate-200">
+                Complete Breakdown of All {counts.citiesCount} Cities, {counts.pincodesCount} Pincodes & ~{formatIN(counts.villagesCount)} Villages:
+              </div>
+              {zone.cities.map((ct, idx) => (
+                <div key={ct.id} className="p-3.5 rounded-2xl bg-slate-950/80 border border-white/10 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="px-2 py-0.5 rounded-md text-white font-black text-[11px]"
+                        style={{ background: ZONE_VISUAL_PALETTE[idx % ZONE_VISUAL_PALETTE.length] }}
+                      >
+                        #{idx + 1}
+                      </span>
+                      <span className="text-sm font-extrabold text-white">{ct.name}</span>
+                    </div>
+                    <div className="flex items-center gap-3 text-[11px]">
+                      <span className="text-emerald-300 font-bold">Pop: {formatIN(ct.population)} ({formatLakhs(ct.population)})</span>
+                      <span className="text-slate-300 font-semibold">{formatIN(ct.areaKm2)} km²</span>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {ct.pincodes.map((pin) => (
+                      <div key={pin.code} className="p-2.5 rounded-xl bg-white/5 border border-sky-400/25 space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="font-mono font-black text-sky-300">PIN {pin.code}</span>
+                          <span className="text-[10.5px] text-amber-300 font-semibold">
+                            ~{pin.villageCount || pin.villages.length} Villages
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {pin.villages.map((v) => (
+                            <span key={v} className="px-1.5 py-0.5 rounded bg-white/10 text-slate-200 text-[10.5px]">
+                              {v}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <div className="rounded-2xl overflow-hidden border border-white/20 bg-slate-100 shadow-2xl">
+              <canvas ref={canvasRef} className="w-full h-auto block" />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={downloadPng}
+                className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-4 h-4" /> Save High-Res Certificate PNG
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Printer className="w-4 h-4" /> Print
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

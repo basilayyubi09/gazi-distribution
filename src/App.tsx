@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ChevronRight,
   Compass,
+  FileText,
   Flame,
   Globe,
   Info,
@@ -17,7 +18,13 @@ import {
 import { IndiaMap3D } from './components/IndiaMap3D';
 import { DashboardView } from './components/DashboardView';
 import { SlideInspector } from './components/SlideInspector';
-import { DistributorModal, LoginGate, PosterModal, QuickAddDistributorModal } from './components/Modals';
+import {
+  DistributorModal,
+  LoginGate,
+  PosterModal,
+  QuickAddDistributorModal,
+  ZoneTerritoryModal,
+} from './components/Modals';
 import {
   getSavedSessionUser,
   getSheetsApiUrl,
@@ -103,6 +110,7 @@ export function App() {
   const [distModalState, setDistModalState] = useState<{ zone: ZoneComputed; mode: 'appoint' | 'reorder' } | null>(null);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [posterDistrict, setPosterDistrict] = useState<DistrictRecord | null>(null);
+  const [territoryZone, setTerritoryZone] = useState<ZoneComputed | null>(null);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -818,6 +826,7 @@ export function App() {
             setViewMode('map');
             handleSelectDistrict(d.id);
           }}
+          onOpenZoneTerritory={(z) => setTerritoryZone(z)}
           onOpenQuickAdd={() => setQuickAddOpen(true)}
           onOpenDistributorModal={(z, mode) => setDistModalState({ zone: z, mode })}
           onRemoveDistributor={handleRemoveDistributor}
@@ -1164,34 +1173,45 @@ export function App() {
                 )}
               </div>
 
-              {(currentUser.role === 'super_admin' || currentUser.role === 'admin') && (
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  {primary && (
-                    <button
-                      onClick={() =>
-                        setDistModalState({
-                          zone: primary,
-                          mode: primary.zone.distributor ? 'reorder' : 'appoint',
-                        })
-                      }
-                      className="px-3 py-1.5 rounded-xl bg-emerald-500 text-slate-950 font-extrabold cursor-pointer"
-                    >
-                      {primary.zone.distributor ? 'Reorder' : 'Appoint'}
-                    </button>
-                  )}
-                  <div className="flex items-center gap-1 bg-slate-950 rounded-xl p-0.5 border border-white/15">
-                    <button type="button" onClick={() => setSplitParts((p) => Math.max(2, p - 1))} className="w-6 h-6 rounded-lg bg-white/10 text-white font-bold cursor-pointer">-</button>
-                    <span className="px-1.5 font-bold text-white">{splitParts}Z</span>
-                    <button type="button" onClick={() => setSplitParts((p) => Math.min(10, p + 1))} className="w-6 h-6 rounded-lg bg-white/10 text-white font-bold cursor-pointer">+</button>
-                  </div>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {primary && (
                   <button
-                    onClick={() => handleSplitCity(selectedCity, splitParts)}
-                    className="px-3 py-1.5 rounded-xl bg-sky-400 text-slate-950 font-extrabold cursor-pointer"
+                    onClick={() => setTerritoryZone(primary)}
+                    className="px-3 py-1.5 rounded-xl bg-amber-400 text-slate-950 font-extrabold flex items-center gap-1 cursor-pointer"
                   >
-                    Split City
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>Area Sheet</span>
                   </button>
-                </div>
-              )}
+                )}
+                {(currentUser.role === 'super_admin' || currentUser.role === 'admin') && (
+                  <>
+                    {primary && (
+                      <button
+                        onClick={() =>
+                          setDistModalState({
+                            zone: primary,
+                            mode: primary.zone.distributor ? 'reorder' : 'appoint',
+                          })
+                        }
+                        className="px-3 py-1.5 rounded-xl bg-emerald-500 text-slate-950 font-extrabold cursor-pointer"
+                      >
+                        {primary.zone.distributor ? 'Reorder' : 'Appoint'}
+                      </button>
+                    )}
+                    <div className="flex items-center gap-1 bg-slate-950 rounded-xl p-0.5 border border-white/15">
+                      <button type="button" onClick={() => setSplitParts((p) => Math.max(2, p - 1))} className="w-6 h-6 rounded-lg bg-white/10 text-white font-bold cursor-pointer">-</button>
+                      <span className="px-1.5 font-bold text-white">{splitParts}Z</span>
+                      <button type="button" onClick={() => setSplitParts((p) => Math.min(10, p + 1))} className="w-6 h-6 rounded-lg bg-white/10 text-white font-bold cursor-pointer">+</button>
+                    </div>
+                    <button
+                      onClick={() => handleSplitCity(selectedCity, splitParts)}
+                      className="px-3 py-1.5 rounded-xl bg-sky-400 text-slate-950 font-extrabold cursor-pointer"
+                    >
+                      Split City
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           </div>
         );
@@ -1216,19 +1236,28 @@ export function App() {
               Managed By: <b>{selectedZone.zone.managedBy}</b> · Pop: {formatLakhs(selectedZone.zone.population)}
             </div>
           </div>
-          {(currentUser.role === 'super_admin' || currentUser.role === 'admin') && (
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
-              onClick={() =>
-                setDistModalState({
-                  zone: selectedZone,
-                  mode: selectedZone.zone.distributor ? 'reorder' : 'appoint',
-                })
-              }
-              className="px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold shrink-0 cursor-pointer"
+              onClick={() => setTerritoryZone(selectedZone)}
+              className="px-2.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold flex items-center gap-1 cursor-pointer"
             >
-              {selectedZone.zone.distributor ? 'Reorder' : 'Appoint'}
+              <FileText className="w-3.5 h-3.5" />
+              <span>Area Sheet</span>
             </button>
-          )}
+            {(currentUser.role === 'super_admin' || currentUser.role === 'admin') && (
+              <button
+                onClick={() =>
+                  setDistModalState({
+                    zone: selectedZone,
+                    mode: selectedZone.zone.distributor ? 'reorder' : 'appoint',
+                  })
+                }
+                className="px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold shrink-0 cursor-pointer"
+              >
+                {selectedZone.zone.distributor ? 'Reorder' : 'Appoint'}
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -1383,6 +1412,7 @@ export function App() {
         onOpenDistributorModal={(z, mode) => setDistModalState({ zone: z, mode })}
         onRemoveDistributor={handleRemoveDistributor}
         onOpenPoster={(d) => setPosterDistrict(d)}
+        onOpenZoneTerritory={(z) => setTerritoryZone(z)}
       />
       </>
       )}
@@ -1421,6 +1451,19 @@ export function App() {
           onClose={() => setPosterDistrict(null)}
         />
       )}
+
+      {territoryZone && (() => {
+        const tzDist = districts.find((d) => d.id === territoryZone.zone.districtId) || null;
+        return (
+          <ZoneTerritoryModal
+            computedZone={territoryZone}
+            district={tzDist}
+            districtZones={computedZones.filter((c) => c.zone.districtId === territoryZone.zone.districtId)}
+            stateSlug={(states.find((s) => s.id === territoryZone.zone.stateId) as any)?.slug}
+            onClose={() => setTerritoryZone(null)}
+          />
+        );
+      })()}
 
       {/* TOAST */}
       {toast && (

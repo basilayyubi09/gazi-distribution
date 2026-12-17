@@ -5,6 +5,7 @@ import {
   Calendar,
   CheckCircle2,
   ChevronRight,
+  FileText,
   History,
   MapPin,
   MessageCircle,
@@ -62,6 +63,7 @@ interface SlideInspectorProps {
   onOpenDistributorModal: (zone: ZoneComputed, mode: 'appoint' | 'reorder') => void;
   onRemoveDistributor: (zoneId: string) => void;
   onOpenPoster: (district: DistrictRecord) => void;
+  onOpenZoneTerritory?: (zone: ZoneComputed) => void;
 }
 
 export const SlideInspector: React.FC<SlideInspectorProps> = ({
@@ -90,6 +92,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
   onOpenDistributorModal,
   onRemoveDistributor,
   onOpenPoster,
+  onOpenZoneTerritory,
 }) => {
   const [zoneCount, setZoneCount] = React.useState(5);
   const [pickedFreeCityIds, setPickedFreeCityIds] = React.useState<string[]>([]);
@@ -103,6 +106,16 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
     }
   }, [selectedDistrict?.id]);
   if (!open) return null;
+
+  const activeZone: ZoneComputed | null =
+    selectedZone ||
+    (selectedCity
+      ? districtZones.find(
+          (cz) =>
+            cz.zone.cityIds.includes(selectedCity.id) ||
+            cz.zone.cities.some((c) => c.id === selectedCity.id || c.name.toLowerCase() === selectedCity.name.toLowerCase())
+        ) || null
+      : null);
 
   const canEdit = role === 'super_admin' || role === 'admin';
   const assignedCityIdSet = new Set(districtZones.flatMap((cz) => cz.zone.cityIds));
@@ -384,6 +397,16 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                                 </span>
                               </div>
                               <div className="flex items-center gap-0.5 shrink-0">
+                                {onOpenZoneTerritory && (
+                                  <button
+                                    type="button"
+                                    title="Allotted Area & Certificate"
+                                    onClick={() => onOpenZoneTerritory(cz)}
+                                    className="p-1 rounded hover:bg-white/10 text-sky-300 hover:text-sky-200 cursor-pointer"
+                                  >
+                                    <FileText className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
                                 {canEdit && onRenameZone && (
                                   <button
                                     type="button"
@@ -608,19 +631,37 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
         )}
 
         {/* ================= ZONE / CITY / PINCODE LEVEL ================= */}
-        {(level === 'zone' || level === 'city' || level === 'pincode') && selectedZone && (
+        {(level === 'zone' || level === 'city' || level === 'pincode') && activeZone && (
           <>
-            {/* Zone Call-Desk Script: Tell caller ALL cities handled in this Zone */}
-            <div className="p-3 rounded-xl bg-emerald-950/50 border border-emerald-500/35 space-y-1.5">
-              <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-emerald-300">
-                Zone Coverage ({selectedZone.zone.cities.length} Cities · {formatIN(selectedZone.zone.areaKm2)} km²)
+            {/* Zone Call-Desk Script: Tell caller ALL cities, pincodes, villages & pop handled in this Zone */}
+            <div className="p-3 rounded-xl bg-emerald-950/50 border border-emerald-500/35 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-emerald-300">
+                  Allotted Area ({activeZone.zone.cities.length} Cities · {formatIN(activeZone.zone.areaKm2)} km²)
+                </div>
+                {onOpenZoneTerritory && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenZoneTerritory(activeZone)}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-500 text-slate-950 font-extrabold text-[10.5px] flex items-center gap-1 cursor-pointer hover:bg-emerald-400"
+                  >
+                    <FileText className="w-3 h-3" /> Area Certificate
+                  </button>
+                )}
               </div>
               <div className="text-xs font-bold text-white leading-snug">
                 {selectedCity ? `${selectedCity.name} falls in ` : ''}
-                {selectedZone.zone.name}
+                {activeZone.zone.name} ({activeZone.zone.id})
               </div>
-              <div className="text-[11px] text-sky-200">
-                <b>All Cities Handled Together:</b> {selectedZone.zone.cities.map((c) => c.name).join(', ')}
+              <div className="space-y-1 pt-1 border-t border-white/10">
+                {activeZone.zone.cities.map((c) => (
+                  <div key={c.id} className="text-[10.5px] text-slate-200 flex items-center justify-between gap-2">
+                    <span className="truncate">
+                      <b>{c.name}</b> · PIN {c.pincodes.map((p) => p.code).join(', ')}
+                    </span>
+                    <span className="text-emerald-300 font-mono shrink-0">{formatIN(c.population)}</span>
+                  </div>
+                ))}
               </div>
             </div>
 
@@ -628,17 +669,17 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
             <div className="grid grid-cols-3 gap-2">
               <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
                 <div className="text-slate-400">Area</div>
-                <div className="font-bold text-white mt-0.5">{formatIN(selectedZone.zone.areaKm2)} km²</div>
+                <div className="font-bold text-white mt-0.5">{formatIN(activeZone.zone.areaKm2)} km²</div>
               </div>
               <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
                 <div className="text-slate-400">Population</div>
                 <div className="font-bold text-white mt-0.5">
-                  {formatLakhs(selectedZone.zone.population)} ({selectedZone.populationSharePct}%)
+                  {formatLakhs(activeZone.zone.population)} ({activeZone.populationSharePct}%)
                 </div>
               </div>
               <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
                 <div className="text-slate-400">Target MOQ</div>
-                <div className="font-bold text-white mt-0.5">{formatIN(selectedZone.zone.targetPackets)} pkts</div>
+                <div className="font-bold text-white mt-0.5">{formatIN(activeZone.zone.targetPackets)} pkts</div>
               </div>
             </div>
 
@@ -647,23 +688,23 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
               <div className="flex items-center justify-between">
                 <span className="font-bold text-white flex items-center gap-1.5">
                   <Building2 className="w-4 h-4 text-emerald-400" />
-                  {selectedZone.zone.distributor ? selectedZone.zone.distributor.firmName : 'Zone Available (Vacant)'}
+                  {activeZone.zone.distributor ? activeZone.zone.distributor.firmName : 'Zone Available (Vacant)'}
                 </span>
                 <span className="text-[11px] text-slate-400 flex items-center gap-1">
                   <UserCheck className="w-3.5 h-3.5 text-emerald-400" />
-                  {selectedZone.zone.managedBy}
+                  {activeZone.zone.managedBy}
                 </span>
               </div>
 
-              {selectedZone.zone.distributor && selectedZone.zone.activeOrder ? (
+              {activeZone.zone.distributor && activeZone.zone.activeOrder ? (
                 <>
                   <div className="text-slate-300 flex items-center justify-between">
-                    <span>Owner: <b>{selectedZone.zone.distributor.ownerName}</b></span>
+                    <span>Owner: <b>{activeZone.zone.distributor.ownerName}</b></span>
                     <a
-                      href={`tel:${selectedZone.zone.distributor.phone}`}
+                      href={`tel:${activeZone.zone.distributor.phone}`}
                       className="text-emerald-400 hover:underline flex items-center gap-1 font-mono"
                     >
-                      <Phone className="w-3 h-3" /> {selectedZone.zone.distributor.phone}
+                      <Phone className="w-3 h-3" /> {activeZone.zone.distributor.phone}
                     </a>
                   </div>
 
@@ -671,32 +712,32 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                   <div className="space-y-1">
                     <div className="flex justify-between text-[11px]">
                       <span className="text-slate-400 flex items-center gap-1">
-                        <Package className="w-3.5 h-3.5" /> {formatIN(selectedZone.zone.activeOrder.packets)} packets ordered
+                        <Package className="w-3.5 h-3.5" /> {formatIN(activeZone.zone.activeOrder.packets)} packets ordered
                       </span>
-                      <span className={`font-bold ${STATUS_COLORS[selectedZone.status].textClass}`}>
-                        {selectedZone.daysLeft} / {selectedZone.totalDays} days left
+                      <span className={`font-bold ${STATUS_COLORS[activeZone.status].textClass}`}>
+                        {activeZone.daysLeft} / {activeZone.totalDays} days left
                       </span>
                     </div>
                     <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
                       <div
                         className="h-full rounded-full transition-all"
                         style={{
-                          width: `${selectedZone.remainingPct}%`,
-                          background: STATUS_COLORS[selectedZone.status].hex,
+                          width: `${activeZone.remainingPct}%`,
+                          background: STATUS_COLORS[activeZone.status].hex,
                         }}
                       />
                     </div>
                     <div className="flex justify-between text-[11px] text-slate-400">
                       <span className="flex items-center gap-1">
-                        <Calendar className="w-3 h-3" /> Start: {selectedZone.zone.activeOrder.startDate}
+                        <Calendar className="w-3 h-3" /> Start: {activeZone.zone.activeOrder.startDate}
                       </span>
-                      <span>End: {selectedZone.zone.activeOrder.endDate}</span>
+                      <span>End: {activeZone.zone.activeOrder.endDate}</span>
                     </div>
                   </div>
 
                   {/* 1-Tap WhatsApp Renewal */}
                   <a
-                    href={buildWhatsAppRenewalUrl(selectedZone.zone, selectedZone.daysLeft)}
+                    href={buildWhatsAppRenewalUrl(activeZone.zone, activeZone.daysLeft)}
                     target="_blank"
                     rel="noreferrer"
                     className="w-full py-2 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 font-semibold flex items-center justify-center gap-2 transition"
@@ -707,13 +748,13 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                 </>
               ) : (
                 <a
-                  href={buildWhatsAppPitchUrl(selectedZone.zone)}
+                  href={buildWhatsAppPitchUrl(activeZone.zone)}
                   target="_blank"
                   rel="noreferrer"
                   className="w-full py-2 px-3 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-300 font-semibold flex items-center justify-center gap-2 transition"
                 >
                   <MessageCircle className="w-4 h-4" />
-                  Share Zone Pitch Card on WhatsApp
+                  Share Complete Territory on WhatsApp
                 </a>
               )}
 
@@ -723,18 +764,18 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                   <button
                     onClick={() =>
                       onOpenDistributorModal(
-                        selectedZone,
-                        selectedZone.zone.distributor ? 'reorder' : 'appoint'
+                        activeZone,
+                        activeZone.zone.distributor ? 'reorder' : 'appoint'
                       )
                     }
                     className="flex-1 py-2 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold flex items-center justify-center gap-1.5 transition"
                   >
                     <Plus className="w-4 h-4" />
-                    {selectedZone.zone.distributor ? 'Log Reorder / Edit' : 'Appoint Distributor'}
+                    {activeZone.zone.distributor ? 'Log Reorder / Edit' : 'Appoint Distributor'}
                   </button>
-                  {selectedZone.zone.distributor && (
+                  {activeZone.zone.distributor && (
                     <button
-                      onClick={() => onRemoveDistributor(selectedZone.zone.id)}
+                      onClick={() => onRemoveDistributor(activeZone.zone.id)}
                       aria-label="Remove distributor"
                       className="p-2 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/40 text-red-400 transition"
                     >
@@ -756,7 +797,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                 Cities → Pincodes → Villages (Click to Fly on 3D Map)
               </div>
               <div className="flex flex-wrap gap-1.5">
-                {selectedZone.zone.cities.map((c) => {
+                {activeZone.zone.cities.map((c) => {
                   const active = selectedCity?.id === c.id;
                   return (
                     <button
@@ -768,7 +809,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                           : 'bg-white/5 text-slate-200 border-white/10 hover:bg-white/10'
                       }`}
                     >
-                      {c.name} ({c.areaKm2} km²)
+                      {c.name} ({formatLakhs(c.population)} · {c.areaKm2} km²)
                     </button>
                   );
                 })}
@@ -818,13 +859,13 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
             </div>
 
             {/* Distributor History / Reliability Guard */}
-            {selectedZone.zone.history.length > 0 && (
+            {activeZone.zone.history.length > 0 && (
               <div className="space-y-1.5">
                 <div className="font-bold text-slate-300 flex items-center gap-1.5">
                   <History className="w-3.5 h-3.5 text-amber-400" />
                   Distributor History & Reliability Log
                 </div>
-                {selectedZone.zone.history.map((h) => (
+                {activeZone.zone.history.map((h) => (
                   <div key={h.id} className="p-2.5 rounded-xl bg-white/5 border border-white/10 space-y-0.5">
                     <div className="flex items-center justify-between">
                       <span className="font-semibold text-white">{h.distributorName}</span>

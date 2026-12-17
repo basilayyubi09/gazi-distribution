@@ -6,7 +6,6 @@ import {
   Lock,
   MapPin,
   Plus,
-  Scissors,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -22,11 +21,11 @@ import {
   formatLakhs,
   getNextZoneNumber,
   getRecommendedZoneCount,
+  isCityDuplicateOrCovered,
   partitionPolygonVoronoi,
   preserveDistributorsOnRegroup,
   rebalanceDistrictZonePolygons,
   recalcZoneTotals,
-  splitCityIntoZones,
   ZONE_VISUAL_PALETTE,
 } from '../utils/zoneLogic';
 
@@ -155,10 +154,9 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
         cityToZoneId.set(c.id, z.id);
       });
     });
+    const zonedList = draftZones.flatMap((z) => z.cities);
     effectiveDistrict.cities.forEach((c) => {
-      // Skip original megacity if already replaced by split parts
-      const isSplitParent = draftZones.some((z) => z.cities.some((zc) => zc.id.startsWith(`${c.id}-S`)));
-      if (!isSplitParent && !allCitiesMap.has(c.id)) {
+      if (!isCityDuplicateOrCovered(c, zonedList)) {
         allCitiesMap.set(c.id, c);
       }
     });
@@ -321,29 +319,6 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
 
   const handleDeleteZoneDraft = (zId: string) => {
     setDraftZones((prev) => prev.filter((z) => z.id !== zId));
-  };
-
-  const handleExplicitSplitCity = (zoneId: string, city: CityGeo, parts: number) => {
-    const newParts = splitCityIntoZones(
-      effectiveDistrict,
-      city,
-      parts,
-      draftZones,
-      defaultTelecaller,
-      districtRing
-    );
-    setDraftZones((prev) => {
-      const updated = prev
-        .map((z, idx) => {
-          if (z.id !== zoneId) return z;
-          const left = z.cities.filter((c) => c.id !== city.id);
-          return left.length === 0
-            ? null
-            : recalcZoneTotals({ ...z, cities: left }, idx);
-        })
-        .filter((z): z is ZoneRecord => Boolean(z));
-      return [...updated, ...newParts];
-    });
   };
 
   const handleAddCustomCity = (e: React.FormEvent) => {
@@ -879,16 +854,6 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
                               </span>
                             </div>
                             <div className="flex items-center gap-1.5">
-                              {ct.population >= 400000 && !ct.id.includes('-S') && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleExplicitSplitCity(z.id, ct, 2)}
-                                  title="Explicitly split large City into 2 Sub-Zones"
-                                  className="px-2 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/30 text-sky-200 font-bold text-[10px] flex items-center gap-1 cursor-pointer"
-                                >
-                                  <Scissors className="w-3 h-3" /> Split 2Z
-                                </button>
-                              )}
                               <select
                                 value=""
                                 onChange={(e) => {

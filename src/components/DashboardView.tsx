@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  BarChart3,
   Check,
   Database,
   Download,
+  Edit3,
   FileText,
   MapPin,
   MessageCircle,
@@ -13,9 +15,12 @@ import {
   Search,
   ShieldCheck,
   ShieldOff,
+  Sliders,
+  Sparkles,
   Trash2,
   UserPlus,
   Users,
+  X,
 } from 'lucide-react';
 import type {
   ApprovedDevice,
@@ -25,9 +30,11 @@ import type {
   UserAccount,
   UserRole,
   ZoneComputed,
+  ZoneRecord,
   ZoneStatus,
 } from '../types';
 import {
+  auditDistrictZones,
   buildWhatsAppPitchUrl,
   buildWhatsAppRenewalUrl,
   exportZonesToCSV,
@@ -52,22 +59,29 @@ interface DashboardViewProps {
   onJumpToDistrictOnMap?: (district: DistrictRecord) => void;
   onOpenZoneTerritory?: (zone: ZoneComputed) => void;
   onOpenZoneStudio?: (district: DistrictRecord) => void;
+  onOpenPoster?: (district: DistrictRecord) => void;
   onOpenQuickAdd: () => void;
-  onOpenDistributorModal: (zone: ZoneComputed, mode: 'appoint' | 'reorder') => void;
+  onOpenDistributorModal: (zone: ZoneComputed, mode: 'appoint' | 'reorder' | 'profile') => void;
   onRemoveDistributor: (zoneId: string) => void;
   onAutoSuggestZones: (district: DistrictRecord, targetPop: number, overrideCount?: number) => void;
   onRenameZone?: (zoneId: string, newName: string) => void;
+  onUpdateZoneConfig?: (
+    zoneId: string,
+    patch: Partial<Pick<ZoneRecord, 'name' | 'targetPackets' | 'defaultValidityDays' | 'alertDaysThreshold' | 'managedBy'>>
+  ) => void;
+  onDeleteZoneById?: (zoneId: string, districtId: string) => void;
   onAssignDistricts: (telecallerId: string, telecallerName: string, districtIds: string[]) => void;
+  onUnassignDistrict?: (districtId: string) => void;
   onApproveDevice: (deviceId: string) => void;
   onRevokeDevice: (deviceId: string) => void;
   onAddUser: (user: UserAccount) => void;
+  onUpdateUser?: (user: UserAccount) => void;
   onSyncSheets: (url: string) => Promise<void>;
   onSeedStarterZones: () => Promise<void>;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   role,
-  currentUserName,
   currentDeviceId,
   users,
   devices,
@@ -79,30 +93,44 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onJumpToDistrictOnMap,
   onOpenZoneTerritory,
   onOpenZoneStudio,
+  onOpenPoster,
   onOpenQuickAdd,
   onOpenDistributorModal,
   onRemoveDistributor,
   onAutoSuggestZones,
   onRenameZone,
+  onUpdateZoneConfig,
+  onDeleteZoneById,
   onAssignDistricts,
+  onUnassignDistrict,
   onApproveDevice,
   onRevokeDevice,
   onAddUser,
+  onUpdateUser,
   onSyncSheets,
   onSeedStarterZones,
 }) => {
   const canEdit = role === 'super_admin' || role === 'admin';
   const isSuper = role === 'super_admin';
 
-  // Clean 3-tab structure
-  const [subTab, setSubTab] = useState<'distributors' | 'zones_team' | 'admin'>('distributors');
+  // 4-Tab Enterprise Workspace
+  const [subTab, setSubTab] = useState<'overview' | 'distributors' | 'zones_team' | 'admin'>('distributors');
   const [statusFilter, setStatusFilter] = useState<ZoneStatus | 'all'>('all');
   const [stateFilter, setStateFilter] = useState('');
   const [query, setQuery] = useState('');
+
+  // Zone inline rename + rules editor
   const [editingZoneId, setEditingZoneId] = useState<string | null>(null);
   const [draftZoneName, setDraftZoneName] = useState('');
+  const [rulesZoneId, setRulesZoneId] = useState<string | null>(null);
+  const [draftRules, setDraftRules] = useState({
+    targetPackets: 6000,
+    defaultValidityDays: 90,
+    alertDaysThreshold: 15,
+    managedBy: 'Unassigned',
+  });
 
-  // Simple Zone Count Stepper
+  // Tab 3: Zone Builder + Telecaller Assignment
   const [builderStateId, setBuilderStateId] = useState('MH');
   const [builderDistId, setBuilderDistId] = useState('MH-NASH-07');
   const builderStateDists = useMemo(
@@ -113,35 +141,104 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     () => districts.find((d) => d.id === builderDistId) || builderStateDists[0] || null,
     [districts, builderDistId, builderStateDists]
   );
-  const [zoneCount, setZoneCount] = useState(5);
+  const selectedBuilderDistZones = useMemo(
+    () =>
+      selectedBuilderDist
+        ? computedZones.filter((c) => c.zone.districtId === selectedBuilderDist.id)
+        : [],
+    [computedZones, selectedBuilderDist]
+  );
+  const selectedBuilderAudit = useMemo(
+    () =>
+      selectedBuilderDist
+        ? auditDistrictZones(selectedBuilderDist, selectedBuilderDistZones.map((c) => c.zone))
+        : null,
+    [selectedBuilderDist, selectedBuilderDistZones]
+  );
+  const [zoneCount, setZoneCount] = useState(4);
 
-  // Telecaller Bulk Assign
   const telecallers = useMemo(() => users.filter((u) => u.role === 'telecaller'), [users]);
   const [assignTcId, setAssignTcId] = useState(telecallers[0]?.id || '');
   const [assignStateId, setAssignStateId] = useState('MH');
+  const [assignDistQuery, setAssignDistQuery] = useState('');
   const [checkedDists, setCheckedDists] = useState<string[]>([]);
 
-  // Google Sheets & User creation
+  // Tab 4: Users + Devices + Google Sheets
   const [apiUrl, setApiUrl] = useState(getSheetsApiUrl());
   const [syncing, setSyncing] = useState(false);
   const [newUser, setNewUser] = useState({ name: '', username: '', password: '', phone: '', role: 'telecaller' as UserRole });
+  const [editingUserId, setEditingUserId] = useState<string | null>(null);
+  const [draftUser, setDraftUser] = useState<UserAccount | null>(null);
 
   const counts = useMemo(() => {
-    const green = computedZones.filter((c) => c.status === 'green').length;
-    const orange = computedZones.filter((c) => c.status === 'orange').length;
+    const green = computedZones.filter((c) => c.status === 'green');
+    const orange = computedZones.filter((c) => c.status === 'orange');
     const redList = computedZones.filter((c) => c.status === 'red');
-    const available = computedZones.filter((c) => c.status === 'available').length;
+    const available = computedZones.filter((c) => c.status === 'available');
+    const urgent7 = redList.filter((c) => c.daysLeft <= 7);
+    const totalActivePackets = computedZones.reduce((s, c) => s + (c.zone.activeOrder?.packets || 0), 0);
     const atRiskPackets = redList.reduce((s, c) => s + (c.zone.activeOrder?.packets || c.zone.targetPackets), 0);
-    return { green, orange, red: redList.length, available, atRiskPackets };
+    const zonedDistrictCount = new Set(computedZones.map((c) => c.zone.districtId)).size;
+    return {
+      green: green.length,
+      orange: orange.length,
+      red: redList.length,
+      urgent7: urgent7.length,
+      available: available.length,
+      activeCount: green.length + orange.length + redList.length,
+      totalActivePackets,
+      atRiskPackets,
+      zonedDistrictCount,
+    };
   }, [computedZones]);
+
+  // District Summary Rows for Overview Table
+  const districtOverviewRows = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        district: DistrictRecord;
+        zones: ZoneComputed[];
+        green: number;
+        orange: number;
+        red: number;
+        available: number;
+        packets: number;
+        managedBy: string;
+      }
+    >();
+    computedZones.forEach((cz) => {
+      const dist = districts.find((d) => d.id === cz.zone.districtId);
+      if (!dist) return;
+      let row = map.get(dist.id);
+      if (!row) {
+        row = {
+          district: dist,
+          zones: [],
+          green: 0,
+          orange: 0,
+          red: 0,
+          available: 0,
+          packets: 0,
+          managedBy:
+            assignments.find((a) => a.districtId === dist.id)?.telecallerName || cz.zone.managedBy || 'Unassigned',
+        };
+        map.set(dist.id, row);
+      }
+      row.zones.push(cz);
+      if (cz.status === 'green') row.green++;
+      else if (cz.status === 'orange') row.orange++;
+      else if (cz.status === 'red') row.red++;
+      else if (cz.status === 'available') row.available++;
+      row.packets += cz.zone.activeOrder?.packets || 0;
+    });
+    return Array.from(map.values()).sort((a, b) => b.red - a.red || b.zones.length - a.zones.length);
+  }, [computedZones, districts, assignments]);
 
   const filteredZones = useMemo(() => {
     const q = query.trim().toLowerCase();
     return computedZones
       .filter((cz) => {
-        if (role === 'telecaller' && cz.zone.managedBy.toLowerCase() !== currentUserName.toLowerCase()) {
-          // Telecaller sees all or can filter easily; show all by default sorted with theirs first
-        }
         if (statusFilter !== 'all' && cz.status !== statusFilter) return false;
         if (stateFilter && cz.zone.stateId !== stateFilter) return false;
         if (!q) return true;
@@ -170,7 +267,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         const rank: Record<ZoneStatus, number> = { red: 0, orange: 1, available: 2, green: 3, plain: 4 };
         return rank[a.status] - rank[b.status];
       });
-  }, [computedZones, statusFilter, stateFilter, query, role, currentUserName]);
+  }, [computedZones, statusFilter, stateFilter, query]);
 
   const catalogFallbackHits = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -195,10 +292,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return out;
   }, [query, filteredZones.length, districts, stateFilter]);
 
-  const assignStateDists = useMemo(
-    () => districts.filter((d) => d.stateId === assignStateId),
-    [districts, assignStateId]
-  );
+  const assignStateDists = useMemo(() => {
+    const list = districts.filter((d) => d.stateId === assignStateId);
+    const dq = assignDistQuery.trim().toLowerCase();
+    return dq ? list.filter((d) => d.name.toLowerCase().includes(dq)) : list;
+  }, [districts, assignStateId, assignDistQuery]);
 
   return (
     <div className="w-full h-full overflow-y-auto thin-scroll bg-slate-950 pt-20 pb-12 px-3 sm:px-6">
@@ -207,10 +305,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-lg sm:text-xl font-extrabold text-white tracking-tight">
-              Manage Distribution & Data Entry
+              Gazi Talbina — Operations & Territory Management
             </h1>
             <p className="text-xs text-slate-400">
-              Simple workflow: Create Zones → Assign Telecaller → Appoint Distributor → Track Renewals
+              Complete Create, Edit, Update & Delete controls across Distributors, Zones, Cities, Telecallers & Devices
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -255,45 +353,224 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <div className="text-xs font-bold text-white mt-0.5">{c.label}</div>
             </button>
           ))}
-          <div className="p-3 rounded-2xl border border-red-500/30 bg-slate-900">
-            <div className="text-2xl font-black text-white">{formatLakhs(counts.atRiskPackets)}</div>
-            <div className="text-xs font-bold text-red-300 mt-0.5 flex items-center gap-1">
-              <AlertTriangle className="w-3.5 h-3.5" /> Packets at Risk
+          <div className="p-3 rounded-2xl border border-emerald-500/30 bg-slate-900">
+            <div className="text-2xl font-black text-white">{formatLakhs(counts.totalActivePackets)}</div>
+            <div className="text-xs font-bold text-emerald-300 mt-0.5">
+              Active Pkts · {counts.zonedDistrictCount} Dists
             </div>
           </div>
         </div>
 
-        {/* Simple 3-Tab Switcher */}
+        {/* 4-Tab Switcher */}
         <div className="flex flex-wrap gap-2 border-b border-white/10 pb-3 text-xs">
           <button
+            onClick={() => setSubTab('overview')}
+            className={`px-3.5 py-2 rounded-xl font-bold flex items-center gap-1.5 cursor-pointer transition ${
+              subTab === 'overview' ? 'bg-emerald-500 text-slate-950' : 'bg-white/5 text-slate-300 hover:bg-white/10'
+            }`}
+          >
+            <BarChart3 className="w-3.5 h-3.5" />
+            1. Executive Dashboard
+          </button>
+          <button
             onClick={() => setSubTab('distributors')}
-            className={`px-4 py-2 rounded-xl font-bold cursor-pointer transition ${
+            className={`px-3.5 py-2 rounded-xl font-bold cursor-pointer transition ${
               subTab === 'distributors' ? 'bg-emerald-500 text-slate-950' : 'bg-white/5 text-slate-300 hover:bg-white/10'
             }`}
           >
-            1. Distributors & Renewals ({computedZones.length})
+            2. Distributors & Zones CRUD ({computedZones.length})
           </button>
           <button
             onClick={() => setSubTab('zones_team')}
-            className={`px-4 py-2 rounded-xl font-bold cursor-pointer transition ${
+            className={`px-3.5 py-2 rounded-xl font-bold cursor-pointer transition ${
               subTab === 'zones_team' ? 'bg-emerald-500 text-slate-950' : 'bg-white/5 text-slate-300 hover:bg-white/10'
             }`}
           >
-            2. Create Zones & Assign Telecallers
+            3. Territory Planner & Telecallers
           </button>
           {isSuper && (
             <button
               onClick={() => setSubTab('admin')}
-              className={`px-4 py-2 rounded-xl font-bold cursor-pointer transition ${
+              className={`px-3.5 py-2 rounded-xl font-bold cursor-pointer transition ${
                 subTab === 'admin' ? 'bg-emerald-500 text-slate-950' : 'bg-white/5 text-slate-300 hover:bg-white/10'
               }`}
             >
-              3. Super Admin: Devices, Team & Google Sheet
+              4. Team, Devices & Google Sheet
             </button>
           )}
         </div>
 
-        {/* ================= TAB 1: DISTRIBUTORS & RENEWALS ================= */}
+        {/* ================= TAB 1: EXECUTIVE DASHBOARD OVERVIEW ================= */}
+        {subTab === 'overview' && (
+          <div className="space-y-5 text-xs">
+            {/* District-Wise Operations Table */}
+            <div className="p-4 sm:p-5 rounded-2xl bg-slate-900/80 border border-white/10 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm sm:text-base font-extrabold text-white">
+                    Active Zoned Districts ({districtOverviewRows.length} Districts · {computedZones.length} Zones)
+                  </h2>
+                  <p className="text-slate-400">
+                    Click any District to inspect on 3D Map, open Zone Studio, or generate Mysuru-Style Poster PNG.
+                  </p>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto thin-scroll">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-white/10 text-[11px] text-slate-400 uppercase">
+                      <th className="py-2 pr-3">District</th>
+                      <th className="py-2 px-2">Zones</th>
+                      <th className="py-2 px-2">G / O / R / Open</th>
+                      <th className="py-2 px-2">Active Packets</th>
+                      <th className="py-2 px-2">Telecaller</th>
+                      <th className="py-2 pl-2 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {districtOverviewRows.map((row) => (
+                      <tr key={row.district.id} className="hover:bg-white/5">
+                        <td className="py-2.5 pr-3">
+                          <div className="font-bold text-white">{row.district.name}</div>
+                          <div className="text-[10.5px] text-slate-400">
+                            {row.district.stateName} · {formatLakhs(row.district.population)} · {formatIN(row.district.areaKm2)} km²
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-2 font-bold text-white">{row.zones.length}</td>
+                        <td className="py-2.5 px-2 font-mono font-bold">
+                          <span className="text-emerald-400">{row.green}</span> /{' '}
+                          <span className="text-amber-400">{row.orange}</span> /{' '}
+                          <span className="text-red-400">{row.red}</span> /{' '}
+                          <span className="text-sky-400">{row.available}</span>
+                        </td>
+                        <td className="py-2.5 px-2 font-bold text-emerald-300">
+                          {formatIN(row.packets)} pkts
+                        </td>
+                        <td className="py-2.5 px-2 text-slate-200">{row.managedBy}</td>
+                        <td className="py-2.5 pl-2 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            {onJumpToDistrictOnMap && (
+                              <button
+                                type="button"
+                                onClick={() => onJumpToDistrictOnMap(row.district)}
+                                className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold cursor-pointer"
+                              >
+                                Map
+                              </button>
+                            )}
+                            {canEdit && onOpenZoneStudio && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenZoneStudio(row.district)}
+                                className="px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/35 text-sky-200 font-bold cursor-pointer"
+                              >
+                                Studio
+                              </button>
+                            )}
+                            {onOpenPoster && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenPoster(row.district)}
+                                className="px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950 font-extrabold cursor-pointer"
+                              >
+                                Poster
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Telecaller Workload & Urgent Red Renewals side-by-side */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="p-4 rounded-2xl bg-slate-900/80 border border-white/10 space-y-3">
+                <h3 className="text-sm font-bold text-white">Telecaller Territory Performance</h3>
+                <div className="space-y-2">
+                  {telecallers.map((t) => {
+                    const tcDists = assignments.filter((a) => a.telecallerId === t.id);
+                    const tcZones = computedZones.filter(
+                      (c) => c.zone.managedBy.toLowerCase() === t.name.toLowerCase()
+                    );
+                    const tcRed = tcZones.filter((c) => c.status === 'red').length;
+                    const tcActivePkts = tcZones.reduce((s, c) => s + (c.zone.activeOrder?.packets || 0), 0);
+                    return (
+                      <div key={t.id} className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-white text-sm">{t.name}</span>
+                          <span className="font-bold text-emerald-300">{formatIN(tcActivePkts)} pkts</span>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300">
+                          <span>
+                            {tcDists.length} Districts · {tcZones.length} Zones ·{' '}
+                            <b className="text-red-400">{tcRed} Red Alert</b>
+                          </span>
+                          <span className="text-slate-400 truncate max-w-[240px]">
+                            {tcDists.map((d) => d.districtName).join(', ') || 'No district assigned'}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-slate-900/80 border border-red-500/25 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-red-300 flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4" /> Urgent Renewal Follow-Ups ({counts.red + counts.orange})
+                  </h3>
+                  <span className="text-[11px] text-slate-400">{counts.urgent7} expiring in ≤7d</span>
+                </div>
+                <div className="space-y-2 max-h-72 overflow-y-auto thin-scroll">
+                  {computedZones
+                    .filter((c) => c.status === 'red' || c.status === 'orange')
+                    .sort((a, b) => a.daysLeft - b.daysLeft)
+                    .map((cz) => (
+                      <div key={cz.zone.id} className="p-2.5 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold ${STATUS_COLORS[cz.status].badgeClass}`}>
+                              {cz.daysLeft}d left
+                            </span>
+                            <span className="font-bold text-white truncate">{cz.zone.distributor?.firmName}</span>
+                          </div>
+                          <div className="text-[10.5px] text-slate-400 truncate">
+                            {cz.zone.name} ({cz.zone.districtName}) · By {cz.zone.managedBy}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <a
+                            href={buildWhatsAppRenewalUrl(cz.zone, cz.daysLeft)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="px-2 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 font-bold"
+                          >
+                            WhatsApp
+                          </a>
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenDistributorModal(cz, 'reorder')}
+                              className="px-2 py-1 rounded-lg bg-emerald-500 text-slate-950 font-extrabold cursor-pointer"
+                            >
+                              Renew
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ================= TAB 2: DISTRIBUTORS & ZONES FULL CRUD ================= */}
         {subTab === 'distributors' && (
           <div className="space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
@@ -302,7 +579,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <input
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search Pincode (e.g. 423203), City, Zone ID, Distributor, Owner, or Phone..."
+                  placeholder="Search Pincode (423203), City (Malegaon), Zone ID, Distributor, Owner, Phone..."
                   className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-900 border border-white/15 text-white"
                 />
               </div>
@@ -318,7 +595,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </select>
             </div>
 
-            {/* Telecaller Instant Spoken Script Box when Searching a City / Pincode */}
             {query.trim().length > 0 && filteredZones.length > 0 && (
               <div className="p-3.5 rounded-2xl bg-emerald-950/60 border border-emerald-400/40 space-y-1.5 text-xs">
                 <div className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-300">
@@ -334,17 +610,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <b className={STATUS_COLORS[match.status].textClass}>
                       {match.zone.distributor
                         ? `${match.zone.distributor.firmName} (${match.daysLeft}d left)`
-                        : 'AVAILABLE (Open for Distributorship)'}
+                        : 'AVAILABLE (Open)'}
                     </b>
                   </div>
                 ))}
               </div>
             )}
 
-            {/* Clean Scannable List (Works identically & smoothly on Mobile + Desktop) */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {filteredZones.map((cz) => {
                 const m = STATUS_COLORS[cz.status];
+                const isEditingRules = rulesZoneId === cz.zone.id;
                 return (
                   <div key={cz.zone.id} className="p-4 rounded-2xl border border-white/10 bg-slate-900/75 space-y-3 text-xs">
                     <div className="flex items-start justify-between gap-2">
@@ -356,18 +632,54 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                               {cz.zone.distributor ? `${cz.daysLeft}d left` : 'AVAILABLE'}
                             </span>
                           </div>
-                          {canEdit && onRenameZone && (
-                            <button
-                              type="button"
-                              title="Rename Zone"
-                              onClick={() => {
-                                setEditingZoneId(cz.zone.id);
-                                setDraftZoneName(cz.zone.name);
-                              }}
-                              className="p-1 rounded-lg hover:bg-white/10 text-slate-400 hover:text-emerald-300 cursor-pointer"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
+                          {canEdit && (
+                            <div className="flex items-center gap-1">
+                              {onRenameZone && (
+                                <button
+                                  type="button"
+                                  title="Rename Zone"
+                                  onClick={() => {
+                                    setEditingZoneId(cz.zone.id);
+                                    setDraftZoneName(cz.zone.name);
+                                  }}
+                                  className="p-1 rounded-lg hover:bg-white/10 text-slate-400 hover:text-emerald-300 cursor-pointer"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {onUpdateZoneConfig && (
+                                <button
+                                  type="button"
+                                  title="Edit Zone Rules (MOQ, Days, Alert, Telecaller)"
+                                  onClick={() => {
+                                    if (isEditingRules) {
+                                      setRulesZoneId(null);
+                                    } else {
+                                      setRulesZoneId(cz.zone.id);
+                                      setDraftRules({
+                                        targetPackets: cz.zone.targetPackets,
+                                        defaultValidityDays: cz.zone.defaultValidityDays,
+                                        alertDaysThreshold: cz.zone.alertDaysThreshold,
+                                        managedBy: cz.zone.managedBy,
+                                      });
+                                    }
+                                  }}
+                                  className={`p-1 rounded-lg cursor-pointer ${isEditingRules ? 'bg-sky-500 text-slate-950' : 'hover:bg-white/10 text-slate-400 hover:text-sky-300'}`}
+                                >
+                                  <Sliders className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {!cz.zone.distributor && onDeleteZoneById && (
+                                <button
+                                  type="button"
+                                  title="Delete Vacant Zone"
+                                  onClick={() => onDeleteZoneById(cz.zone.id, cz.zone.districtId)}
+                                  className="p-1 rounded-lg hover:bg-red-500/20 text-red-400 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
                           )}
                         </div>
 
@@ -377,7 +689,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                               value={draftZoneName}
                               onChange={(e) => setDraftZoneName(e.target.value)}
                               className="flex-1 min-w-0 rounded-lg bg-slate-950 border border-emerald-400/50 px-2.5 py-1.5 text-xs text-white font-bold"
-                              placeholder="Enter Zone Name"
                             />
                             <button
                               type="button"
@@ -407,10 +718,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           {cz.zone.districtName}, {cz.zone.stateName} · {formatLakhs(cz.zone.population)} · {formatIN(cz.zone.areaKm2)} km² · By <b className="text-slate-200">{cz.zone.managedBy}</b>
                         </div>
 
-                        {/* Clear Pill List of EVERY City & Pincode in this Zone */}
                         <div className="flex flex-wrap gap-1 mt-2">
-                          <span className="text-[10px] font-bold text-emerald-300 uppercase tracking-wide self-center mr-1">
-                            Zone Cities ({cz.zone.cities.length}):
+                          <span className="text-[10px] font-bold text-emerald-300 uppercase self-center mr-1">
+                            Cities ({cz.zone.cities.length}):
                           </span>
                           {cz.zone.cities.map((ct) => (
                             <span
@@ -424,6 +734,68 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       </div>
                     </div>
 
+                    {/* Inline Zone Rules Editor */}
+                    {isEditingRules && onUpdateZoneConfig && (
+                      <div className="p-3 rounded-xl bg-slate-950 border border-sky-400/40 space-y-2">
+                        <div className="text-[11px] font-bold text-sky-300">Edit Zone Commercial Rules & Telecaller</div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                          <div>
+                            <label className="block text-[10px] text-slate-400">MOQ (Pkts)</label>
+                            <input
+                              type="number"
+                              value={draftRules.targetPackets}
+                              onChange={(e) => setDraftRules((r) => ({ ...r, targetPackets: Number(e.target.value) }))}
+                              className="w-full rounded-lg bg-slate-900 border border-white/15 px-2 py-1 text-white font-bold"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-slate-400">Cycle Days</label>
+                            <input
+                              type="number"
+                              value={draftRules.defaultValidityDays}
+                              onChange={(e) => setDraftRules((r) => ({ ...r, defaultValidityDays: Number(e.target.value) }))}
+                              className="w-full rounded-lg bg-slate-900 border border-white/15 px-2 py-1 text-white font-bold"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-slate-400">Red Alert ≤d</label>
+                            <input
+                              type="number"
+                              value={draftRules.alertDaysThreshold}
+                              onChange={(e) => setDraftRules((r) => ({ ...r, alertDaysThreshold: Number(e.target.value) }))}
+                              className="w-full rounded-lg bg-slate-900 border border-white/15 px-2 py-1 text-white font-bold"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-slate-400">Telecaller</label>
+                            <select
+                              value={draftRules.managedBy}
+                              onChange={(e) => setDraftRules((r) => ({ ...r, managedBy: e.target.value }))}
+                              className="w-full rounded-lg bg-slate-900 border border-white/15 px-2 py-1 text-white"
+                            >
+                              {telecallers.map((t) => (
+                                <option key={t.id} value={t.name}>{t.name}</option>
+                              ))}
+                              <option value="Unassigned">Unassigned</option>
+                            </select>
+                          </div>
+                        </div>
+                        <div className="flex justify-end gap-1.5">
+                          <button type="button" onClick={() => setRulesZoneId(null)} className="px-2.5 py-1 rounded-lg bg-white/10 text-slate-300 cursor-pointer">Cancel</button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onUpdateZoneConfig(cz.zone.id, draftRules);
+                              setRulesZoneId(null);
+                            }}
+                            className="px-3 py-1 rounded-lg bg-sky-400 text-slate-950 font-extrabold cursor-pointer"
+                          >
+                            Update Zone
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
                     {cz.zone.activeOrder ? (
                       <div className="space-y-1">
                         <div className="flex justify-between text-[11px] text-slate-300">
@@ -436,7 +808,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       </div>
                     ) : (
                       <div className="text-slate-400 text-[11px]">
-                        Vacant Zone · Target MOQ: <b className="text-white">{formatIN(cz.zone.targetPackets)} pkts</b>
+                        Vacant Zone · Target MOQ: <b className="text-white">{formatIN(cz.zone.targetPackets)} pkts</b> / {cz.zone.defaultValidityDays}d
                       </div>
                     )}
 
@@ -465,11 +837,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       </a>
                       {canEdit && (
                         <>
+                          {cz.zone.distributor && (
+                            <button
+                              onClick={() => onOpenDistributorModal(cz, 'profile')}
+                              title="Edit Distributor Firm, Owner, Phone, GST without logging new order"
+                              className="px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold flex items-center gap-1 cursor-pointer"
+                            >
+                              <Edit3 className="w-3.5 h-3.5 text-sky-300" /> Edit
+                            </button>
+                          )}
                           <button
                             onClick={() => onOpenDistributorModal(cz, cz.zone.distributor ? 'reorder' : 'appoint')}
-                            className="flex-1 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold cursor-pointer"
+                            className="flex-1 py-2 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold cursor-pointer"
                           >
-                            {cz.zone.distributor ? 'Log Repeat Order' : 'Appoint Distributor'}
+                            {cz.zone.distributor ? 'Renew / Reorder' : 'Appoint'}
                           </button>
                           {cz.zone.distributor && (
                             <button
@@ -494,10 +875,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   No existing zone matched <span className="text-amber-300 font-mono">"{query}"</span>
                   {statusFilter !== 'all' ? ` under filter "${STATUS_COLORS[statusFilter].short}"` : ''}.
                 </div>
-                {catalogFallbackHits.length > 0 ? (
+                {catalogFallbackHits.length > 0 && (
                   <div className="space-y-2">
                     <div className="text-[11px] text-emerald-300 font-bold">
-                      Found in All-India Directory (Zones not created yet for this district — tap to open on Map or Create Zones):
+                      Found in All-India Directory (Zones not created yet — tap to open Map or Zone Studio):
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {catalogFallbackHits.map((hit, idx) => (
@@ -518,16 +899,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                                 onClick={() => onJumpToDistrictOnMap(hit.district)}
                                 className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold cursor-pointer"
                               >
-                                Open Map
+                                Map
                               </button>
                             )}
-                            {canEdit && (
+                            {canEdit && onOpenZoneStudio && (
                               <button
                                 type="button"
-                                onClick={() => onAutoSuggestZones(hit.district, 600000)}
-                                className="px-2.5 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-extrabold cursor-pointer"
+                                onClick={() => onOpenZoneStudio(hit.district)}
+                                className="px-2.5 py-1.5 rounded-lg bg-sky-400 text-slate-950 font-extrabold cursor-pointer"
                               >
-                                Create Zones
+                                Zone Studio
                               </button>
                             )}
                           </div>
@@ -535,25 +916,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       ))}
                     </div>
                   </div>
-                ) : (
-                  <div className="text-slate-400">
-                    Tip: Check if a status/state filter is active above, or create zones for that district in Tab 2 first.
-                  </div>
                 )}
               </div>
             )}
           </div>
         )}
 
-        {/* ================= TAB 2: SIMPLE ZONE CREATION & TELECALLER ASSIGNMENT ================= */}
+        {/* ================= TAB 3: TERRITORY PLANNER & TELECALLERS FULL CRUD ================= */}
         {subTab === 'zones_team' && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 text-xs">
-            {/* Step A: Divide District into Zones */}
+            {/* Step A: Hub-Around-City Zone Engineering + Inline Existing Zones List */}
             {canEdit && (
               <div className="p-5 rounded-2xl bg-slate-900/80 border border-white/10 space-y-4">
                 <div>
-                  <h2 className="text-base font-bold text-white">A. Divide Any District into Zones</h2>
-                  <p className="text-slate-400">Pick State & District, choose how many zones you want, and click Create.</p>
+                  <h2 className="text-base font-bold text-white">A. District Zone Planner (Hub-Around-City)</h2>
+                  <p className="text-slate-400">
+                    Keeps main city + surrounding towns intact in 1 Zone (never cuts a city).
+                  </p>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -599,13 +978,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                 {selectedBuilderDist && (
                   <div className="p-4 rounded-xl bg-white/5 border border-white/10 space-y-3">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-slate-300">
-                        Population: <b className="text-white">{formatIN(selectedBuilderDist.population)}</b>
+                        Pop: <b className="text-white">{formatIN(selectedBuilderDist.population)}</b> ·{' '}
+                        <b className="text-white">{formatIN(selectedBuilderDist.areaKm2)} km²</b>
                       </span>
-                      <span className="text-emerald-400 font-bold">
-                        ~{formatLakhs(Math.round(selectedBuilderDist.population / Math.max(1, zoneCount)))} / zone
-                      </span>
+                      {selectedBuilderAudit && (
+                        <span className="text-emerald-400 font-bold">
+                          Coverage: {selectedBuilderAudit.coveredCitiesCount}/{selectedBuilderAudit.totalCatalogCities} Cities ({selectedBuilderAudit.coveragePct}%)
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex items-center justify-between gap-3">
@@ -632,39 +1014,87 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       </div>
 
                       <button
-                        onClick={() => {
-                          onAutoSuggestZones(selectedBuilderDist, 600000, zoneCount);
-                          setSubTab('distributors');
-                        }}
+                        onClick={() => onAutoSuggestZones(selectedBuilderDist, 600000, zoneCount)}
                         className="flex-1 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm cursor-pointer"
                       >
-                        Create {zoneCount} Zones
+                        {selectedBuilderDistZones.length > 0 ? `Regroup (${zoneCount}Z)` : `Create ${zoneCount} Zones`}
                       </button>
                     </div>
-                    {onOpenZoneStudio && (
-                      <button
-                        type="button"
-                        onClick={() => onOpenZoneStudio(selectedBuilderDist)}
-                        className="w-full py-2.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 font-extrabold flex items-center justify-center gap-2 cursor-pointer"
-                      >
-                        Open Production Zone Studio (Live Map + MOQ + Merge + Missing Cities)
-                      </button>
+
+                    <div className="flex flex-wrap gap-2">
+                      {onOpenZoneStudio && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenZoneStudio(selectedBuilderDist)}
+                          className="flex-1 py-2.5 px-3 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <Sparkles className="w-4 h-4" /> Open Production Zone Studio
+                        </button>
+                      )}
+                      {onOpenPoster && selectedBuilderDistZones.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenPoster(selectedBuilderDist)}
+                          className="px-3 py-2.5 rounded-xl bg-amber-400 text-slate-950 font-extrabold cursor-pointer"
+                        >
+                          Poster PNG
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Current Zones of Selected District with Direct Delete / Area Sheet */}
+                    {selectedBuilderDistZones.length > 0 && (
+                      <div className="space-y-1.5 pt-2 border-t border-white/10 max-h-56 overflow-y-auto thin-scroll">
+                        {selectedBuilderDistZones.map((cz) => (
+                          <div key={cz.zone.id} className="p-2 rounded-lg bg-slate-950 border border-white/10 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="font-bold text-white truncate">
+                                <span className="font-mono text-emerald-400 mr-1.5">{cz.zone.id}</span>
+                                {cz.zone.name}
+                              </div>
+                              <div className="text-[10.5px] text-slate-400 truncate">
+                                {formatLakhs(cz.zone.population)} · {cz.zone.areaKm2} km² · {cz.zone.cities.map((c) => c.name).join(', ')}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {onOpenZoneTerritory && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenZoneTerritory(cz)}
+                                  className="px-2 py-1 rounded bg-white/10 hover:bg-white/20 text-sky-200 font-bold cursor-pointer"
+                                >
+                                  Area
+                                </button>
+                              )}
+                              {!cz.zone.distributor && onDeleteZoneById && (
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteZoneById(cz.zone.id, cz.zone.districtId)}
+                                  className="p-1 rounded bg-red-500/20 text-red-400 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     )}
                   </div>
                 )}
               </div>
             )}
 
-            {/* Step B: Assign Districts to Telecaller */}
+            {/* Step B: Assign & Unassign Districts to Telecaller */}
             <div className="p-5 rounded-2xl bg-slate-900/80 border border-white/10 space-y-4">
               <div>
-                <h2 className="text-base font-bold text-white">B. Assign Districts to Telecaller</h2>
-                <p className="text-slate-400">Pick a Telecaller and check 10–20+ Districts they will manage.</p>
+                <h2 className="text-base font-bold text-white">B. Telecaller Territory Assignments</h2>
+                <p className="text-slate-400">Assign 10–20+ Districts per Telecaller or remove assignments anytime.</p>
               </div>
 
               {canEdit && (
                 <>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <select
                       value={assignTcId}
                       onChange={(e) => setAssignTcId(e.target.value)}
@@ -679,6 +1109,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       onChange={(e) => {
                         setAssignStateId(e.target.value);
                         setCheckedDists([]);
+                        setAssignDistQuery('');
                       }}
                       className="rounded-xl bg-slate-950 border border-white/15 px-3 py-2.5 text-white"
                     >
@@ -688,15 +1119,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </select>
                   </div>
 
+                  <input
+                    value={assignDistQuery}
+                    onChange={(e) => setAssignDistQuery(e.target.value)}
+                    placeholder="Filter districts in selected state..."
+                    className="w-full rounded-xl bg-slate-950 border border-white/15 px-3 py-2 text-white"
+                  />
+
                   <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-slate-400">{checkedDists.length} selected in this state</span>
+                    <span className="text-slate-400">{checkedDists.length} selected</span>
                     <div className="flex gap-2">
                       <button
                         type="button"
                         onClick={() => setCheckedDists(assignStateDists.map((d) => d.id))}
                         className="text-emerald-400 font-bold hover:underline cursor-pointer"
                       >
-                        Select All
+                        Select All ({assignStateDists.length})
                       </button>
                       <button
                         type="button"
@@ -708,7 +1146,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-56 overflow-y-auto thin-scroll p-2 rounded-xl bg-slate-950 border border-white/10">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-48 overflow-y-auto thin-scroll p-2 rounded-xl bg-slate-950 border border-white/10">
                     {assignStateDists.map((d) => {
                       const checked = checkedDists.includes(d.id);
                       const owner = assignments.find((a) => a.districtId === d.id)?.telecallerName || 'Open';
@@ -743,20 +1181,41 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     }}
                     className="w-full py-2.5 rounded-xl bg-emerald-500 disabled:opacity-40 text-slate-950 font-extrabold cursor-pointer"
                   >
-                    Assign {checkedDists.length} Districts
+                    Assign {checkedDists.length} Districts to {telecallers.find((t) => t.id === assignTcId)?.name}
                   </button>
                 </>
               )}
 
-              {/* Compact Telecaller Summary */}
-              <div className="space-y-1.5 pt-2 border-t border-white/10">
+              {/* Telecaller Assigned District Chips with Unassign (×) */}
+              <div className="space-y-2 pt-2 border-t border-white/10 max-h-60 overflow-y-auto thin-scroll">
                 {telecallers.map((t) => {
-                  const distCount = assignments.filter((a) => a.telecallerId === t.id).length;
+                  const myAssigns = assignments.filter((a) => a.telecallerId === t.id);
                   const myZones = computedZones.filter((c) => c.zone.managedBy.toLowerCase() === t.name.toLowerCase());
                   return (
-                    <div key={t.id} className="flex items-center justify-between p-2 rounded-xl bg-white/5">
-                      <span className="font-bold text-white">{t.name}</span>
-                      <span className="text-slate-300">{distCount} Districts · {myZones.length} Zones</span>
+                    <div key={t.id} className="p-2.5 rounded-xl bg-white/5 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-white">{t.name}</span>
+                        <span className="text-slate-300">{myAssigns.length} Districts · {myZones.length} Zones</span>
+                      </div>
+                      {myAssigns.length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {myAssigns.map((a) => (
+                            <span key={a.districtId} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-950 border border-white/15 text-[10.5px] text-slate-200">
+                              {a.districtName}
+                              {canEdit && onUnassignDistrict && (
+                                <button
+                                  type="button"
+                                  title={`Unassign ${a.districtName}`}
+                                  onClick={() => onUnassignDistrict(a.districtId)}
+                                  className="text-slate-400 hover:text-red-400 cursor-pointer"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              )}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -765,51 +1224,110 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         )}
 
-        {/* ================= TAB 3: SUPER ADMIN (DEVICES, TEAM & GOOGLE SHEET) ================= */}
+        {/* ================= TAB 4: SUPER ADMIN (TEAM CRUD, DEVICES & GOOGLE SHEET) ================= */}
         {subTab === 'admin' && isSuper && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 text-xs">
-            <div className="p-5 rounded-2xl bg-slate-900/80 border border-white/10 space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-bold text-white flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-emerald-400" /> Approved & Pending Devices
-                </h2>
-                <span className="font-mono text-[11px] text-emerald-400">Yours: {currentDeviceId}</span>
-              </div>
-              <div className="space-y-2 max-h-72 overflow-y-auto thin-scroll">
-                {devices.map((dev) => (
-                  <div key={`${dev.deviceId}_${dev.userId}`} className="p-3 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="font-bold text-white truncate">
-                        {dev.userName} <span className="text-emerald-400 uppercase text-[10px]">({dev.role})</span>
-                      </div>
-                      <div className="font-mono text-slate-300">{dev.deviceId}</div>
-                      <div className="text-[11px] text-slate-400">{dev.deviceLabel}</div>
-                    </div>
-                    <div className="shrink-0">
-                      {dev.status !== 'approved' ? (
-                        <button
-                          onClick={() => onApproveDevice(dev.deviceId)}
-                          className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-bold flex items-center gap-1 cursor-pointer"
-                        >
-                          <Check className="w-3.5 h-3.5" /> Approve
-                        </button>
-                      ) : dev.deviceId !== currentDeviceId ? (
-                        <button
-                          onClick={() => onRevokeDevice(dev.deviceId)}
-                          className="px-3 py-1.5 rounded-lg bg-red-500/20 text-red-300 border border-red-500/40 font-bold flex items-center gap-1 cursor-pointer"
-                        >
-                          <ShieldOff className="w-3.5 h-3.5" /> Revoke
-                        </button>
-                      ) : (
-                        <span className="px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 font-bold">This Device</span>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
+            {/* Left: Team Accounts Full CRUD */}
             <div className="space-y-5">
+              <div className="p-5 rounded-2xl bg-slate-900/80 border border-white/10 space-y-3">
+                <h2 className="text-sm font-bold text-white flex items-center gap-2">
+                  <Users className="w-4 h-4 text-emerald-400" /> Team Accounts ({users.length})
+                </h2>
+                <div className="space-y-2 max-h-64 overflow-y-auto thin-scroll">
+                  {users.map((u) => {
+                    const isEditing = editingUserId === u.id && draftUser;
+                    return (
+                      <div key={u.id} className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2">
+                        {isEditing ? (
+                          <div className="space-y-2">
+                            <div className="grid grid-cols-2 gap-2">
+                              <input
+                                value={draftUser.name}
+                                onChange={(e) => setDraftUser({ ...draftUser, name: e.target.value })}
+                                placeholder="Full Name"
+                                className="rounded-lg bg-slate-950 border border-white/15 px-2.5 py-1.5 text-white"
+                              />
+                              <input
+                                value={draftUser.phone || ''}
+                                onChange={(e) => setDraftUser({ ...draftUser, phone: e.target.value })}
+                                placeholder="Phone"
+                                className="rounded-lg bg-slate-950 border border-white/15 px-2.5 py-1.5 text-white"
+                              />
+                              <input
+                                value={draftUser.password || ''}
+                                onChange={(e) => setDraftUser({ ...draftUser, password: e.target.value })}
+                                placeholder="New Password (optional)"
+                                className="rounded-lg bg-slate-950 border border-white/15 px-2.5 py-1.5 text-white"
+                              />
+                              <select
+                                value={draftUser.role}
+                                onChange={(e) => setDraftUser({ ...draftUser, role: e.target.value as UserRole })}
+                                disabled={u.role === 'super_admin'}
+                                className="rounded-lg bg-slate-950 border border-white/15 px-2.5 py-1.5 text-white"
+                              >
+                                <option value="telecaller">Telecaller</option>
+                                <option value="admin">Admin</option>
+                                {u.role === 'super_admin' && <option value="super_admin">Super Admin</option>}
+                              </select>
+                            </div>
+                            <div className="flex items-center justify-between">
+                              <label className="flex items-center gap-1.5 text-slate-300 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={draftUser.active}
+                                  onChange={(e) => setDraftUser({ ...draftUser, active: e.target.checked })}
+                                  className="accent-emerald-500"
+                                />
+                                Active Account
+                              </label>
+                              <div className="flex gap-1.5">
+                                <button type="button" onClick={() => setEditingUserId(null)} className="px-2.5 py-1 rounded-lg bg-white/10 text-slate-300 cursor-pointer">Cancel</button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (onUpdateUser) onUpdateUser(draftUser);
+                                    setEditingUserId(null);
+                                  }}
+                                  className="px-3 py-1 rounded-lg bg-emerald-500 text-slate-950 font-extrabold cursor-pointer"
+                                >
+                                  Save User
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="font-bold text-white flex items-center gap-1.5">
+                                <span>{u.name}</span>
+                                <span className={`px-1.5 py-0.5 rounded text-[9.5px] uppercase font-bold ${u.active ? 'bg-emerald-500/20 text-emerald-300' : 'bg-red-500/20 text-red-300'}`}>
+                                  {u.active ? u.role.replace('_', ' ') : 'DISABLED'}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-slate-400">
+                                @{u.username} · {u.phone}
+                              </div>
+                            </div>
+                            {onUpdateUser && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingUserId(u.id);
+                                  setDraftUser({ ...u });
+                                }}
+                                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="p-5 rounded-2xl bg-slate-900/80 border border-white/10 space-y-3">
                 <h2 className="text-sm font-bold text-white flex items-center gap-2">
                   <UserPlus className="w-4 h-4 text-emerald-400" /> Add Admin or Telecaller
@@ -842,10 +1360,54 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <Users className="w-4 h-4" /> Create Team Account
                 </button>
               </div>
+            </div>
+
+            {/* Right: Devices & Google Sheets Sync */}
+            <div className="space-y-5">
+              <div className="p-5 rounded-2xl bg-slate-900/80 border border-white/10 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-bold text-white flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-emerald-400" /> Approved & Pending Devices
+                  </h2>
+                  <span className="font-mono text-[11px] text-emerald-400">Yours: {currentDeviceId}</span>
+                </div>
+                <div className="space-y-2 max-h-72 overflow-y-auto thin-scroll">
+                  {devices.map((dev) => (
+                    <div key={`${dev.deviceId}_${dev.userId}`} className="p-3 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-bold text-white truncate">
+                          {dev.userName} <span className="text-emerald-400 uppercase text-[10px]">({dev.role})</span>
+                        </div>
+                        <div className="font-mono text-slate-300">{dev.deviceId}</div>
+                        <div className="text-[11px] text-slate-400">{dev.deviceLabel}</div>
+                      </div>
+                      <div className="shrink-0">
+                        {dev.status !== 'approved' ? (
+                          <button
+                            onClick={() => onApproveDevice(dev.deviceId)}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-bold flex items-center gap-1 cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5" /> Approve
+                          </button>
+                        ) : dev.deviceId !== currentDeviceId ? (
+                          <button
+                            onClick={() => onRevokeDevice(dev.deviceId)}
+                            className="px-3 py-1.5 rounded-lg bg-red-500/20 text-red-300 border border-red-500/40 font-bold flex items-center gap-1 cursor-pointer"
+                          >
+                            <ShieldOff className="w-3.5 h-3.5" /> Revoke
+                          </button>
+                        ) : (
+                          <span className="px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 font-bold">This Device</span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
 
               <div className="p-5 rounded-2xl bg-slate-900/80 border border-white/10 space-y-3">
                 <h2 className="text-sm font-bold text-white flex items-center gap-2">
-                  <Database className="w-4 h-4 text-emerald-400" /> Google Sheets Sync
+                  <Database className="w-4 h-4 text-emerald-400" /> Google Sheets Backend Sync
                 </h2>
                 <input
                   value={apiUrl}

@@ -264,10 +264,35 @@ function doPost(e) {
       return jsonResponse({ ok: true });
     }
 
+    if (action === 'updateDistributorProfile') {
+      if (payload.distributor) {
+        upsertRow(SHEETS.DISTRIBUTORS, 'zoneId', payload.zoneId, {
+          ...payload.distributor,
+          zoneId: payload.zoneId,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+      if (payload.zone) {
+        upsertRow(SHEETS.ZONES, 'id', payload.zone.id, {
+          ...payload.zone,
+          cityIdsJson: JSON.stringify(payload.zone.cityIds || []),
+          citiesJson: JSON.stringify(payload.zone.cities || []),
+          polygonJson: JSON.stringify(payload.zone.polygon || []),
+          centerJson: JSON.stringify(payload.zone.center || []),
+        });
+      }
+      return jsonResponse({ ok: true });
+    }
+
     if (action === 'assignDistricts') {
       (payload.assignments || []).forEach((a) => {
         upsertRow(SHEETS.ASSIGNMENTS, 'districtId', a.districtId, a);
       });
+      return jsonResponse({ ok: true });
+    }
+
+    if (action === 'unassignDistrict') {
+      deleteRowByKey(SHEETS.ASSIGNMENTS, 'districtId', payload.districtId);
       return jsonResponse({ ok: true });
     }
 

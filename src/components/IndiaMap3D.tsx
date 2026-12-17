@@ -17,6 +17,7 @@ import {
   computePolygonCentroid,
   formatIN,
   formatLakhs,
+  isCityDuplicateOrCovered,
   partitionPolygonVoronoi,
   STATUS_COLORS,
 } from '../utils/zoneLogic';
@@ -698,22 +699,21 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
 
         const cityZoneMap = new Map<string, ZoneComputed[]>();
         const allCitiesMap = new Map<string, CityGeo>();
-        const splitParents = new Set<string>();
+        const zonedCitiesList: CityGeo[] = [];
         distZones.forEach((cz) => {
           cz.zone.cities.forEach((c) => {
-            if (c.id.includes('-S')) splitParents.add(c.id.replace(/-S\d+$/, ''));
-          });
-        });
-        selectedDistrict.cities.forEach((c) => {
-          if (!splitParents.has(c.id)) allCitiesMap.set(c.id, c);
-        });
-        distZones.forEach((cz) => {
-          cz.zone.cities.forEach((c) => {
+            zonedCitiesList.push(c);
             if (!allCitiesMap.has(c.id)) allCitiesMap.set(c.id, c);
             const list = cityZoneMap.get(c.id) || [];
             list.push(cz);
             cityZoneMap.set(c.id, list);
           });
+        });
+        selectedDistrict.cities.forEach((c) => {
+          // Never add a duplicate catalog city if a Zone already covers that City (by name/pincode/coords)!
+          if (!isCityDuplicateOrCovered(c, zonedCitiesList)) {
+            allCitiesMap.set(c.id, c);
+          }
         });
         const allDistrictCities = Array.from(allCitiesMap.values());
         const cityPolygons = partitionPolygonVoronoi(

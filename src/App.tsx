@@ -62,7 +62,6 @@ import {
   preserveDistributorsOnRegroup,
   rebalanceDistrictZonePolygons,
   recalcZoneTotals,
-  splitCityIntoZones,
   STATUS_COLORS,
 } from './utils/zoneLogic';
 
@@ -106,11 +105,13 @@ export function App() {
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [cityBuilderMode, setCityBuilderMode] = useState(false);
   const [selectedBuilderCityIds, setSelectedBuilderCityIds] = useState<string[]>([]);
-  const [splitParts, setSplitParts] = useState(2);
   const [toast, setToast] = useState<string | null>(null);
 
   // Modals
-  const [distModalState, setDistModalState] = useState<{ zone: ZoneComputed; mode: 'appoint' | 'reorder' } | null>(null);
+  const [distModalState, setDistModalState] = useState<{
+    zone: ZoneComputed;
+    mode: 'appoint' | 'reorder' | 'profile';
+  } | null>(null);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [posterDistrict, setPosterDistrict] = useState<DistrictRecord | null>(null);
   const [territoryZone, setTerritoryZone] = useState<ZoneComputed | null>(null);
@@ -575,16 +576,75 @@ export function App() {
     }
   };
 
-  const handleSplitCity = async (city: CityGeo, parts: number) => {
-    if (!currentUser || currentUser.role === 'telecaller' || !selectedDistrict) return;
-    const existing = db.zones.filter((z) => z.districtId === selectedDistrict.id);
-    const owner = db.assignments.find((a) => a.districtId === selectedDistrict.id)?.telecallerName || 'Unassigned';
-    const districtRing = await fetchDistrictRing(selectedDistrict);
-    const newParts = splitCityIntoZones(selectedDistrict, city, parts, existing, owner, districtRing);
-    const untouched = db.zones.filter((z) => z.districtId === selectedDistrict.id && !z.cityIds.includes(city.id));
-    const rebalanced = rebalanceDistrictZonePolygons([...untouched, ...newParts], selectedDistrict, districtRing);
+  const handleUpdateZoneConfig = async (
+    targetZoneId: string,
+    patch: { name?: string; targetPackets?: number; defaultValidityDays?: number; alertDaysThreshold?: number; managedBy?: string }
+  ) => {
+    if (!currentUser || currentUser.role === 'telecaller') return;
+    const existing = db.zones.find((z) => z.id === targetZoneId);
+    if (!existing) return;
+    const updatedZone: ZoneRecord = {
+      ...existing,
+      name: patch.name !== undefined && patch.name.trim() ? patch.name.trim() : existing.name,
+      targetPackets: patch.targetPackets ?? existing.targetPackets,
+      defaultValidityDays: patch.defaultValidityDays ?? existing.defaultValidityDays,
+      alertDaysThreshold: patch.alertDaysThreshold ?? existing.alertDaysThreshold,
+      managedBy: patch.managedBy ?? existing.managedBy,
+    };
+    updateDb((prev) => ({
+      ...prev,
+      zones: prev.zones.map((z) => (z.id === targetZoneId ? updatedZone : z)),
+    }));
+    await pushToGoogleSheets('saveZone', currentUser.role, deviceId, updatedZone);
+    showToast(`Updated rules for ${targetZoneId}!`);
+  };
 
-    await handlePublishDistrictZones(selectedDistrict, rebalanced);
+  const handleDeleteZoneById = async (targetZoneId: string) => {
+    if (!currentUser || currentUser.role === 'telecaller') return;
+    const targetZone = db.zones.find((z) => z.id === targetZoneId);
+    if (!targetZone) return;
+    if (targetZone.distributor) {
+      showToast('Remove active distributor before deleting this zone.');
+      return;
+    }
+    const dist = districts.find((d) => d.id === targetZone.districtId) || null;
+    const districtRing = dist ? await fetchDistrictRing(dist) : undefined;
+    const remaining = db.zones.filter((z) => z.districtId === targetZone.districtId && z.id !== targetZoneId);
+    const rebalanced = dist ? rebalanceDistrictZonePolygons(remaining, dist, districtRing) : remaining;
+    updateDb((prev) => ({
+      ...prev,
+      zones: [...prev.zones.filter((z) => z.districtId !== targetZone.districtId), ...rebalanced],
+    }));
+    await pushToGoogleSheets('deleteZone', currentUser.role, deviceId, { zoneId: targetZoneId });
+    if (dist && rebalanced.length > 0) {
+      await syncDistrictZonesToSheets(currentUser.role, deviceId, dist.id, rebalanced);
+    }
+    if (zoneId === targetZoneId) {
+      setZoneId(null);
+      setLevel('district');
+    }
+    showToast(`Deleted vacant zone ${targetZoneId}.`);
+  };
+
+  const handleUnassignDistrict = async (dId: string) => {
+    if (!currentUser || currentUser.role === 'telecaller') return;
+    updateDb((prev) => ({
+      ...prev,
+      assignments: prev.assignments.filter((a) => a.districtId !== dId),
+      zones: prev.zones.map((z) => (z.districtId === dId ? { ...z, managedBy: 'Unassigned' } : z)),
+    }));
+    await pushToGoogleSheets('unassignDistrict', currentUser.role, deviceId, { districtId: dId });
+    showToast(`Unassigned telecaller from district.`);
+  };
+
+  const handleUpdateUser = async (u: UserAccount) => {
+    if (!currentUser || currentUser.role !== 'super_admin') return;
+    updateDb((prev) => ({
+      ...prev,
+      users: prev.users.map((old) => (old.id === u.id ? u : old)),
+    }));
+    await pushToGoogleSheets('saveUser', currentUser.role, deviceId, u);
+    showToast(`Updated account ${u.name}.`);
   };
 
   const handleSaveDistributor = async (form: {
@@ -600,16 +660,45 @@ export function App() {
     endDate: string;
     managedBy: string;
     extendExisting: boolean;
+    profileOnly?: boolean;
   }) => {
     if (!currentUser || currentUser.role === 'telecaller') return;
+    const existingZone = db.zones.find((z) => z.id === form.zoneId);
     const distObj = {
-      id: `DST-${Date.now().toString().slice(-5)}`,
+      id: existingZone?.distributor?.id || `DST-${Date.now().toString().slice(-5)}`,
       firmName: form.firmName,
       ownerName: form.ownerName,
       phone: form.phone,
       city: form.city,
       gstNumber: form.gstNumber,
     };
+
+    if (form.profileOnly && existingZone?.distributor) {
+      updateDb((prev) => ({
+        ...prev,
+        zones: prev.zones.map((z) =>
+          z.id === form.zoneId
+            ? {
+                ...z,
+                managedBy: form.managedBy,
+                distributor: distObj,
+                activeOrder: z.activeOrder
+                  ? { ...z.activeOrder, distributorName: form.firmName, managedBy: form.managedBy }
+                  : null,
+              }
+            : z
+        ),
+      }));
+      setDistModalState(null);
+      await pushToGoogleSheets('updateDistributorProfile', currentUser.role, deviceId, {
+        zoneId: form.zoneId,
+        distributor: distObj,
+        managedBy: form.managedBy,
+      });
+      showToast(`Updated ${form.firmName} profile (order dates preserved).`);
+      return;
+    }
+
     const orderObj = {
       id: `ORD-${Date.now().toString().slice(-5)}`,
       zoneId: form.zoneId,
@@ -827,12 +916,16 @@ export function App() {
           }}
           onOpenZoneTerritory={(z) => setTerritoryZone(z)}
           onOpenZoneStudio={(d) => setStudioDistrict(d)}
+          onOpenPoster={(d) => setPosterDistrict(d)}
           onOpenQuickAdd={() => setQuickAddOpen(true)}
           onOpenDistributorModal={(z, mode) => setDistModalState({ zone: z, mode })}
           onRemoveDistributor={handleRemoveDistributor}
           onAutoSuggestZones={handleAutoSuggestZones}
           onRenameZone={handleRenameZone}
+          onUpdateZoneConfig={handleUpdateZoneConfig}
+          onDeleteZoneById={handleDeleteZoneById}
           onAssignDistricts={handleAssignDistricts}
+          onUnassignDistrict={handleUnassignDistrict}
           onApproveDevice={async (devId) => {
             updateDb((prev) => ({
               ...prev,
@@ -856,6 +949,7 @@ export function App() {
             await pushToGoogleSheets('saveUser', currentUser.role, deviceId, u);
             showToast(`Created user ${u.name} (${u.role}).`);
           }}
+          onUpdateUser={handleUpdateUser}
           onSyncSheets={async (url) => {
             const res = await syncFromGoogleSheets(url);
             if (res.ok) {
@@ -1198,17 +1292,14 @@ export function App() {
                         {primary.zone.distributor ? 'Reorder' : 'Appoint'}
                       </button>
                     )}
-                    <div className="flex items-center gap-1 bg-slate-950 rounded-xl p-0.5 border border-white/15">
-                      <button type="button" onClick={() => setSplitParts((p) => Math.max(2, p - 1))} className="w-6 h-6 rounded-lg bg-white/10 text-white font-bold cursor-pointer">-</button>
-                      <span className="px-1.5 font-bold text-white">{splitParts}Z</span>
-                      <button type="button" onClick={() => setSplitParts((p) => Math.min(10, p + 1))} className="w-6 h-6 rounded-lg bg-white/10 text-white font-bold cursor-pointer">+</button>
-                    </div>
-                    <button
-                      onClick={() => handleSplitCity(selectedCity, splitParts)}
-                      className="px-3 py-1.5 rounded-xl bg-sky-400 text-slate-950 font-extrabold cursor-pointer"
-                    >
-                      Split City
-                    </button>
+                    {selectedDistrict && (
+                      <button
+                        onClick={() => setStudioDistrict(selectedDistrict)}
+                        className="px-3 py-1.5 rounded-xl bg-sky-400 text-slate-950 font-extrabold cursor-pointer"
+                      >
+                        Zone Studio
+                      </button>
+                    )}
                   </>
                 )}
               </div>

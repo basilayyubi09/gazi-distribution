@@ -194,7 +194,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({
 
 interface DistributorModalProps {
   zone: ZoneComputed | null;
-  mode: 'appoint' | 'reorder';
+  mode: 'appoint' | 'reorder' | 'profile';
   telecallers: UserAccount[];
   onClose: () => void;
   onSave: (data: {
@@ -210,6 +210,7 @@ interface DistributorModalProps {
     endDate: string;
     managedBy: string;
     extendExisting: boolean;
+    profileOnly?: boolean;
   }) => void;
 }
 
@@ -223,6 +224,7 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
   if (!zone) return null;
   const today = todayISO();
 
+  const [editTab, setEditTab] = useState<'order' | 'profile'>(mode === 'profile' ? 'profile' : 'order');
   const [firmName, setFirmName] = useState(zone.zone.distributor?.firmName || '');
   const [ownerName, setOwnerName] = useState(zone.zone.distributor?.ownerName || '');
   const [phone, setPhone] = useState(zone.zone.distributor?.phone || '');
@@ -241,7 +243,7 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
   const endDate = addDaysISO(baseDate, validityDays);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -258,21 +260,49 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
             endDate,
             managedBy,
             extendExisting,
+            profileOnly: mode !== 'appoint' && editTab === 'profile',
           });
         }}
         className="w-full max-w-lg hud-glass rounded-2xl p-5 space-y-4 border border-white/15 text-xs"
       >
         <div className="flex items-center justify-between">
           <div>
-            <div className="font-mono text-emerald-400 font-bold">{zone.zone.id}</div>
+            <div className="font-mono text-emerald-400 font-bold">{zone.zone.id} · {zone.zone.name}</div>
             <h3 className="text-base font-bold text-white">
-              {mode === 'appoint' ? 'Appoint New Distributor' : 'Log Repeat Order / Update Distributor'}
+              {mode === 'appoint'
+                ? 'Appoint New Distributor'
+                : editTab === 'profile'
+                  ? 'Edit Distributor Profile'
+                  : 'Log Repeat Order / Renewal'}
             </h3>
           </div>
-          <button type="button" onClick={onClose} className="p-2 rounded-xl hover:bg-white/10 text-slate-300">
+          <button type="button" onClick={onClose} className="p-2 rounded-xl hover:bg-white/10 text-slate-300 cursor-pointer">
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {mode !== 'appoint' && zone.zone.distributor && (
+          <div className="flex gap-1.5 bg-slate-950 p-1 rounded-xl border border-white/10">
+            <button
+              type="button"
+              onClick={() => setEditTab('order')}
+              className={`flex-1 py-1.5 rounded-lg font-bold cursor-pointer ${
+                editTab === 'order' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300'
+              }`}
+            >
+              Log New / Repeat Order
+            </button>
+            <button
+              type="button"
+              onClick={() => setEditTab('profile')}
+              className={`flex-1 py-1.5 rounded-lg font-bold cursor-pointer ${
+                editTab === 'profile' ? 'bg-sky-400 text-slate-950' : 'text-slate-300'
+              }`}
+            >
+              Edit Profile Only (Keep Dates)
+            </button>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
@@ -291,14 +321,18 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
             <label className="block text-slate-300 mb-1">City</label>
             <input value={city} onChange={(e) => setCity(e.target.value)} className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white" />
           </div>
-          <div>
-            <label className="block text-slate-300 mb-1">Total Talbina Packets *</label>
-            <input type="number" min={100} value={packets} onChange={(e) => setPackets(Number(e.target.value))} required className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white font-bold" />
-          </div>
-          <div>
-            <label className="block text-slate-300 mb-1">Validity Duration (Days) *</label>
-            <input type="number" min={7} value={validityDays} onChange={(e) => setValidityDays(Number(e.target.value))} required className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white font-bold" />
-          </div>
+          {editTab === 'order' && (
+            <>
+              <div>
+                <label className="block text-slate-300 mb-1">Total Talbina Packets *</label>
+                <input type="number" min={100} value={packets} onChange={(e) => setPackets(Number(e.target.value))} required className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white font-bold" />
+              </div>
+              <div>
+                <label className="block text-slate-300 mb-1">Validity Duration (Days) *</label>
+                <input type="number" min={7} value={validityDays} onChange={(e) => setValidityDays(Number(e.target.value))} required className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white font-bold" />
+              </div>
+            </>
+          )}
           <div>
             <label className="block text-slate-300 mb-1">Managed By (Telecaller)</label>
             <select value={managedBy} onChange={(e) => setManagedBy(e.target.value)} className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white">
@@ -314,7 +348,7 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
           </div>
         </div>
 
-        {mode === 'reorder' && zone.daysLeft > 0 && (
+        {editTab === 'order' && mode === 'reorder' && zone.daysLeft > 0 && (
           <label className="flex items-center gap-2 p-2.5 rounded-xl bg-white/5 border border-white/10 cursor-pointer">
             <input type="checkbox" checked={extendExisting} onChange={(e) => setExtendExisting(e.target.checked)} className="accent-emerald-500" />
             <span className="text-slate-200">
@@ -323,13 +357,15 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
           </label>
         )}
 
-        <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between text-emerald-300">
-          <span>Validity Window: <b>{startDate}</b> → <b>{endDate}</b></span>
-          <span className="font-bold">Zone turns GREEN</span>
-        </div>
+        {editTab === 'order' && (
+          <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between text-emerald-300">
+            <span>Validity Window: <b>{startDate}</b> → <b>{endDate}</b></span>
+            <span className="font-bold">Zone turns GREEN</span>
+          </div>
+        )}
 
-        <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm">
-          Save Distributor & Activate Zone
+        <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm cursor-pointer">
+          {editTab === 'profile' ? 'Update Distributor Profile' : 'Save Distributor & Activate Zone'}
         </button>
       </form>
     </div>
@@ -1463,6 +1499,7 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
   onAutoCreateDistrictZones,
   onSave,
 }) => {
+  const [citySearch, setCitySearch] = useState('');
   const [stateId, setStateId] = useState('MH');
   const stateDistricts = districts.filter((d) => d.stateId === stateId);
   const [districtId, setDistrictId] = useState('MH-NASH-07');
@@ -1480,11 +1517,32 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
   const [validityDays, setValidityDays] = useState(90);
   const [managedBy, setManagedBy] = useState(selectedZone?.zone.managedBy || telecallers[0]?.name || 'Unassigned');
 
+  const quickCityHits = React.useMemo(() => {
+    const q = citySearch.trim().toLowerCase();
+    if (!q) return [];
+    const hits: Array<{ district: DistrictRecord; cityName: string; pincode?: string; zone?: ZoneComputed }> = [];
+    for (const d of districts) {
+      for (const ct of d.cities) {
+        const pinMatch = ct.pincodes.find((p) => p.code.includes(q));
+        if (ct.name.toLowerCase().includes(q) || pinMatch) {
+          const zMatch = zones.find(
+            (z) =>
+              z.zone.districtId === d.id &&
+              z.zone.cities.some((zc) => zc.id === ct.id || zc.name.toLowerCase() === ct.name.toLowerCase())
+          );
+          hits.push({ district: d, cityName: ct.name, pincode: pinMatch?.code, zone: zMatch });
+          if (hits.length >= 6) return hits;
+        }
+      }
+    }
+    return hits;
+  }, [citySearch, districts, zones]);
+
   const today = todayISO();
   const endDate = addDaysISO(today, validityDays);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -1504,16 +1562,54 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
             extendExisting: false,
           });
         }}
-        className="w-full max-w-lg hud-glass rounded-2xl p-5 space-y-4 border border-white/15 text-xs"
+        className="w-full max-w-lg hud-glass rounded-2xl p-5 space-y-3.5 border border-white/15 text-xs my-auto"
       >
         <div className="flex items-center justify-between">
           <div>
-            <div className="text-emerald-400 font-bold uppercase text-[11px]">Fast Data Entry</div>
-            <h3 className="text-base font-bold text-white">Quick Add Distributor / Order</h3>
+            <div className="text-emerald-400 font-bold uppercase text-[11px]">City-First Fast Entry</div>
+            <h3 className="text-base font-bold text-white">Appoint Distributor / Log Order</h3>
           </div>
-          <button type="button" onClick={onClose} className="p-2 rounded-xl hover:bg-white/10 text-slate-300">
+          <button type="button" onClick={onClose} className="p-2 rounded-xl hover:bg-white/10 text-slate-300 cursor-pointer">
             <X className="w-4 h-4" />
           </button>
+        </div>
+
+        {/* Fast City / Pincode Jump Search */}
+        <div className="relative">
+          <input
+            value={citySearch}
+            onChange={(e) => setCitySearch(e.target.value)}
+            placeholder="Quick find by City or Pincode (e.g. Malegaon, 423203, Hunsur)..."
+            className="w-full rounded-xl bg-slate-950 border border-emerald-500/40 px-3 py-2 text-white placeholder:text-slate-400"
+          />
+          {quickCityHits.length > 0 && (
+            <div className="absolute left-0 right-0 top-10 bg-slate-950 border border-white/20 rounded-xl shadow-2xl z-20 max-h-44 overflow-y-auto">
+              {quickCityHits.map((h, i) => (
+                <button
+                  type="button"
+                  key={`${h.district.id}-${h.cityName}-${i}`}
+                  onClick={() => {
+                    setStateId(h.district.stateId);
+                    setDistrictId(h.district.id);
+                    if (h.zone) setZoneId(h.zone.zone.id);
+                    setCity(h.cityName);
+                    setCitySearch('');
+                  }}
+                  className="w-full text-left px-3 py-2 hover:bg-white/10 border-b border-white/5 flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <div>
+                    <div className="font-bold text-white">
+                      {h.cityName} {h.pincode ? `(${h.pincode})` : ''}
+                    </div>
+                    <div className="text-[10.5px] text-slate-400">{h.district.name}, {h.district.stateName}</div>
+                  </div>
+                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${h.zone ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`}>
+                    {h.zone ? h.zone.zone.id : 'No Zone Yet'}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Step 1: Pick State -> District -> Zone */}

@@ -444,6 +444,28 @@ export function buildCityGroupedZoneEdges(
  * Generates seamless whole-City Zones fitted inside a district's real boundary.
  * NEVER cuts or splits a City across multiple distributors unless explicitly split via Split City.
  */
+export function normalizeCityKey(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, '')
+    .replace(/\b(city|taluk|town|urban|rural|mun|corp|cantt)\b/g, '')
+    .replace(/[^a-z0-9]/g, '')
+    .trim();
+}
+
+export function isCityDuplicateOrCovered(candidate: CityGeo, existingCities: CityGeo[]): boolean {
+  const cKey = normalizeCityKey(candidate.name);
+  const cPins = new Set(candidate.pincodes.map((p) => p.code));
+  return existingCities.some((ec) => {
+    if (ec.id === candidate.id) return true;
+    const eKey = normalizeCityKey(ec.name);
+    if (cKey && eKey && (cKey === eKey || cKey.includes(eKey) || eKey.includes(cKey))) return true;
+    if (ec.pincodes.some((p) => cPins.has(p.code))) return true;
+    if (Math.hypot(ec.lng - candidate.lng, ec.lat - candidate.lat) < 0.035) return true;
+    return false;
+  });
+}
+
 export function autoSuggestZonesForDistrict(
   district: DistrictRecord,
   targetPopPerZone: number = 600000,
@@ -456,76 +478,84 @@ export function autoSuggestZonesForDistrict(
     ? Math.max(1, Math.min(20, overrideCount))
     : getRecommendedZoneCount(district, targetPopPerZone);
 
-  // Never exceed number of whole Cities (1 Distributor covers specific complete Cities!)
   const count = rawPool.length > 0 ? Math.min(rawPool.length, requestedCount) : requestedCount;
   const ring = districtRing && districtRing.length >= 4 ? districtRing : buildDistrictFallbackRing(district);
   const cityPool: CityGeo[] = rawPool.map((c) => ({ ...c }));
 
-  // Initialize seeds: farthest-point geographic sampling from whole cities
-  let seeds: [number, number][] = [];
-  if (cityPool.length >= count && count > 0) {
-    const sorted = [...cityPool].sort((a, b) => a.lng - b.lng || a.lat - b.lat);
-    seeds.push([sorted[0].lng, sorted[0].lat]);
-    while (seeds.length < count) {
-      let bestCity = sorted[0];
-      let bestScore = -1;
-      for (const ct of sorted) {
-        const minD = Math.min(...seeds.map((s) => Math.hypot(ct.lng - s[0], ct.lat - s[1])));
-        if (minD > bestScore) {
-          bestScore = minD;
-          bestCity = ct;
-        }
-      }
-      if (bestScore < 0.0005) break;
-      seeds.push([bestCity.lng, bestCity.lat]);
-    }
-  }
-  if (seeds.length < count) {
-    seeds = generateSeedsInRing(ring, count, district.center);
-  }
-
-  // Pure geographic clustering of whole Cities (adjacent cities stick together cleanly — zero random cuts!)
+  // Hub-Around-City Clustering: keep the District's Main HQ/City + surrounding suburbs (within ~20km) together in 1 unbroken Zone!
   const groupedCities: CityGeo[][] = Array.from({ length: count }, () => []);
   const remaining = [...cityPool];
 
-  // Guarantee 1 anchor City per Zone
-  for (let i = 0; i < count && remaining.length > 0; i++) {
-    let bestIdx = 0;
-    let bestDist = Infinity;
-    remaining.forEach((ct, rIdx) => {
-      const d = Math.hypot(ct.lng - seeds[i][0], ct.lat - seeds[i][1]);
-      if (d < bestDist) {
-        bestDist = d;
-        bestIdx = rIdx;
+  if (remaining.length > 0 && count >= 1) {
+    const distKey = normalizeCityKey(district.name);
+    const hqIdx = remaining.findIndex((c) => normalizeCityKey(c.name) === distKey);
+    const primaryHub =
+      hqIdx >= 0
+        ? remaining.splice(hqIdx, 1)[0]
+        : remaining.sort((a, b) => b.population - a.population).shift()!;
+    groupedCities[0].push(primaryHub);
+
+    // Pull immediate surrounding feeder towns (~0.20° ≈ 20 km around the primary hub) into the Hub Zone (if outer zones still have anchors)
+    if (count === 1) {
+      groupedCities[0].push(...remaining.splice(0, remaining.length));
+    } else {
+      const keepForOuter = count - 1;
+      for (let i = remaining.length - 1; i >= 0; i--) {
+        if (remaining.length <= keepForOuter) break;
+        const ct = remaining[i];
+        const dHub = Math.hypot(ct.lng - primaryHub.lng, ct.lat - primaryHub.lat);
+        if (dHub <= 0.21) {
+          groupedCities[0].push(ct);
+          remaining.splice(i, 1);
+        }
       }
+    }
+
+    // Pick spread-out anchor Cities for the remaining outer Zones
+    for (let z = 1; z < count && remaining.length > 0; z++) {
+      let bestIdx = 0;
+      let bestScore = -1;
+      remaining.forEach((ct, rIdx) => {
+        const minDistToAssigned = groupedCities
+          .slice(0, z)
+          .filter((g) => g.length > 0)
+          .reduce((minD, grp) => {
+            const d = Math.hypot(ct.lng - grp[0].lng, ct.lat - grp[0].lat);
+            return Math.min(minD, d);
+          }, Infinity);
+        if (minDistToAssigned > bestScore) {
+          bestScore = minDistToAssigned;
+          bestIdx = rIdx;
+        }
+      });
+      groupedCities[z].push(remaining.splice(bestIdx, 1)[0]);
+    }
+
+    // Assign any remaining outer towns to their nearest outer Zone (never pulling outer rural towns needlessly into HQ)
+    remaining.forEach((ct) => {
+      let bestIdx = 0;
+      let bestDist = Infinity;
+      groupedCities.forEach((grp, idx) => {
+        if (grp.length === 0) return;
+        const minD = Math.min(...grp.map((g) => Math.hypot(ct.lng - g.lng, ct.lat - g.lat)));
+        if (minD < bestDist) {
+          bestDist = minD;
+          bestIdx = idx;
+        }
+      });
+      groupedCities[bestIdx].push(ct);
     });
-    groupedCities[i].push(remaining.splice(bestIdx, 1)[0]);
   }
 
-  // Assign each remaining whole City strictly to its nearest neighboring Zone cluster
-  remaining.forEach((ct) => {
-    let bestIdx = 0;
-    let bestDist = Infinity;
-    groupedCities.forEach((grp, idx) => {
-      const minD = Math.min(...grp.map((g) => Math.hypot(ct.lng - g.lng, ct.lat - g.lat)));
-      if (minD < bestDist) {
-        bestDist = minD;
-        bestIdx = idx;
-      }
-    });
-    groupedCities[bestIdx].push(ct);
-  });
-
-  // Refine Voronoi seeds from grouped city centroids
-  const refinedSeeds: [number, number][] = seeds.map((s, idx) => {
-    const grp = groupedCities[idx];
+  const fallbackSeeds = generateSeedsInRing(ring, count, district.center);
+  const refinedSeeds: [number, number][] = groupedCities.map((grp, idx) => {
     if (grp.length > 0) {
       return [
         grp.reduce((sum, c) => sum + c.lng, 0) / grp.length,
         grp.reduce((sum, c) => sum + c.lat, 0) / grp.length,
       ];
     }
-    return s;
+    return fallbackSeeds[idx] || district.center;
   });
 
   const voronoiPolys = partitionPolygonVoronoi(ring, refinedSeeds);
@@ -565,13 +595,18 @@ export function autoSuggestZonesForDistrict(
         ? Math.max(10, assignedCities.reduce((s, c) => s + c.areaKm2, 0))
         : Math.max(10, Math.round(district.areaKm2 / count));
 
+    const labelSuffix =
+      i === 0 && zoneCities.length >= 2 && normalizeCityKey(zoneCities[0].name) === normalizeCityKey(district.name)
+        ? `${zoneCities[0].name} & Around`
+        : zoneCities.map((ct) => ct.name).join(' & ');
+
     zones.push({
       id: `${district.stateId}-${distCode}-Z${String(i + 1).padStart(2, '0')}`,
       stateId: district.stateId,
       stateName: district.stateName,
       districtId: district.id,
       districtName: district.name,
-      name: `Zone ${i + 1} · ${zoneCities.map((ct) => ct.name).join(' & ')}`,
+      name: `Zone ${i + 1} · ${labelSuffix}`,
       areaKm2: zArea,
       population: zPop,
       targetPackets: Math.max(4000, Math.round(zPop / 100000) * 1000),
@@ -652,10 +687,12 @@ export function auditDistrictZones(
   zones: ZoneRecord[]
 ): DistrictZoneAudit {
   const assignedCounts = new Map<string, number>();
+  const zonedCities: CityGeo[] = [];
   zones.forEach((z) => {
     const seenInZone = new Set<string>();
     z.cities.forEach((c) => {
-      const key = c.name.toLowerCase();
+      zonedCities.push(c);
+      const key = normalizeCityKey(c.name) || c.id.toLowerCase();
       if (!seenInZone.has(key)) {
         seenInZone.add(key);
         assignedCounts.set(key, (assignedCounts.get(key) || 0) + 1);
@@ -668,9 +705,7 @@ export function auditDistrictZones(
     if (count > 1) duplicateCityNames.push(name);
   });
 
-  const uncoveredCities = district.cities.filter(
-    (c) => !assignedCounts.has(c.name.toLowerCase())
-  );
+  const uncoveredCities = district.cities.filter((c) => !isCityDuplicateOrCovered(c, zonedCities));
   const coveredCitiesCount = district.cities.length - uncoveredCities.length;
   const coveragePct =
     district.cities.length > 0

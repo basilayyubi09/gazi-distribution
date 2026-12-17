@@ -31,6 +31,7 @@ import {
   getSheetsApiUrl,
   loadLocalDb,
   pushToGoogleSheets,
+  resetLocalToSeedDb,
   saveLocalDb,
   saveSessionUser,
   syncDistrictZonesToSheets,
@@ -1013,6 +1014,27 @@ export function App() {
             }
             await pushToGoogleSheets('assignDistricts', currentUser.role, deviceId, { assignments: db.assignments });
             showToast(`Uploaded ${db.zones.length} Zones & Assignments to Google Sheets!`);
+          }}
+          onResetAllTestData={async () => {
+            if (!currentUser || currentUser.role !== 'super_admin') return;
+            const freshDb = resetLocalToSeedDb(db.devices);
+            setDb(freshDb);
+            setStateId(null);
+            setDistrictId(null);
+            setZoneId(null);
+            setCityId(null);
+            setPincodeCode(null);
+            setLevel('india');
+            const res = await pushToGoogleSheets('resetTestDatabase', currentUser.role, deviceId, {
+              assignments: freshDb.assignments,
+              zones: freshDb.zones,
+              devices: freshDb.devices,
+            });
+            if (!res.ok) {
+              showToast(`Fresh test data loaded locally. Sheets warning: ${res.error}`);
+            } else {
+              showToast(`All old data cleared! Fresh pre-filled test dataset loaded locally & on Google Sheets.`);
+            }
           }}
         />
       )}

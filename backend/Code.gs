@@ -339,6 +339,43 @@ function doPost(e) {
       return jsonResponse({ ok: true });
     }
 
+    if (action === 'resetTestDatabase') {
+      if (actorRole !== 'super_admin') return jsonResponse({ ok: false, error: 'Only Super Admin can reset test data.' });
+      setupSheets();
+      [SHEETS.ZONES, SHEETS.DISTRIBUTORS, SHEETS.ORDERS, SHEETS.HISTORY, SHEETS.ASSIGNMENTS].forEach((name) => {
+        const s = getSS().getSheetByName(name);
+        if (s && s.getLastRow() > 1) {
+          s.deleteRows(2, s.getLastRow() - 1);
+        }
+      });
+
+      (payload.assignments || []).forEach((a) => upsertRow(SHEETS.ASSIGNMENTS, 'districtId', a.districtId, a));
+
+      (payload.zones || []).forEach((z) => {
+        upsertRow(SHEETS.ZONES, 'id', z.id, {
+          ...z,
+          cityIdsJson: JSON.stringify(z.cityIds || []),
+          citiesJson: JSON.stringify(z.cities || []),
+          polygonJson: JSON.stringify(z.polygon || []),
+          centerJson: JSON.stringify(z.center || []),
+        });
+        if (z.distributor) {
+          upsertRow(SHEETS.DISTRIBUTORS, 'zoneId', z.id, {
+            ...z.distributor,
+            zoneId: z.id,
+            updatedAt: new Date().toISOString(),
+          });
+        }
+        if (z.activeOrder) {
+          upsertRow(SHEETS.ORDERS, 'id', z.activeOrder.id, z.activeOrder);
+        }
+        (z.history || []).forEach((h) => upsertRow(SHEETS.HISTORY, 'id', h.id, h));
+      });
+
+      (payload.devices || []).forEach((d) => upsertDeviceRow(d));
+      return jsonResponse({ ok: true, zonesCount: (payload.zones || []).length });
+    }
+
     return jsonResponse({ ok: false, error: 'Unknown POST action' });
   } catch (err) {
     return jsonResponse({ ok: false, error: String(err) });

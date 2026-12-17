@@ -6,8 +6,11 @@ import type {
 } from '../types';
 import { getSeedDevices, SEED_ASSIGNMENTS, SEED_USERS, SEED_ZONES } from '../data/seedData';
 
+const DB_SCHEMA_VERSION = 'gazi_clean_v2';
+
 const STORAGE_KEYS = {
   API_URL: 'gazi_sheets_webapp_url_v1',
+  VERSION: 'gazi_db_version',
   USERS: 'gazi_users_v1',
   DEVICES: 'gazi_devices_v1',
   ASSIGNMENTS: 'gazi_assignments_v1',
@@ -33,7 +36,37 @@ export function setSheetsApiUrl(url: string): void {
   localStorage.setItem(STORAGE_KEYS.API_URL, url.trim());
 }
 
+export function resetLocalToSeedDb(existingDevices?: ApprovedDevice[]): AppDbState {
+  const seedDevs = getSeedDevices();
+  const mergedDevices =
+    existingDevices && existingDevices.length > 0
+      ? [
+          ...seedDevs,
+          ...existingDevices.filter(
+            (ed) =>
+              ed.status === 'approved' &&
+              !seedDevs.some((sd) => sd.deviceId === ed.deviceId && sd.userId === ed.userId)
+          ),
+        ]
+      : seedDevs;
+
+  const db: AppDbState = {
+    users: SEED_USERS,
+    devices: mergedDevices,
+    assignments: SEED_ASSIGNMENTS,
+    zones: SEED_ZONES,
+  };
+  localStorage.setItem(STORAGE_KEYS.VERSION, DB_SCHEMA_VERSION);
+  saveLocalDb(db);
+  return db;
+}
+
 export function loadLocalDb(): AppDbState {
+  const currentVer = localStorage.getItem(STORAGE_KEYS.VERSION);
+  if (currentVer !== DB_SCHEMA_VERSION) {
+    return resetLocalToSeedDb();
+  }
+
   const usersRaw = localStorage.getItem(STORAGE_KEYS.USERS);
   const devRaw = localStorage.getItem(STORAGE_KEYS.DEVICES);
   const assignRaw = localStorage.getItem(STORAGE_KEYS.ASSIGNMENTS);

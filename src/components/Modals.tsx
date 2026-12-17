@@ -872,11 +872,22 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
   onClose,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const logoImgRef = useRef<HTMLImageElement | null>(null);
+  const [logoLoaded, setLogoLoaded] = useState(false);
   const [districtRing, setDistrictRing] = useState<[number, number][] | undefined>(undefined);
   const [viewTab, setViewTab] = useState<'details' | 'certificate'>('details');
   const [copied, setCopied] = useState(false);
   const [copiedPins, setCopiedPins] = useState(false);
   const [areaCheckQuery, setAreaCheckQuery] = useState('');
+
+  useEffect(() => {
+    const img = new Image();
+    img.src = './gazi-logo.jpg';
+    img.onload = () => {
+      logoImgRef.current = img;
+      setLogoLoaded(true);
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -910,123 +921,279 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
   const drawCertificate = React.useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas || !computedZone) return;
-    const { zone, daysLeft, populationSharePct, status } = computedZone;
+    const { zone, daysLeft, populationSharePct, status, remainingPct } = computedZone;
     const counts = getZoneTerritoryCounts(zone);
+    const excludedTalukas = getExcludedDistrictTalukas(zone, district?.cities);
     const isAppointed = Boolean(zone.distributor && zone.activeOrder);
 
-    const W = 1600;
-    const citiesCount = Math.max(1, zone.cities.length);
-    const rowH = citiesCount <= 4 ? 128 : Math.max(82, Math.floor(540 / citiesCount));
-    const H = Math.max(1020, 320 + citiesCount * (rowH + 12) + 120);
+    const W = 1760;
+    const rx = 824;
+    const rw = W - rx - 56;
+    const ry = 312;
+
+    // Word-wrap helper for clean non-overflowing schedules
+    const wrapLines = (ctx2: CanvasRenderingContext2D, text: string, maxW: number): string[] => {
+      const words = text.split(/\s+/).filter(Boolean);
+      const lines: string[] = [];
+      let line = '';
+      for (const w of words) {
+        const test = line ? `${line} ${w}` : w;
+        if (ctx2.measureText(test).width > maxW && line) {
+          lines.push(line);
+          line = w;
+        } else {
+          line = test;
+        }
+      }
+      if (line) lines.push(line);
+      return lines;
+    };
+
+    // Measure schedule rows dynamically so nothing ever clips
+    const tmpCtx = canvas.getContext('2d');
+    if (!tmpCtx) return;
+    tmpCtx.font = '13.5px sans-serif';
+    const rowLayouts = zone.cities.map((ct) => {
+      const pinText = ct.pincodes.map((p) => p.code).join(', ') || 'District HQ mapped';
+      const villagesList = ct.pincodes.flatMap((p) => p.villages).slice(0, 12).join(', ') || ct.name;
+      tmpCtx.font = 'bold 14px monospace';
+      const pinLines = wrapLines(tmpCtx, `PIN: ${pinText}`, 340).slice(0, 3);
+      tmpCtx.font = '13px sans-serif';
+      const vilLines = wrapLines(tmpCtx, villagesList, 340).slice(0, 3);
+      const cardH = Math.max(96, 36 + pinLines.length * 18 + vilLines.length * 17 + 16);
+      return { ct, pinLines, vilLines, cardH };
+    });
+
+    const totalScheduleH = rowLayouts.reduce((s, r) => s + r.cardH + 10, 0);
+    const H = Math.max(1140, ry + 56 + totalScheduleH + 225);
     canvas.width = W;
     canvas.height = H;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    // 1. Crisp cream-white certificate background
-    const bgGrad = ctx.createLinearGradient(0, 0, 0, H);
-    bgGrad.addColorStop(0, '#f0fdf4');
+    // 1. Warm Ivory Parchment Background + Diagonal Brand Watermark
+    const bgGrad = ctx.createLinearGradient(0, 0, W, H);
+    bgGrad.addColorStop(0, '#fcfdf9');
     bgGrad.addColorStop(0.5, '#ffffff');
-    bgGrad.addColorStop(1, '#f1f5f9');
+    bgGrad.addColorStop(1, '#f1f7f4');
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, W, H);
 
-    // Outer subtle gold border
-    ctx.strokeStyle = '#d97706';
-    ctx.lineWidth = 4;
+    ctx.save();
+    ctx.translate(W / 2, H / 2);
+    ctx.rotate(-0.28);
+    ctx.fillStyle = 'rgba(6, 78, 59, 0.028)';
+    ctx.font = '900 54px Georgia, serif';
+    ctx.textAlign = 'center';
+    for (let wy = -700; wy <= 700; wy += 210) {
+      for (let wx = -1100; wx <= 1100; wx += 740) {
+        ctx.fillText('GAZI TALBINA PVT. LTD.', wx, wy);
+      }
+    }
+    ctx.restore();
+
+    // 2. Luxury Double Ornamental Border (Forest Emerald + Metallic Gold + Corner Flourishes)
+    ctx.strokeStyle = '#064e3b';
+    ctx.lineWidth = 8;
     ctx.strokeRect(18, 18, W - 36, H - 36);
 
-    // 2. Top Forest Emerald Banner
-    ctx.fillStyle = '#062c22';
-    ctx.beginPath();
-    ctx.roundRect(42, 34, W - 84, 96, 22);
-    ctx.fill();
+    ctx.strokeStyle = '#d97706';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(30, 30, W - 60, H - 60);
 
-    ctx.fillStyle = '#fde047';
-    ctx.font = '900 18px sans-serif';
-    ctx.fillText('GAZI TALBINA PRIVATE LIMITED', 70, 68);
+    const drawCornerOrnament = (cx: number, cy: number, sx: number, sy: number) => {
+      ctx.save();
+      ctx.strokeStyle = '#b45309';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy + sy * 28);
+      ctx.lineTo(cx, cy);
+      ctx.lineTo(cx + sx * 28, cy);
+      ctx.stroke();
+      ctx.fillStyle = '#d97706';
+      ctx.beginPath();
+      ctx.arc(cx + sx * 8, cy + sy * 8, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    };
+    drawCornerOrnament(40, 40, 1, 1);
+    drawCornerOrnament(W - 40, 40, -1, 1);
+    drawCornerOrnament(40, H - 40, 1, -1);
+    drawCornerOrnament(W - 40, H - 40, -1, -1);
+
+    // 3. Top Executive Emerald & Gold Crest Header
+    const headerGrad = ctx.createLinearGradient(54, 48, W - 54, 174);
+    headerGrad.addColorStop(0, '#04261d');
+    headerGrad.addColorStop(0.6, '#064e3b');
+    headerGrad.addColorStop(1, '#083a2d');
+    ctx.fillStyle = headerGrad;
+    ctx.beginPath();
+    ctx.roundRect(54, 48, W - 108, 126, 20);
+    ctx.fill();
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Circular Gold-Rimmed Company Logo Crest
+    const crestX = 122;
+    const crestY = 111;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(crestX, crestY, 44, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = '#fbbf24';
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(crestX, crestY, 40, 0, Math.PI * 2);
+    ctx.clip();
+    if (logoImgRef.current) {
+      ctx.drawImage(logoImgRef.current, crestX - 40, crestY - 40, 80, 80);
+    } else {
+      ctx.fillStyle = '#064e3b';
+      ctx.font = '900 36px Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('G', crestX, crestY + 13);
+    }
+    ctx.restore();
+
+    // Title & Certificate Metadata
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#fcd34d';
+    ctx.font = 'bold 15px sans-serif';
+    ctx.fillText('GAZI TALBINA PRIVATE LIMITED  •  B2B AUTHORIZED DISTRIBUTION NETWORK', 186, 82);
 
     ctx.fillStyle = '#ffffff';
-    ctx.font = '900 32px sans-serif';
+    ctx.font = '900 31px Georgia, serif';
     ctx.fillText(
       isAppointed
-        ? `OFFICIAL ALLOTTED TERRITORY CERTIFICATE · ${zone.id}`
-        : `DISTRIBUTOR TERRITORY COVERAGE SHEET · ${zone.id}`,
-      70,
-      108
+        ? 'OFFICIAL DISTRIBUTOR TERRITORY ALLOTMENT CERTIFICATE'
+        : 'EXCLUSIVE DISTRIBUTOR TERRITORY COVERAGE ANNEXURE',
+      186,
+      121
     );
 
-    ctx.textAlign = 'right';
-    ctx.fillStyle = isAppointed ? '#34d399' : '#38bdf8';
-    ctx.font = '900 22px sans-serif';
+    ctx.fillStyle = '#a7f3d0';
+    ctx.font = '600 15px sans-serif';
     ctx.fillText(
-      isAppointed ? `ACTIVE (${daysLeft}d LEFT)` : 'AVAILABLE ZONE',
-      W - 70,
-      82
+      `Certificate Ref: CERT-${zone.id}   |   Zone: ${zone.name}   |   ${zone.districtName} District, ${zone.stateName}`,
+      186,
+      152
     );
-    ctx.fillStyle = '#cbd5e1';
-    ctx.font = 'bold 16px sans-serif';
-    ctx.fillText(`${zone.districtName}, ${zone.stateName}`, W - 70, 110);
+
+    // Top-Right Status Seal Ribbon
+    const ribbonColor = isAppointed ? STATUS_COLORS[status].hex : '#0284c7';
+    const ribbonLabel = isAppointed
+      ? status === 'red'
+        ? `RENEWAL DUE • ${daysLeft}D LEFT`
+        : `ACTIVE AUTHORIZED • ${daysLeft}D LEFT`
+      : 'AVAILABLE FOR ALLOTMENT';
+    ctx.fillStyle = ribbonColor;
+    ctx.beginPath();
+    ctx.roundRect(W - 356, 74, 276, 40, 20);
+    ctx.fill();
+    ctx.fillStyle = status === 'red' ? '#ffffff' : '#022c22';
+    ctx.font = '900 14px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(ribbonLabel, W - 218, 99);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = '13px sans-serif';
+    ctx.fillText(`Issued: ${todayISO()}  •  Desk: ${zone.managedBy}`, W - 218, 146);
     ctx.textAlign = 'left';
 
-    // 3. Distributor / Summary KPI Strip
+    // 4. Four Executive KPI Cards with Left Jewel Accent Bars
     const infoCards = [
       {
-        label: isAppointed ? 'ALLOTTED DISTRIBUTOR' : 'ZONE STATUS',
-        val: isAppointed ? zone.distributor!.firmName.slice(0, 26) : 'OPEN FOR APPOINTMENT',
+        accent: '#059669',
+        label: isAppointed ? 'APPOINTED DISTRIBUTOR' : 'ZONE ALLOCATION STATUS',
+        val: isAppointed ? zone.distributor!.firmName.slice(0, 28) : 'OPEN / VACANT TERRITORY',
         sub: isAppointed
-          ? `${zone.distributor!.ownerName} · ${zone.distributor!.phone}`
-          : `Target MOQ: ${formatIN(zone.targetPackets)} pkts / ${zone.defaultValidityDays}d`,
+          ? `${zone.distributor!.ownerName}  •  Ph: ${zone.distributor!.phone}${zone.distributor!.gstNumber ? `  •  GST: ${zone.distributor!.gstNumber}` : ''}`
+          : `Target MOQ: ${formatIN(zone.targetPackets)} Packets / ${zone.defaultValidityDays} Days`,
       },
       {
-        label: 'TOTAL ZONE POPULATION',
+        accent: '#0284c7',
+        label: 'EXCLUSIVE CONSUMER BASE',
         val: `${formatIN(zone.population)} (${formatLakhs(zone.population)})`,
-        sub: `${populationSharePct}% share of ${zone.districtName} District`,
+        sub: `${populationSharePct}% population share of ${zone.districtName} District`,
       },
       {
-        label: 'TOTAL COVERAGE AREA',
-        val: `${formatIN(zone.areaKm2)} km² · ${counts.citiesCount} Cities`,
-        sub: `${counts.pincodesCount} Pincodes · ~${formatIN(counts.villagesCount)} Villages`,
+        accent: '#d97706',
+        label: 'ALLOTTED FOOTPRINT & PINCODES',
+        val: `${formatIN(zone.areaKm2)} km²  •  ${counts.citiesCount} Talukas`,
+        sub: `${counts.pincodesCount} Master Pincodes  •  ~${formatIN(counts.villagesCount)} Villages / Towns`,
       },
       {
-        label: isAppointed ? 'ORDER & VALIDITY' : 'ASSIGNED TELECALLER',
+        accent: isAppointed ? STATUS_COLORS[status].hex : '#475569',
+        label: isAppointed ? 'ORDER COMMITMENT & VALIDITY' : 'TERRITORY COORDINATOR',
         val: isAppointed ? `${formatIN(zone.activeOrder!.packets)} Packets` : zone.managedBy,
         sub: isAppointed
-          ? `${zone.activeOrder!.startDate} → ${zone.activeOrder!.endDate} · By ${zone.managedBy}`
-          : 'Gazi Territory Desk',
+          ? `${zone.activeOrder!.startDate} → ${zone.activeOrder!.endDate}  (${remainingPct}% cycle left)`
+          : 'Gazi Territory Command Center',
+        progressPct: isAppointed ? remainingPct : undefined,
       },
     ];
+    const cardW = (W - 108 - 42) / 4;
     infoCards.forEach((c, idx) => {
-      const cw = (W - 84 - 36) / 4;
-      const cx = 42 + idx * (cw + 12);
+      const cx = 54 + idx * (cardW + 14);
+      const cy = 192;
       ctx.fillStyle = '#ffffff';
-      ctx.strokeStyle = '#cbd5e1';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#d1d5db';
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.roundRect(cx, 148, cw, 92, 16);
+      ctx.roundRect(cx, cy, cardW, 102, 14);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = '#047857';
-      ctx.font = 'bold 13px sans-serif';
-      ctx.fillText(c.label, cx + 16, 174);
+      // Left vertical accent stripe
+      ctx.fillStyle = c.accent;
+      ctx.beginPath();
+      ctx.roundRect(cx, cy, 7, 102, [14, 0, 0, 14]);
+      ctx.fill();
+
+      ctx.fillStyle = '#065f46';
+      ctx.font = 'bold 12px sans-serif';
+      ctx.fillText(c.label, cx + 20, cy + 26);
+
       ctx.fillStyle = '#0f172a';
-      ctx.font = '900 20px sans-serif';
-      ctx.fillText(c.val, cx + 16, 203);
+      ctx.font = '900 19px sans-serif';
+      ctx.fillText(c.val, cx + 20, cy + 54);
+
       ctx.fillStyle = '#475569';
-      ctx.font = '13px sans-serif';
-      ctx.fillText(c.sub.slice(0, 40), cx + 16, 226);
+      ctx.font = '12.5px sans-serif';
+      ctx.fillText(c.sub.slice(0, 44), cx + 20, cy + 78);
+
+      if (c.progressPct !== undefined) {
+        ctx.fillStyle = '#e2e8f0';
+        ctx.beginPath();
+        ctx.roundRect(cx + 20, cy + 87, cardW - 36, 6, 3);
+        ctx.fill();
+        ctx.fillStyle = c.accent;
+        ctx.beginPath();
+        ctx.roundRect(cx + 20, cy + 87, Math.max(8, ((cardW - 36) * c.progressPct) / 100), 6, 3);
+        ctx.fill();
+      }
     });
 
-    // 4. LEFT SIDE: Highlighted Territory Map (THIS Zone bright, rest of District dimmed!)
-    const mapBox = { x: 42, y: 260, w: 690, h: H - 332 };
-    ctx.fillStyle = '#eaf4fb';
+    // 5. LEFT COLUMN: Geographic Territory Map + Master Pincodes Strip + Excluded Talukas Box
+    const mapBox = { x: 54, y: 312, w: 742, h: H - 565 };
+    ctx.fillStyle = '#f8fafc';
     ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.roundRect(mapBox.x, mapBox.y, mapBox.w, mapBox.h, 20);
+    ctx.roundRect(mapBox.x, mapBox.y, mapBox.w, mapBox.h, 18);
     ctx.fill();
     ctx.stroke();
+
+    // Map Panel Header Bar
+    ctx.fillStyle = '#064e3b';
+    ctx.beginPath();
+    ctx.roundRect(mapBox.x, mapBox.y, mapBox.w, 46, [18, 18, 0, 0]);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 15.5px sans-serif';
+    ctx.fillText(`GEOGRAPHIC TERRITORY MAP  •  ${zone.districtName.toUpperCase()} DISTRICT`, mapBox.x + 20, mapBox.y + 29);
 
     const fallbackBox = district?.bbox || [
       zone.center[0] - 0.35,
@@ -1045,7 +1212,6 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
             [fallbackBox[0], fallbackBox[1]],
           ];
 
-    // Partition all district talukas cleanly without duplicating seeded/catalog names
     const allDistrictCitiesMap = new Map<string, typeof zone.cities[number]>();
     const zonedList: typeof zone.cities = [];
     zone.cities.forEach((c) => {
@@ -1067,7 +1233,6 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
     });
     const allCities = Array.from(allDistrictCitiesMap.values());
     const ownedCityIds = new Set(zone.cities.map((c) => c.id));
-    const ownedCityNames = new Set(zone.cities.map((c) => c.name.toLowerCase()));
 
     const cityPolys =
       allCities.length > 0
@@ -1094,25 +1259,30 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
     const spanLat = Math.max(0.05, maxLat - minLat);
     const cosLat = Math.cos((((minLat + maxLat) * 0.5) * Math.PI) / 180);
     const drawW = mapBox.w - 64;
-    const drawH = mapBox.h - 100;
+    const drawH = mapBox.h - 118;
     const scale = Math.min(drawW / (spanLng * cosLat), drawH / spanLat);
     const offsetX = mapBox.x + 32 + (drawW - spanLng * cosLat * scale) / 2;
-    const offsetY = mapBox.y + 56 + (drawH - spanLat * scale) / 2;
+    const offsetY = mapBox.y + 62 + (drawH - spanLat * scale) / 2;
 
     const project = ([lng, lat]: [number, number]): [number, number] => [
       offsetX + (lng - minLng) * cosLat * scale,
       offsetY + (maxLat - lat) * scale,
     ];
 
-    ctx.fillStyle = '#062c22';
-    ctx.font = '900 18px sans-serif';
-    ctx.fillText(`HIGHLIGHTED TERRITORY MAP (${zone.districtName.toUpperCase()})`, mapBox.x + 22, mapBox.y + 34);
-
     if (allCities.length > 0) {
-      allCities.forEach((city, idx) => {
+      // Draw unowned muted cells first, then owned luminous cells on top
+      const sortedIndices = allCities
+        .map((c, idx) => ({
+          idx,
+          city: c,
+          isOwned: ownedCityIds.has(c.id) || isCityDuplicateOrCovered(c, zone.cities),
+        }))
+        .sort((a, b) => Number(a.isOwned) - Number(b.isOwned));
+
+      sortedIndices.forEach(({ idx, isOwned }) => {
         const poly = cityPolys[idx];
         if (!poly || poly.length < 3) return;
-        const isOwned = ownedCityIds.has(city.id) || ownedCityNames.has(city.name.toLowerCase());
+        ctx.save();
         ctx.beginPath();
         poly.forEach((pt, pIdx) => {
           const [px, py] = project(pt);
@@ -1120,161 +1290,254 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
           else ctx.lineTo(px, py);
         });
         ctx.closePath();
-        ctx.fillStyle = isOwned
-          ? isAppointed
-            ? STATUS_COLORS[status].hex
-            : '#0284c7'
-          : '#cbd5e1';
+        if (isOwned) {
+          ctx.shadowColor = 'rgba(4, 120, 87, 0.35)';
+          ctx.shadowBlur = 12;
+          ctx.fillStyle = isAppointed ? STATUS_COLORS[status].hex : '#0284c7';
+        } else {
+          ctx.fillStyle = '#e2e8f0';
+        }
         ctx.fill();
-        ctx.strokeStyle = isOwned ? '#ffffff' : '#94a3b8';
-        ctx.lineWidth = isOwned ? 3.5 : 1.5;
+        ctx.strokeStyle = isOwned ? '#ffffff' : '#cbd5e1';
+        ctx.lineWidth = isOwned ? 3.2 : 1.3;
         ctx.stroke();
+        ctx.restore();
       });
 
-      // Labels on owned vs non-owned cities
-      allCities.forEach((city, idx) => {
+      // Crisp labels on map
+      sortedIndices.forEach(({ idx, city, isOwned }) => {
         const poly = cityPolys[idx];
         if (!poly || poly.length < 3) return;
-        const isOwned = ownedCityIds.has(city.id) || ownedCityNames.has(city.name.toLowerCase());
         const [cx, cy] = project(computePolygonCentroid(poly));
         ctx.textAlign = 'center';
         if (isOwned) {
-          ctx.fillStyle = 'rgba(2, 6, 23, 0.85)';
+          ctx.fillStyle = 'rgba(2, 6, 23, 0.88)';
           ctx.beginPath();
-          ctx.roundRect(cx - 72, cy - 22, 144, 44, 10);
+          ctx.roundRect(cx - 70, cy - 21, 140, 42, 9);
           ctx.fill();
-          ctx.strokeStyle = '#ffffff';
+          ctx.strokeStyle = '#fcd34d';
           ctx.lineWidth = 1.5;
           ctx.stroke();
 
           ctx.fillStyle = '#ffffff';
-          ctx.font = 'bold 14px sans-serif';
-          ctx.fillText(city.name.slice(0, 18), cx, cy - 3);
-          ctx.fillStyle = '#fef08a';
-          ctx.font = 'bold 13px sans-serif';
-          ctx.fillText(`${formatIN(city.population)}`, cx, cy + 15);
+          ctx.font = 'bold 13.5px sans-serif';
+          ctx.fillText(city.name.slice(0, 18), cx, cy - 2);
+          ctx.fillStyle = '#fde68a';
+          ctx.font = 'bold 12px sans-serif';
+          ctx.fillText(`${formatLakhs(city.population)}`, cx, cy + 14);
         } else {
-          ctx.fillStyle = '#475569';
-          ctx.font = '12px sans-serif';
+          ctx.fillStyle = '#64748b';
+          ctx.font = '600 11px sans-serif';
           ctx.fillText(city.name.slice(0, 14), cx, cy + 4);
         }
       });
       ctx.textAlign = 'left';
     }
 
-    // Map Legend
+    // Map Legend Bar
     ctx.fillStyle = isAppointed ? STATUS_COLORS[status].hex : '#0284c7';
-    ctx.fillRect(mapBox.x + 22, mapBox.y + mapBox.h - 34, 18, 18);
-    ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 14px sans-serif';
-    ctx.fillText('Your Allotted Cities / Zone', mapBox.x + 48, mapBox.y + mapBox.h - 20);
-
-    ctx.fillStyle = '#cbd5e1';
-    ctx.fillRect(mapBox.x + 275, mapBox.y + mapBox.h - 34, 18, 18);
-    ctx.fillStyle = '#475569';
-    ctx.font = '14px sans-serif';
-    ctx.fillText(`Other Areas in ${zone.districtName}`, mapBox.x + 301, mapBox.y + mapBox.h - 20);
-
-    // 5. RIGHT SIDE: COMPLETE ALLOTTED AREA BREAKDOWN TABLE (Cities, Population, Area, Pincodes, Villages!)
-    const rx = 752;
-    const rw = W - rx - 42;
-    const ry = 260;
-
-    ctx.fillStyle = '#062c22';
     ctx.beginPath();
-    ctx.roundRect(rx, ry, rw, 48, 12);
+    ctx.roundRect(mapBox.x + 20, mapBox.y + mapBox.h - 36, 16, 16, 4);
     ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 17px sans-serif';
-    ctx.fillText('ALLOTTED CITY / AREA', rx + 20, ry + 30);
-    ctx.fillText('PINCODES & VILLAGES', rx + 290, ry + 30);
-    ctx.fillText('POPULATION & AREA', rx + 595, ry + 30);
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 13px sans-serif';
+    ctx.fillText(`Allotted Zone (${zone.cities.length} Talukas)`, mapBox.x + 44, mapBox.y + mapBox.h - 23);
 
-    let cursorY = ry + 60;
-    zone.cities.forEach((ct, idx) => {
+    ctx.fillStyle = '#e2e8f0';
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(mapBox.x + 280, mapBox.y + mapBox.h - 36, 16, 16, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#475569';
+    ctx.font = '13px sans-serif';
+    ctx.fillText(`Excluded Areas in ${zone.districtName}`, mapBox.x + 304, mapBox.y + mapBox.h - 23);
+
+    // Master Pincodes Pill Strip + Excluded Boundary Box under Map
+    const subBoxY = mapBox.y + mapBox.h + 14;
+    ctx.fillStyle = '#f0f9ff';
+    ctx.strokeStyle = '#7dd3fc';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(54, subBoxY, 742, 86, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#0369a1';
+    ctx.font = 'bold 12.5px sans-serif';
+    ctx.fillText(`MASTER ALLOTTED PINCODES (${counts.pincodesCount} TOTAL):`, 70, subBoxY + 23);
+
+    let pxCursor = 70;
+    let pyCursor = subBoxY + 34;
+    counts.allPincodes.slice(0, 16).forEach((code) => {
+      const pw = 74;
+      if (pxCursor + pw > 780) {
+        pxCursor = 70;
+        pyCursor += 25;
+      }
+      if (pyCursor <= subBoxY + 62) {
+        ctx.fillStyle = '#0284c7';
+        ctx.beginPath();
+        ctx.roundRect(pxCursor, pyCursor, pw - 6, 21, 6);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 12px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(code, pxCursor + (pw - 6) / 2, pyCursor + 15);
+        ctx.textAlign = 'left';
+      }
+      pxCursor += pw;
+    });
+
+    const exBoxY = subBoxY + 98;
+    ctx.fillStyle = '#fff1f2';
+    ctx.strokeStyle = '#fda4af';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(54, exBoxY, 742, 68, 14);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#be123c';
+    ctx.font = 'bold 12.5px sans-serif';
+    ctx.fillText(`EXCLUDED TALUKAS (NOT PART OF ${zone.id}):`, 70, exBoxY + 23);
+    ctx.fillStyle = '#475569';
+    ctx.font = '12.5px sans-serif';
+    const exStr = excludedTalukas.length > 0 ? excludedTalukas.map((e) => e.name).join(', ') : 'None (Entire district covered)';
+    const exLines = wrapLines(ctx, exStr, 710).slice(0, 2);
+    exLines.forEach((ln, li) => ctx.fillText(ln, 70, exBoxY + 43 + li * 17));
+
+    // 6. RIGHT COLUMN: Complete Allotted Area Schedule + Total Strip + Official Vector Seal
+    ctx.fillStyle = '#064e3b';
+    ctx.beginPath();
+    ctx.roundRect(rx, ry, rw, 46, 12);
+    ctx.fill();
+    ctx.fillStyle = '#fde68a';
+    ctx.font = 'bold 14.5px sans-serif';
+    ctx.fillText('ALLOTTED TALUKA / CITY', rx + 18, ry + 29);
+    ctx.fillText('PINCODES & LOCALITIES', rx + 275, ry + 29);
+    ctx.fillText('POPULATION & AREA', rx + 655, ry + 29);
+
+    let cursorY = ry + 56;
+    rowLayouts.forEach(({ ct, pinLines, vilLines, cardH }, idx) => {
       const hex = ZONE_VISUAL_PALETTE[idx % ZONE_VISUAL_PALETTE.length];
-      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = idx % 2 === 0 ? '#ffffff' : '#f8fafc';
       ctx.strokeStyle = '#cbd5e1';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.roundRect(rx, cursorY, rw, rowH, 14);
+      ctx.roundRect(rx, cursorY, rw, cardH, 12);
       ctx.fill();
       ctx.stroke();
 
-      // City pill
+      // Taluka Pill
       ctx.fillStyle = hex;
       ctx.beginPath();
-      ctx.roundRect(rx + 14, cursorY + 14, 240, 34, 8);
+      ctx.roundRect(rx + 14, cursorY + 14, 240, 32, 8);
       ctx.fill();
       ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 16px sans-serif';
-      ctx.fillText(`${idx + 1}. ${ct.name.slice(0, 21)}`, rx + 24, cursorY + 37);
+      ctx.font = 'bold 14.5px sans-serif';
+      ctx.fillText(`${idx + 1}. ${ct.name.slice(0, 22)}`, rx + 24, cursorY + 35);
 
       const cityVillages = ct.pincodes.reduce((s, p) => s + (p.villageCount || p.villages.length), 0);
       ctx.fillStyle = '#475569';
-      ctx.font = '13px sans-serif';
-      ctx.fillText(`${ct.pincodes.length} Pincodes · ~${cityVillages} Villages`, rx + 18, cursorY + 68);
+      ctx.font = '12.5px sans-serif';
+      ctx.fillText(`${ct.pincodes.length} Pincodes  •  ~${cityVillages} Villages`, rx + 16, cursorY + 66);
 
-      // Pincodes + sample villages
-      const pinText = ct.pincodes.map((p) => p.code).join(', ');
+      // Wrapped Pincodes & Villages
       ctx.fillStyle = '#0369a1';
-      ctx.font = 'bold 15px monospace';
-      ctx.fillText(`PIN: ${pinText.slice(0, 30)}`, rx + 290, cursorY + 34);
+      ctx.font = 'bold 13.5px monospace';
+      pinLines.forEach((ln, li) => ctx.fillText(ln, rx + 275, cursorY + 30 + li * 18));
 
-      const villagesList = ct.pincodes.flatMap((p) => p.villages).slice(0, 6).join(', ');
+      const vilStartY = cursorY + 30 + pinLines.length * 18 + 4;
       ctx.fillStyle = '#334155';
-      ctx.font = '13px sans-serif';
-      ctx.fillText(villagesList.slice(0, 40), rx + 290, cursorY + 58);
-      if (villagesList.length > 40) {
-        ctx.fillText(villagesList.slice(40, 80), rx + 290, cursorY + 78);
-      }
+      ctx.font = '12.5px sans-serif';
+      vilLines.forEach((ln, li) => ctx.fillText(ln, rx + 275, vilStartY + li * 17));
 
       // Population & Area
       ctx.fillStyle = '#0f172a';
-      ctx.font = '900 20px sans-serif';
-      ctx.fillText(formatIN(ct.population), rx + 595, cursorY + 38);
-      ctx.fillStyle = '#047857';
-      ctx.font = 'bold 14px sans-serif';
-      ctx.fillText(`${formatIN(ct.areaKm2)} km²`, rx + 595, cursorY + 64);
+      ctx.font = '900 18.5px sans-serif';
+      ctx.fillText(formatIN(ct.population), rx + 655, cursorY + 35);
+      ctx.fillStyle = '#059669';
+      ctx.font = 'bold 13px sans-serif';
+      ctx.fillText(`${formatIN(ct.areaKm2)} km²  (${formatLakhs(ct.population)})`, rx + 655, cursorY + 60);
 
-      cursorY += rowH + 12;
+      cursorY += cardH + 10;
     });
 
-    // Bottom Total Summary Strip
+    // Bottom Official Total + Vector Gold/Emerald Stamp Block
+    const footerBoxY = Math.max(cursorY + 6, H - 170);
     ctx.fillStyle = '#ecfdf5';
-    ctx.strokeStyle = '#10b981';
-    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = '#059669';
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.roundRect(rx, cursorY + 4, rw, 66, 14);
+    ctx.roundRect(rx, footerBoxY, rw, 108, 14);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = '#064e3b';
-    ctx.font = '900 18px sans-serif';
+    ctx.font = '900 17px sans-serif';
     ctx.fillText(
-      `TOTAL ALLOTTED COVERAGE: ${counts.citiesCount} Cities · ${counts.pincodesCount} Pincodes · ~${formatIN(counts.villagesCount)} Villages`,
+      `TOTAL ALLOTTED: ${counts.citiesCount} Talukas  •  ${counts.pincodesCount} Pincodes  •  ~${formatIN(counts.villagesCount)} Villages`,
       rx + 20,
-      cursorY + 32
+      footerBoxY + 32
     );
     ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 16px sans-serif';
+    ctx.font = 'bold 15.5px sans-serif';
     ctx.fillText(
-      `Combined Population: ${formatIN(zone.population)} (${formatLakhs(zone.population)}) · Total Area: ${formatIN(zone.areaKm2)} km²`,
+      `Population: ${formatIN(zone.population)} (${formatLakhs(zone.population)})  •  Area: ${formatIN(zone.areaKm2)} km²`,
       rx + 20,
-      cursorY + 56
+      footerBoxY + 58
+    );
+    ctx.fillStyle = '#475569';
+    ctx.font = '12.5px sans-serif';
+    ctx.fillText(
+      `Exclusive B2B distributorship valid subject to MOQ of ${formatIN(zone.targetPackets)} pkts / ${zone.defaultValidityDays} days.`,
+      rx + 20,
+      footerBoxY + 84
     );
 
-    // 6. Footer
-    ctx.fillStyle = '#062c22';
-    ctx.fillRect(0, H - 44, W, 44);
-    ctx.fillStyle = '#d1fae5';
-    ctx.font = '14px sans-serif';
+    // Official Circular Emerald & Gold Seal Stamp on Right
+    const sealX = rx + rw - 68;
+    const sealY = footerBoxY + 54;
+    ctx.save();
+    ctx.translate(sealX, sealY);
+    ctx.rotate(-0.14);
+    ctx.beginPath();
+    ctx.arc(0, 0, 44, 0, Math.PI * 2);
+    ctx.strokeStyle = '#b45309';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, 38, 0, Math.PI * 2);
+    ctx.setLineDash([4, 3]);
+    ctx.strokeStyle = '#065f46';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#064e3b';
+    ctx.font = '900 9.5px sans-serif';
+    ctx.fillText('GAZI TALBINA', 0, -14);
+    ctx.fillStyle = '#b45309';
+    ctx.font = '900 11px sans-serif';
+    ctx.fillText('AUTHORIZED', 0, 2);
+    ctx.fillStyle = '#065f46';
+    ctx.font = 'bold 9.5px monospace';
+    ctx.fillText(zone.id, 0, 17);
+    ctx.restore();
+    ctx.textAlign = 'left';
+
+    // 7. Bottom Dark Emerald Legal Footer Strip
+    ctx.fillStyle = '#04261d';
+    ctx.fillRect(34, H - 52, W - 68, 22);
+    ctx.fillStyle = '#a7f3d0';
+    ctx.font = '12px sans-serif';
     ctx.fillText(
-      `ⓘ Gazi Talbina Private Limited · Official Zone Boundary & Territory Record (${zone.id}) · Generated on ${todayISO()}`,
-      42,
-      H - 16
+      `Gazi Talbina Private Limited  •  Official Territory Certificate (${zone.id})  •  Generated ${todayISO()}  •  Managed By ${zone.managedBy}`,
+      54,
+      H - 36
     );
-  }, [computedZone, district, districtRing, districtZones]);
+  }, [computedZone, district, districtRing, districtZones, logoLoaded]);
 
   useEffect(() => {
     if (viewTab === 'certificate') {

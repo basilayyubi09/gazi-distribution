@@ -80,6 +80,7 @@ interface DashboardViewProps {
   onUpdateUser?: (user: UserAccount) => void;
   onSyncSheets: (url: string) => Promise<void>;
   onSeedStarterZones: () => Promise<void>;
+  onResetAllTestData?: () => Promise<void>;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -111,6 +112,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onUpdateUser,
   onSyncSheets,
   onSeedStarterZones,
+  onResetAllTestData,
 }) => {
   const canEdit = role === 'super_admin' || role === 'admin';
   const isSuper = role === 'super_admin';
@@ -168,6 +170,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   // Tab 4: Users + Devices + Google Sheets
   const [apiUrl, setApiUrl] = useState(getSheetsApiUrl());
   const [syncing, setSyncing] = useState(false);
+  const [confirmResetData, setConfirmResetData] = useState(false);
   const [newUser, setNewUser] = useState({ name: '', username: '', password: '', phone: '', role: 'telecaller' as UserRole });
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showEditPassword, setShowEditPassword] = useState(false);
@@ -1541,6 +1544,49 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     Push Starter Zones
                   </button>
                 </div>
+
+                {onResetAllTestData && (
+                  <div className="pt-3 mt-2 border-t border-white/10 space-y-2">
+                    <div className="text-[11px] text-amber-200 font-semibold">
+                      Clear all existing zones/orders/assignments &amp; load fresh pre-filled dummy data (Green, Orange, Red, Available &amp; Plain zones for complete testing):
+                    </div>
+                    {confirmResetData ? (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={syncing}
+                          onClick={async () => {
+                            setSyncing(true);
+                            try {
+                              await onResetAllTestData();
+                            } finally {
+                              setSyncing(false);
+                              setConfirmResetData(false);
+                            }
+                          }}
+                          className="flex-1 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold cursor-pointer"
+                        >
+                          {syncing ? 'Resetting Data...' : 'Confirm Clear & Load Fresh Test Data'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmResetData(false)}
+                          className="px-3.5 py-2.5 rounded-xl bg-white/10 text-slate-200 font-bold cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmResetData(true)}
+                        className="w-full py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-300 font-extrabold cursor-pointer"
+                      >
+                        Reset All Data &amp; Load Fresh Test Dataset
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           </div>

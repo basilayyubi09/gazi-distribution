@@ -59,6 +59,7 @@ import {
   formatLakhs,
   getOrCreateDeviceId,
   getRecommendedZoneCount,
+  isCityDuplicateOrCovered,
   preserveDistributorsOnRegroup,
   rebalanceDistrictZonePolygons,
   recalcZoneTotals,
@@ -1191,6 +1192,43 @@ export function App() {
         </div>
       )}
 
+      {/* DISTRICT TALUKAS STRIP: SHOWS ALL TALUKAS UNDER SELECTED DISTRICT ON MAP */}
+      {viewMode === 'map' && level === 'district' && selectedDistrict && !cityBuilderMode && !inspectorOpen && (
+        <div className="fixed bottom-16 left-2.5 right-14 sm:right-4 sm:max-w-4xl z-20 hud-glass rounded-2xl px-3 py-2 text-xs border border-white/15">
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <div className="font-extrabold text-white truncate">
+              {selectedDistrict.name} · All Talukas ({selectedDistrict.cities.length})
+            </div>
+            <button
+              type="button"
+              onClick={() => setInspectorOpen(true)}
+              className="text-[11px] font-bold text-emerald-300 hover:text-emerald-200 cursor-pointer shrink-0"
+            >
+              Inspect Details →
+            </button>
+          </div>
+          <div className="flex items-center gap-1.5 overflow-x-auto thin-scroll pb-0.5">
+            {selectedDistrict.cities.map((taluka) => {
+              const covering = districtZones.find((cz) => isCityDuplicateOrCovered(taluka, cz.zone.cities));
+              const pillCls = covering
+                ? STATUS_COLORS[covering.status].pillClass
+                : 'bg-slate-800/80 text-slate-100 border-white/15 hover:bg-slate-700';
+              return (
+                <button
+                  type="button"
+                  key={taluka.id}
+                  onClick={() => handleSelectCity(taluka.id)}
+                  className={`px-2.5 py-1 rounded-xl border text-[11px] font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer transition ${pillCls}`}
+                >
+                  <span>{taluka.name}</span>
+                  <span className="text-[10px] opacity-75">{formatLakhs(taluka.population)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* CITY BUILDER BAR WHEN TAPPING CITIES TO MERGE INTO A ZONE */}
       {level === 'district' && selectedDistrict && cityBuilderMode && (
         <div className="fixed bottom-16 left-2.5 right-14 sm:right-auto sm:max-w-lg z-20 hud-glass rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs border border-emerald-400/50">
@@ -1229,14 +1267,12 @@ export function App() {
         </div>
       )}
 
-      {/* CITY VIEW BAR: TELLS CALLER EXACT ZONE & ALL CITIES COVERED + SPLIT / APPOINT */}
+      {/* CITY VIEW BAR: TELLS CALLER EXACT ZONE & ALL TALUKAS COVERED + APPOINT */}
       {level === 'city' && selectedCity && selectedDistrict && !inspectorOpen && (() => {
         const coveringZones = districtZones.filter(
           (cz) =>
             cz.zone.cityIds.includes(selectedCity.id) ||
-            cz.zone.cities.some(
-              (c) => c.id === selectedCity.id || c.name.toLowerCase() === selectedCity.name.toLowerCase()
-            )
+            isCityDuplicateOrCovered(selectedCity, cz.zone.cities)
         );
         const primary = coveringZones[0] || null;
         return (

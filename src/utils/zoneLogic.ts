@@ -444,24 +444,59 @@ export function buildCityGroupedZoneEdges(
  * Generates seamless whole-City Zones fitted inside a district's real boundary.
  * NEVER cuts or splits a City across multiple distributors unless explicitly split via Split City.
  */
+const TALUK_EQUIVALENCE: Record<string, string> = {
+  baglan: 'satana',
+  satana: 'baglan',
+  peth: 'peint',
+  peint: 'peth',
+  yevla: 'yeola',
+  yeola: 'yevla',
+  chandvad: 'chandwad',
+  chandwad: 'chandvad',
+  kalwan: 'kalvan',
+  kalvan: 'kalwan',
+  tnarasipura: 'tirumakudalnarsipur',
+  tirumakudalnarsipur: 'tnarasipura',
+  hdkote: 'heggadadevankote',
+  heggadadevankote: 'hdkote',
+  krnagar: 'krishnarajanagara',
+  krishnarajanagara: 'krnagar',
+  periyapatna: 'piriyapatna',
+  piriyapatna: 'periyapatna',
+  maredpalle: 'marredpally',
+  marredpally: 'maredpalle',
+  tirumalagiri: 'tirumalgiri',
+  tirumalgiri: 'tirumalagiri',
+  himayathnagar: 'himayatnagar',
+  himayatnagar: 'himayathnagar',
+};
+
 export function normalizeCityKey(name: string): string {
-  return name
+  const base = name
     .toLowerCase()
     .replace(/\([^)]*\)/g, '')
-    .replace(/\b(city|taluk|town|urban|rural|mun|corp|cantt)\b/g, '')
+    .replace(/\b(city|taluk|taluka|tehsil|mandal|town|urban|rural|mun|corp|cantt)\b/g, '')
     .replace(/[^a-z0-9]/g, '')
     .trim();
+  return TALUK_EQUIVALENCE[base] || base;
+}
+
+function getNormalizedCityTokens(name: string): string[] {
+  const parts = name
+    .split(/\s*(?:&|,|\/|\+| and )\s*/i)
+    .map((p) => normalizeCityKey(p))
+    .filter(Boolean);
+  const full = normalizeCityKey(name);
+  if (full && !parts.includes(full)) parts.push(full);
+  return parts;
 }
 
 export function isCityDuplicateOrCovered(candidate: CityGeo, existingCities: CityGeo[]): boolean {
-  const cKey = normalizeCityKey(candidate.name);
-  const cPins = new Set(candidate.pincodes.map((p) => p.code));
+  const cTokens = getNormalizedCityTokens(candidate.name);
   return existingCities.some((ec) => {
     if (ec.id === candidate.id) return true;
-    const eKey = normalizeCityKey(ec.name);
-    if (cKey && eKey && (cKey === eKey || cKey.includes(eKey) || eKey.includes(cKey))) return true;
-    if (ec.pincodes.some((p) => cPins.has(p.code))) return true;
-    if (Math.hypot(ec.lng - candidate.lng, ec.lat - candidate.lat) < 0.035) return true;
+    const eTokens = getNormalizedCityTokens(ec.name);
+    if (cTokens.some((ct) => eTokens.includes(ct))) return true;
     return false;
   });
 }

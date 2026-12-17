@@ -977,12 +977,12 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
               source: 'city-src',
               layout: {
                 'text-field': ['get', 'label'],
-                'text-size': 11,
+                'text-size': 10,
                 'text-font': ['Open Sans Semibold'],
-                'text-offset': [0, 1.35],
+                'text-offset': [0, 1.2],
                 'text-anchor': 'top',
                 'text-allow-overlap': true,
-                'text-padding': 4,
+                'text-padding': 2,
               },
               paint: {
                 'text-color': '#ffffff',

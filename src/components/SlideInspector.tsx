@@ -33,6 +33,7 @@ import {
   formatIN,
   formatLakhs,
   getRecommendedZoneCount,
+  isCityDuplicateOrCovered,
   STATUS_COLORS,
   ZONE_VISUAL_PALETTE,
 } from '../utils/zoneLogic';
@@ -120,12 +121,9 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
       : null);
 
   const canEdit = role === 'super_admin' || role === 'admin';
-  const assignedCityIdSet = new Set(districtZones.flatMap((cz) => cz.zone.cityIds));
-  const assignedCityNameSet = new Set(districtZones.flatMap((cz) => cz.zone.cities.map((c) => c.name.toLowerCase())));
+  const zonedCitiesList = districtZones.flatMap((cz) => cz.zone.cities);
   const freeCities = selectedDistrict
-    ? selectedDistrict.cities.filter(
-        (c) => !assignedCityIdSet.has(c.id) && !assignedCityNameSet.has(c.name.toLowerCase())
-      )
+    ? selectedDistrict.cities.filter((c) => !isCityDuplicateOrCovered(c, zonedCitiesList))
     : [];
 
   return (
@@ -259,7 +257,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                     <div className="min-w-0">
                       <div className="font-semibold text-white truncate">{d.name}</div>
                       <div className="text-[11px] text-slate-400">
-                        {formatLakhs(d.population)} · {formatIN(d.areaKm2)} km² · {d.pincodesCount} pins
+                        {formatLakhs(d.population)} · {formatIN(d.areaKm2)} km² · {d.cities.length} Talukas · {d.pincodesCount} pins
                       </div>
                     </div>
                     <ChevronRight className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -320,9 +318,9 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
             {canEdit && (
               <div className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-emerald-300">Group Cities into Zones</span>
+                  <span className="font-bold text-emerald-300">Group Talukas into Zones</span>
                   <span className="text-[11px] text-slate-300">
-                    {selectedDistrict.cities.length} Cities · ~{formatLakhs(Math.round(selectedDistrict.population / Math.max(1, zoneCount)))}/Z
+                    {selectedDistrict.cities.length} Talukas · ~{formatLakhs(Math.round(selectedDistrict.population / Math.max(1, zoneCount)))}/Z
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
@@ -370,11 +368,56 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
               </div>
             )}
 
-            {/* Zone Table: Zone | City/Taluka & Pop | Zone Total */}
+            {/* All Talukas under this District (Always Visible & Clickable) */}
+            {selectedDistrict.cities.length > 0 && (
+              <div className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-white text-xs">
+                    All Talukas in {selectedDistrict.name} ({selectedDistrict.cities.length})
+                  </span>
+                  <span className="text-[10px] text-slate-400">Tap any Taluka</span>
+                </div>
+                <div className="grid grid-cols-1 gap-1 max-h-48 overflow-y-auto thin-scroll">
+                  {selectedDistrict.cities.map((taluka) => {
+                    const covering = districtZones.find((cz) =>
+                      isCityDuplicateOrCovered(taluka, cz.zone.cities)
+                    );
+                    return (
+                      <button
+                        type="button"
+                        key={taluka.id}
+                        onClick={() => onSelectCity(taluka.id)}
+                        className="w-full text-left px-2.5 py-1.5 rounded-lg bg-slate-900/75 hover:bg-slate-800 border border-white/10 flex items-center justify-between gap-2 cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-[11.5px] font-semibold text-white truncate">
+                            {taluka.name}
+                          </div>
+                          <div className="text-[9.5px] text-slate-400 truncate">
+                            {formatIN(taluka.population)} pop · {taluka.areaKm2} km² · {taluka.pincodes.length} Pins
+                          </div>
+                        </div>
+                        {covering ? (
+                          <span className={`px-1.5 py-0.5 rounded text-[9.5px] font-extrabold shrink-0 ${STATUS_COLORS[covering.status].badgeClass}`}>
+                            {covering.zone.id.split('-').pop()}
+                          </span>
+                        ) : (
+                          <span className="px-1.5 py-0.5 rounded text-[9.5px] font-semibold bg-slate-700 text-slate-200 shrink-0">
+                            Open
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Zone Table: Zone | Taluka & Pop | Zone Total */}
             <div className="space-y-2">
               <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-400 px-1">
                 <span>Zone</span>
-                <span>Cities & Population</span>
+                <span>Talukas & Population</span>
                 <span>Zone Total</span>
               </div>
 

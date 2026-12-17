@@ -257,19 +257,42 @@ export function partitionPolygonVoronoi(
 
   // Ensure every seed is slightly unique so bisectors never collapse
   const uniqueSeeds: [number, number][] = seeds.map((s, idx) => {
-    const dupIdx = seeds.slice(0, idx).filter((o) => Math.hypot(o[0] - s[0], o[1] - s[1]) < 0.004).length;
+    const dupIdx = seeds.slice(0, idx).filter((o) => Math.hypot(o[0] - s[0], o[1] - s[1]) < 0.0025).length;
     if (dupIdx === 0) return s;
     const angle = (idx * 2.39996) % (Math.PI * 2);
-    return [s[0] + Math.cos(angle) * 0.015 * dupIdx, s[1] + Math.sin(angle) * 0.015 * dupIdx];
+    const radius = 0.008 * Math.ceil(dupIdx / 6 + 0.5);
+    return [s[0] + Math.cos(angle) * radius, s[1] + Math.sin(angle) * radius];
   });
+
+  const midLat = uniqueSeeds.reduce((acc, s) => acc + s[1], 0) / uniqueSeeds.length;
+  const cosLat = Math.cos((midLat * Math.PI) / 180);
+  const wDist = (a: [number, number], b: [number, number]) =>
+    Math.hypot((a[0] - b[0]) * cosLat, a[1] - b[1]);
 
   return uniqueSeeds.map((seedA, i) => {
     let poly = districtRing;
-    for (let j = 0; j < uniqueSeeds.length; j++) {
-      if (i === j) continue;
-      const next = clipPolygonToHalfPlane(poly, seedA, uniqueSeeds[j]);
+    // Sort candidate neighbors ascending by weighted distance so triangle-inequality early exit is exact & O(N)
+    const neighbors = uniqueSeeds
+      .map((seedB, j) => (i === j ? null : { seedB, d: wDist(seedA, seedB) }))
+      .filter((x): x is { seedB: [number, number]; d: number } => Boolean(x))
+      .sort((u, v) => u.d - v.d);
+
+    let maxVertexDist = 0;
+    for (const pt of poly) {
+      const d = wDist(seedA, pt);
+      if (d > maxVertexDist) maxVertexDist = d;
+    }
+
+    for (const { seedB, d } of neighbors) {
+      if (d * 0.5 > maxVertexDist + 0.002) break;
+      const next = clipPolygonToHalfPlane(poly, seedA, seedB);
       if (next.length >= 4) {
         poly = next;
+        maxVertexDist = 0;
+        for (const pt of poly) {
+          const vd = wDist(seedA, pt);
+          if (vd > maxVertexDist) maxVertexDist = vd;
+        }
       }
     }
     return poly;
@@ -351,13 +374,13 @@ export function computeDistrictVoronoiPolygons(
  */
 export function recalcZoneTotals(zone: ZoneRecord, zoneIndex?: number): ZoneRecord {
   const totalPop = zone.cities.reduce((s, c) => s + c.population, 0);
-  const totalArea = Math.max(10, zone.cities.reduce((s, c) => s + c.areaKm2, 0));
+  const totalArea = Math.max(5, zone.cities.reduce((s, c) => s + c.areaKm2, 0));
   const numLabel = zoneIndex !== undefined ? `Zone ${zoneIndex + 1}` : zone.name.split('·')[0].trim() || 'Zone';
   return {
     ...zone,
     areaKm2: totalArea,
     population: totalPop,
-    targetPackets: Math.max(4000, Math.round(totalPop / 100000) * 1000),
+    targetPackets: Math.max(500, Math.round(totalPop / 10000) * 100),
     cityIds: zone.cities.map((c) => c.id),
     name: `${numLabel} · ${zone.cities.map((c) => c.name).join(' & ') || zone.districtName}`,
   };
@@ -384,11 +407,21 @@ export function rebalanceDistrictZonePolygons(
   });
 }
 
+export const MAX_ZONES_PER_DISTRICT = 300;
+
+export function getZoneCountForTargetPop(district: DistrictRecord, targetPopPerZone: number): number {
+  const safeTarget = Math.max(5000, targetPopPerZone);
+  return Math.max(1, Math.min(MAX_ZONES_PER_DISTRICT, Math.round(district.population / safeTarget)));
+}
+
 export function getRecommendedZoneCount(district: DistrictRecord, targetPopPerZone = 600000): number {
   const cityCount = district.cities?.length || 0;
-  const popGuess = Math.max(1, Math.round(district.population / targetPopPerZone));
-  if (cityCount === 0) return Math.min(20, popGuess);
-  // Group whole cities (e.g. 2-3 adjacent cities per zone) without ever splitting a city!
+  const popGuess = Math.max(1, Math.round(district.population / Math.max(5000, targetPopPerZone)));
+  if (cityCount === 0) return Math.min(MAX_ZONES_PER_DISTRICT, popGuess);
+  if (targetPopPerZone < 500000) {
+    return Math.min(MAX_ZONES_PER_DISTRICT, popGuess);
+  }
+  // Default whole-Taluka starter count (can always be increased to 300 via target pop or custom count)
   return Math.max(1, Math.min(cityCount, Math.min(popGuess, Math.ceil(cityCount / 2) + (cityCount >= 4 ? 1 : 0))));
 }
 
@@ -494,11 +527,153 @@ function getNormalizedCityTokens(name: string): string[] {
 export function isCityDuplicateOrCovered(candidate: CityGeo, existingCities: CityGeo[]): boolean {
   const cTokens = getNormalizedCityTokens(candidate.name);
   return existingCities.some((ec) => {
-    if (ec.id === candidate.id) return true;
+    if (ec.id === candidate.id || ec.id.startsWith(`${candidate.id}-`)) return true;
     const eTokens = getNormalizedCityTokens(ec.name);
     if (cTokens.some((ct) => eTokens.includes(ct))) return true;
     return false;
   });
+}
+
+/**
+ * Expands a district's Taluka list down to Pincode -> Village -> Sector sub-units
+ * whenever the user wants MORE zones than the district has Talukas (e.g. >14 in Pune, or 10k-10L slabs).
+ */
+export function expandCityPoolForZoneCount(district: DistrictRecord, targetCount: number): CityGeo[] {
+  const baseCities = (district.cities || []).map((c) => ({ ...c }));
+  if (baseCities.length === 0 || targetCount <= baseCities.length) {
+    return baseCities;
+  }
+
+  const units: CityGeo[] = baseCities;
+  let guard = 0;
+  const maxSteps = targetCount * 3;
+
+  while (units.length < targetCount && guard++ < maxSteps) {
+    const needed = targetCount - units.length;
+
+    // 1. Prefer splitting the highest-population multi-pincode Taluka into individual Pincodes
+    let pinIdx = -1;
+    let bestPinPop = -1;
+    for (let i = 0; i < units.length; i++) {
+      if (units[i].pincodes.length > 1 && units[i].population > bestPinPop) {
+        bestPinPop = units[i].population;
+        pinIdx = i;
+      }
+    }
+    if (pinIdx >= 0) {
+      const parent = units.splice(pinIdx, 1)[0];
+      const totalWeights = parent.pincodes.reduce((s, p) => s + Math.max(1, p.villageCount || p.villages.length || 1), 0);
+      let remPop = parent.population;
+      let remArea = parent.areaKm2;
+      parent.pincodes.forEach((pin, idx) => {
+        const isLast = idx === parent.pincodes.length - 1;
+        const w = Math.max(1, pin.villageCount || pin.villages.length || 1);
+        const popShare = isLast ? Math.max(1000, remPop) : Math.max(1000, Math.round((parent.population * w) / totalWeights));
+        const areaShare = isLast ? Math.max(2, remArea) : Math.max(2, Math.round((parent.areaKm2 * w) / totalWeights));
+        remPop -= popShare;
+        remArea -= areaShare;
+        const leadVillage = pin.villages[0] ? ` · ${pin.villages[0]}` : '';
+        units.push({
+          id: `${parent.id}-P${pin.code}-${idx + 1}`,
+          name: `${parent.name} — ${pin.code}${leadVillage}`,
+          population: popShare,
+          areaKm2: areaShare,
+          lat: pin.lat || parent.lat,
+          lng: pin.lng || parent.lng,
+          pincodes: [pin],
+        });
+      });
+      continue;
+    }
+
+    // 2. Otherwise split the highest-population unit whose pincode has multiple villages into Village clusters
+    let vilIdx = -1;
+    let bestVilPop = -1;
+    for (let i = 0; i < units.length; i++) {
+      const vLen = units[i].pincodes[0]?.villages?.length || 0;
+      if (vLen > 1 && units[i].population > bestVilPop) {
+        bestVilPop = units[i].population;
+        vilIdx = i;
+      }
+    }
+    if (vilIdx >= 0) {
+      const parent = units.splice(vilIdx, 1)[0];
+      const pin = parent.pincodes[0];
+      const vList = pin.villages;
+      const chunksCount = Math.min(vList.length, needed + 1, 6);
+      const chunkSize = Math.ceil(vList.length / chunksCount);
+      let remPop = parent.population;
+      let remArea = parent.areaKm2;
+      const baseName = parent.name.split(' — ')[0];
+      let created = 0;
+      for (let c = 0; c < chunksCount; c++) {
+        const subVillages = vList.slice(c * chunkSize, (c + 1) * chunkSize);
+        if (subVillages.length === 0) continue;
+        created++;
+        const isLast = (c + 1) * chunkSize >= vList.length || c === chunksCount - 1;
+        const popShare = isLast ? Math.max(1000, remPop) : Math.max(1000, Math.round((parent.population * subVillages.length) / vList.length));
+        const areaShare = isLast ? Math.max(1, remArea) : Math.max(1, Math.round((parent.areaKm2 * subVillages.length) / vList.length));
+        remPop -= popShare;
+        remArea -= areaShare;
+        const angle = (c * 2 * Math.PI) / chunksCount;
+        const offsetLat = Number((parent.lat + Math.sin(angle) * 0.014).toFixed(4));
+        const offsetLng = Number((parent.lng + Math.cos(angle) * 0.014).toFixed(4));
+        units.push({
+          id: `${parent.id}-V${created}`,
+          name: `${baseName} — ${subVillages[0]} (${pin.code})`.replace(/\(([^)]+)\)/, '$1'),
+          population: popShare,
+          areaKm2: areaShare,
+          lat: offsetLat,
+          lng: offsetLng,
+          pincodes: [
+            {
+              ...pin,
+              lat: offsetLat,
+              lng: offsetLng,
+              villageCount: subVillages.length,
+              villages: subVillages,
+            },
+          ],
+        });
+      }
+      continue;
+    }
+
+    // 3. Final urban/micro-sector split (for dense 10k-50k target pops on high-density cities)
+    let secIdx = 0;
+    for (let i = 1; i < units.length; i++) {
+      if (units[i].population > units[secIdx].population) secIdx = i;
+    }
+    const parent = units.splice(secIdx, 1)[0];
+    if (parent.population < 4000) {
+      units.push(parent);
+      break;
+    }
+    const ways = Math.min(4, needed + 1);
+    let remPop = parent.population;
+    let remArea = parent.areaKm2;
+    for (let w = 0; w < ways; w++) {
+      const isLast = w === ways - 1;
+      const popShare = isLast ? Math.max(1000, remPop) : Math.max(1000, Math.round(parent.population / ways));
+      const areaShare = isLast ? Math.max(1, remArea) : Math.max(1, Math.round(parent.areaKm2 / ways));
+      remPop -= popShare;
+      remArea -= areaShare;
+      const angle = (w * 2 * Math.PI) / ways + 0.4;
+      const lat = Number((parent.lat + Math.sin(angle) * 0.009).toFixed(4));
+      const lng = Number((parent.lng + Math.cos(angle) * 0.009).toFixed(4));
+      units.push({
+        id: `${parent.id}-S${w + 1}`,
+        name: `${parent.name} — Sec ${w + 1}`,
+        population: popShare,
+        areaKm2: areaShare,
+        lat,
+        lng,
+        pincodes: parent.pincodes.map((p) => ({ ...p, lat, lng })),
+      });
+    }
+  }
+
+  return units;
 }
 
 export function autoSuggestZonesForDistrict(
@@ -508,16 +683,21 @@ export function autoSuggestZonesForDistrict(
   districtRing?: [number, number][],
   overrideCount?: number
 ): ZoneRecord[] {
-  const rawPool: CityGeo[] = district.cities || [];
+  const rawBaseCount = district.cities?.length || 0;
+  const computedFromPop = getZoneCountForTargetPop(district, targetPopPerZone);
   const requestedCount = overrideCount
-    ? Math.max(1, Math.min(20, overrideCount))
-    : getRecommendedZoneCount(district, targetPopPerZone);
+    ? Math.max(1, Math.min(MAX_ZONES_PER_DISTRICT, overrideCount))
+    : targetPopPerZone < 500000
+      ? computedFromPop
+      : getRecommendedZoneCount(district, targetPopPerZone);
 
+  const rawPool: CityGeo[] = expandCityPoolForZoneCount(district, requestedCount);
   const count = rawPool.length > 0 ? Math.min(rawPool.length, requestedCount) : requestedCount;
+  const isMicroSplit = rawBaseCount > 0 && count > rawBaseCount;
   const ring = districtRing && districtRing.length >= 4 ? districtRing : buildDistrictFallbackRing(district);
   const cityPool: CityGeo[] = rawPool.map((c) => ({ ...c }));
 
-  // Hub-Around-City Clustering: keep the District's Main HQ/City + surrounding suburbs (within ~20km) together in 1 unbroken Zone!
+  // Hub-Around-City Clustering: keep the District's Main HQ/City + surrounding suburbs together unless micro-splitting!
   const groupedCities: CityGeo[][] = Array.from({ length: count }, () => []);
   const remaining = [...cityPool];
 
@@ -530,10 +710,10 @@ export function autoSuggestZonesForDistrict(
         : remaining.sort((a, b) => b.population - a.population).shift()!;
     groupedCities[0].push(primaryHub);
 
-    // Pull immediate surrounding feeder towns (~0.20° ≈ 20 km around the primary hub) into the Hub Zone (if outer zones still have anchors)
+    // Pull immediate surrounding feeder towns (~20 km around HQ) only in Taluka-level mode
     if (count === 1) {
       groupedCities[0].push(...remaining.splice(0, remaining.length));
-    } else {
+    } else if (!isMicroSplit) {
       const keepForOuter = count - 1;
       for (let i = remaining.length - 1; i >= 0; i--) {
         if (remaining.length <= keepForOuter) break;
@@ -546,7 +726,7 @@ export function autoSuggestZonesForDistrict(
       }
     }
 
-    // Pick spread-out anchor Cities for the remaining outer Zones
+    // Pick spread-out anchor Cities/Sub-areas for the remaining Zones
     for (let z = 1; z < count && remaining.length > 0; z++) {
       let bestIdx = 0;
       let bestScore = -1;
@@ -566,15 +746,19 @@ export function autoSuggestZonesForDistrict(
       groupedCities[z].push(remaining.splice(bestIdx, 1)[0]);
     }
 
-    // Assign any remaining outer towns to their nearest outer Zone (never pulling outer rural towns needlessly into HQ)
+    // Assign remaining areas to nearest + balanced zone
+    const avgZonePop = Math.max(1000, district.population / count);
     remaining.forEach((ct) => {
       let bestIdx = 0;
-      let bestDist = Infinity;
+      let bestScore = Infinity;
       groupedCities.forEach((grp, idx) => {
         if (grp.length === 0) return;
         const minD = Math.min(...grp.map((g) => Math.hypot(ct.lng - g.lng, ct.lat - g.lat)));
-        if (minD < bestDist) {
-          bestDist = minD;
+        const grpPop = grp.reduce((s, g) => s + g.population, 0);
+        const popPenalty = isMicroSplit ? 1 + (grpPop / avgZonePop) * 0.45 : 1;
+        const score = minD * popPenalty;
+        if (score < bestScore) {
+          bestScore = score;
           bestIdx = idx;
         }
       });
@@ -627,13 +811,15 @@ export function autoSuggestZonesForDistrict(
         : Math.round(district.population / count);
     const zArea =
       assignedCities.length > 0
-        ? Math.max(10, assignedCities.reduce((s, c) => s + c.areaKm2, 0))
-        : Math.max(10, Math.round(district.areaKm2 / count));
+        ? Math.max(2, assignedCities.reduce((s, c) => s + c.areaKm2, 0))
+        : Math.max(2, Math.round(district.areaKm2 / count));
 
     const labelSuffix =
       i === 0 && zoneCities.length >= 2 && normalizeCityKey(zoneCities[0].name) === normalizeCityKey(district.name)
         ? `${zoneCities[0].name} & Around`
-        : zoneCities.map((ct) => ct.name).join(' & ');
+        : zoneCities.length > 3
+          ? `${zoneCities.slice(0, 2).map((ct) => ct.name).join(' & ')} +${zoneCities.length - 2} more`
+          : zoneCities.map((ct) => ct.name).join(' & ');
 
     zones.push({
       id: `${district.stateId}-${distCode}-Z${String(i + 1).padStart(2, '0')}`,
@@ -644,7 +830,7 @@ export function autoSuggestZonesForDistrict(
       name: `Zone ${i + 1} · ${labelSuffix}`,
       areaKm2: zArea,
       population: zPop,
-      targetPackets: Math.max(4000, Math.round(zPop / 100000) * 1000),
+      targetPackets: Math.max(500, Math.round(zPop / 10000) * 100),
       defaultValidityDays: 90,
       alertDaysThreshold: 15,
       managedBy: managedByOverride || district.managedBy || 'Unassigned',

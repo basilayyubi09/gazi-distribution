@@ -45,6 +45,7 @@ import {
   getRecommendedZoneCount,
   STATUS_COLORS,
 } from '../utils/zoneLogic';
+import { ZoneDivisionControls } from './ZoneDivisionControls';
 import { getSheetsApiUrl, setSheetsApiUrl } from '../services/sheetsApi';
 
 interface DashboardViewProps {
@@ -1022,36 +1023,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       )}
                     </div>
 
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2 bg-slate-950 rounded-xl p-1 border border-white/15">
-                        <button
-                          type="button"
-                          onClick={() => setZoneCount((c) => Math.max(1, c - 1))}
-                          className="w-9 h-9 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold text-base cursor-pointer"
-                        >
-                          -
-                        </button>
-                        <span className="px-3 font-extrabold text-white text-sm">{zoneCount} Zones</span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setZoneCount((c) =>
-                              Math.min(Math.max(1, selectedBuilderDist.cities.length || 20), c + 1)
-                            )
-                          }
-                          className="w-9 h-9 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold text-base cursor-pointer"
-                        >
-                          +
-                        </button>
-                      </div>
-
-                      <button
-                        onClick={() => onAutoSuggestZones(selectedBuilderDist, 600000, zoneCount)}
-                        className="flex-1 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm cursor-pointer"
-                      >
-                        {selectedBuilderDistZones.length > 0 ? `Regroup (${zoneCount}Z)` : `Create ${zoneCount} Zones`}
-                      </button>
-                    </div>
+                    <ZoneDivisionControls
+                      district={selectedBuilderDist}
+                      zoneCount={zoneCount}
+                      onChangeZoneCount={setZoneCount}
+                      onGenerate={(targetPop, count) => onAutoSuggestZones(selectedBuilderDist, targetPop, count)}
+                      hasExistingZones={selectedBuilderDistZones.length > 0}
+                      primaryClassName="flex-1 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm cursor-pointer"
+                    />
 
                     <div className="flex flex-wrap gap-2">
                       {onOpenZoneStudio && (

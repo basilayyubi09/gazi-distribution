@@ -37,6 +37,7 @@ import {
   STATUS_COLORS,
   ZONE_VISUAL_PALETTE,
 } from '../utils/zoneLogic';
+import { ZoneDivisionControls } from './ZoneDivisionControls';
 
 interface SlideInspectorProps {
   open: boolean;
@@ -326,47 +327,23 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
               </button>
             )}
 
-            {/* Simple - / + Whole-City Zone Builder */}
+            {/* Flexible Whole-Taluka OR Target-Population Micro-Zone Builder */}
             {canEdit && (
               <div className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-emerald-300">Group Talukas into Zones</span>
+                  <span className="font-bold text-emerald-300">Divide District into Zones</span>
                   <span className="text-[11px] text-slate-300">
-                    {selectedDistrict.cities.length} Talukas · ~{formatLakhs(Math.round(selectedDistrict.population / Math.max(1, zoneCount)))}/Z
+                    {selectedDistrict.cities.length} Talukas
                   </span>
                 </div>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 bg-slate-900 rounded-xl p-1 border border-white/15">
-                    <button
-                      type="button"
-                      onClick={() => setZoneCount((c) => Math.max(1, c - 1))}
-                      className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold text-sm cursor-pointer"
-                    >
-                      -
-                    </button>
-                    <span className="px-3 font-bold text-white">{zoneCount} Zones</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setZoneCount((c) =>
-                          Math.min(Math.max(1, selectedDistrict.cities.length || 20), c + 1)
-                        )
-                      }
-                      className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold text-sm cursor-pointer"
-                    >
-                      +
-                    </button>
-                  </div>
-                  <button
-                    onClick={() => onAutoSuggestZones(selectedDistrict, 600000, zoneCount)}
-                    className="flex-1 py-2.5 px-3 rounded-xl bg-emerald-500 text-slate-950 font-extrabold hover:bg-emerald-400 transition cursor-pointer"
-                  >
-                    {districtZones.length > 0 ? 'Regroup Zones' : 'Create Zones'}
-                  </button>
-                </div>
-                <div className="text-[10px] text-slate-400">
-                  1 distributor covers whole Cities cleanly (never splits a city).
-                </div>
+                <ZoneDivisionControls
+                  district={selectedDistrict}
+                  zoneCount={zoneCount}
+                  onChangeZoneCount={setZoneCount}
+                  onGenerate={(targetPop, count) => onAutoSuggestZones(selectedDistrict, targetPop, count)}
+                  hasExistingZones={districtZones.length > 0}
+                  primaryLabel={districtZones.length > 0 ? `Regroup (${zoneCount}Z)` : `Create ${zoneCount} Zones`}
+                />
                 {onOpenZoneStudio && (
                   <button
                     type="button"

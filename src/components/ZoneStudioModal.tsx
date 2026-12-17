@@ -29,6 +29,7 @@ import {
   recalcZoneTotals,
   ZONE_VISUAL_PALETTE,
 } from '../utils/zoneLogic';
+import { ZoneDivisionControls } from './ZoneDivisionControls';
 
 interface ZoneStudioModalProps {
   district: DistrictRecord | null;
@@ -213,13 +214,13 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
 
   const distCode = district.name.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || 'DST';
 
-  const handleAutoRegroup = () => {
+  const handleAutoRegroup = (targetPop = 600000, countOverride = autoCount) => {
     const generated = autoSuggestZonesForDistrict(
       effectiveDistrict,
-      600000,
+      targetPop,
       defaultTelecaller,
       districtRing,
-      autoCount
+      countOverride
     );
     const preserved = preserveDistributorsOnRegroup(draftZones, generated);
     setDraftZones(preserved);
@@ -567,44 +568,24 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
               </div>
             )}
 
-            {/* Quick Whole-City Auto-Cluster & Add Custom City */}
+            {/* Quick Auto-Division (Whole Cities OR Micro-Split by Population) & Add Custom City */}
             <div className="p-3.5 rounded-2xl bg-white/5 border border-white/10 space-y-3">
               <div className="flex items-center justify-between">
                 <span className="font-bold text-emerald-300 flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5" /> Auto-Group Whole Cities
+                  <Sparkles className="w-3.5 h-3.5" /> Auto-Divide Zones (Any Size)
                 </span>
                 <span className="text-[11px] text-slate-400">Preserves active distributors</span>
               </div>
-              <div className="flex items-center gap-2">
-                <div className="flex items-center gap-1 bg-slate-950 rounded-xl p-1 border border-white/15">
-                  <button
-                    type="button"
-                    onClick={() => setAutoCount((c) => Math.max(1, c - 1))}
-                    className="w-7 h-7 rounded-lg bg-white/10 text-white font-bold cursor-pointer"
-                  >
-                    -
-                  </button>
-                  <span className="px-2.5 font-bold text-white">{autoCount}Z</span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setAutoCount((c) =>
-                        Math.min(Math.max(1, effectiveDistrict.cities.length || 20), c + 1)
-                      )
-                    }
-                    className="w-7 h-7 rounded-lg bg-white/10 text-white font-bold cursor-pointer"
-                  >
-                    +
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleAutoRegroup}
-                  className="flex-1 py-2 px-3 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-extrabold cursor-pointer"
-                >
-                  Auto-Cluster Cities
-                </button>
-              </div>
+              <ZoneDivisionControls
+                district={effectiveDistrict}
+                zoneCount={autoCount}
+                onChangeZoneCount={setAutoCount}
+                onGenerate={(targetPop, count) => handleAutoRegroup(targetPop, count)}
+                hasExistingZones={draftZones.length > 0}
+                compact
+                primaryLabel={`Generate ${autoCount} Zones`}
+                primaryClassName="flex-1 py-2 px-3 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-extrabold cursor-pointer"
+              />
 
               <div className="flex gap-2 pt-1 border-t border-white/10">
                 <button

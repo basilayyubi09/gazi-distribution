@@ -31,6 +31,7 @@ import {
   buildWhatsAppRenewalUrl,
   formatIN,
   formatLakhs,
+  getRecommendedZoneCount,
   STATUS_COLORS,
   ZONE_VISUAL_PALETTE,
 } from '../utils/zoneLogic';
@@ -96,7 +97,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
   const [draftZoneName, setDraftZoneName] = React.useState('');
   React.useEffect(() => {
     if (selectedDistrict) {
-      setZoneCount(Math.max(1, Math.min(20, Math.round(selectedDistrict.population / 600000))));
+      setZoneCount(getRecommendedZoneCount(selectedDistrict));
       setPickedFreeCityIds([]);
       setEditingZoneId(null);
     }
@@ -300,13 +301,13 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
               </button>
             )}
 
-            {/* Simple - / + Zone Builder */}
+            {/* Simple - / + Whole-City Zone Builder */}
             {canEdit && (
               <div className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-emerald-300">Divide District into Zones</span>
+                  <span className="font-bold text-emerald-300">Group Cities into Zones</span>
                   <span className="text-[11px] text-slate-300">
-                    ~{formatLakhs(Math.round(selectedDistrict.population / Math.max(1, zoneCount)))} / zone
+                    {selectedDistrict.cities.length} Cities · ~{formatLakhs(Math.round(selectedDistrict.population / Math.max(1, zoneCount)))}/Z
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
@@ -321,7 +322,11 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                     <span className="px-3 font-bold text-white">{zoneCount} Zones</span>
                     <button
                       type="button"
-                      onClick={() => setZoneCount((c) => Math.min(20, c + 1))}
+                      onClick={() =>
+                        setZoneCount((c) =>
+                          Math.min(Math.max(1, selectedDistrict.cities.length || 20), c + 1)
+                        )
+                      }
                       className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold text-sm cursor-pointer"
                     >
                       +
@@ -331,8 +336,11 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                     onClick={() => onAutoSuggestZones(selectedDistrict, 600000, zoneCount)}
                     className="flex-1 py-2.5 px-3 rounded-xl bg-emerald-500 text-slate-950 font-extrabold hover:bg-emerald-400 transition cursor-pointer"
                   >
-                    {districtZones.length > 0 ? 'Update Zones' : 'Create Zones'}
+                    {districtZones.length > 0 ? 'Regroup Zones' : 'Create Zones'}
                   </button>
+                </div>
+                <div className="text-[10px] text-slate-400">
+                  1 distributor covers whole Cities cleanly (never splits a city).
                 </div>
               </div>
             )}

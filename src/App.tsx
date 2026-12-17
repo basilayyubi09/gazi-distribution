@@ -49,6 +49,7 @@ import {
   formatIN,
   formatLakhs,
   getOrCreateDeviceId,
+  getRecommendedZoneCount,
   rebalanceDistrictZonePolygons,
   recalcZoneTotals,
   splitCityIntoZones,
@@ -1293,7 +1294,7 @@ export function App() {
               onClick={() => handleAutoSuggestZones(selectedDistrict, 600000)}
               className="rounded-2xl px-3 py-2 text-xs font-extrabold flex items-center gap-1 bg-sky-400 text-slate-950 shadow-lg cursor-pointer shrink-0"
             >
-              <span>Auto ({Math.max(1, Math.min(20, Math.round(selectedDistrict.population / 600000)))}Z)</span>
+              <span>Auto ({getRecommendedZoneCount(selectedDistrict)}Z)</span>
             </button>
           </>
         )}

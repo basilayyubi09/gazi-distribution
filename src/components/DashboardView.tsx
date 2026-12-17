@@ -32,6 +32,7 @@ import {
   exportZonesToCSV,
   formatIN,
   formatLakhs,
+  getRecommendedZoneCount,
   STATUS_COLORS,
 } from '../utils/zoneLogic';
 import { getSheetsApiUrl, setSheetsApiUrl } from '../services/sheetsApi';
@@ -107,7 +108,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     () => districts.find((d) => d.id === builderDistId) || builderStateDists[0] || null,
     [districts, builderDistId, builderStateDists]
   );
-  const [zoneCount, setZoneCount] = useState(10);
+  const [zoneCount, setZoneCount] = useState(5);
 
   // Telecaller Bulk Assign
   const telecallers = useMemo(() => users.filter((u) => u.role === 'telecaller'), [users]);
@@ -553,7 +554,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         const first = districts.find((d) => d.stateId === sid);
                         if (first) {
                           setBuilderDistId(first.id);
-                          setZoneCount(Math.max(1, Math.min(20, Math.round(first.population / 600000))));
+                          setZoneCount(getRecommendedZoneCount(first));
                         }
                       }}
                       className="w-full rounded-xl bg-slate-950 border border-white/15 px-3 py-2.5 text-white"
@@ -570,7 +571,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       onChange={(e) => {
                         const d = districts.find((x) => x.id === e.target.value);
                         setBuilderDistId(e.target.value);
-                        if (d) setZoneCount(Math.max(1, Math.min(20, Math.round(d.population / 600000))));
+                        if (d) setZoneCount(getRecommendedZoneCount(d));
                       }}
                       className="w-full rounded-xl bg-slate-950 border border-white/15 px-3 py-2.5 text-white"
                     >
@@ -606,7 +607,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         <span className="px-3 font-extrabold text-white text-sm">{zoneCount} Zones</span>
                         <button
                           type="button"
-                          onClick={() => setZoneCount((c) => Math.min(20, c + 1))}
+                          onClick={() =>
+                            setZoneCount((c) =>
+                              Math.min(Math.max(1, selectedBuilderDist.cities.length || 20), c + 1)
+                            )
+                          }
                           className="w-9 h-9 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold text-base cursor-pointer"
                         >
                           +

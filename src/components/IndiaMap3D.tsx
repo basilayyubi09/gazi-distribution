@@ -727,8 +727,23 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
           }
         });
 
+        const activeCityZones =
+          level === 'city' && selectedCity
+            ? distZones.filter(
+                (cz) =>
+                  cz.zone.cityIds.includes(selectedCity.id) ||
+                  isCityDuplicateOrCovered(selectedCity, cz.zone.cities)
+              )
+            : [];
+
         const zonesToRender =
-          level === 'district' ? distZones : selectedZone ? [selectedZone] : distZones;
+          level === 'district'
+            ? distZones
+            : level === 'city'
+              ? activeCityZones
+              : selectedZone
+                ? [selectedZone]
+                : distZones;
 
         // Compute seamless organic Voronoi cells inside the real District GeoJSON ring
         const voronoiPolyById = new Map<string, [number, number][]>();
@@ -1099,10 +1114,14 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
           const cityZones = distZones.filter(
             (cz) =>
               cz.zone.cityIds.includes(selectedCity.id) ||
-              cz.zone.cities.some((c) => c.id === selectedCity.id || c.name.toLowerCase() === selectedCity.name.toLowerCase())
+              isCityDuplicateOrCovered(selectedCity, cz.zone.cities)
           );
 
-          const selCityPoly = cityPolyById.get(selectedCity.id);
+          const matchedCityObj =
+            cityPolyById.has(selectedCity.id)
+              ? selectedCity
+              : allDistrictCities.find((c) => isCityDuplicateOrCovered(selectedCity, [c])) || selectedCity;
+          const selCityPoly = cityPolyById.get(matchedCityObj.id);
           if (selCityPoly && selCityPoly.length >= 4) {
             map.addSource('city-poly-src', {
               type: 'geojson',
@@ -1115,7 +1134,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
                     properties: {
                       cityId: selectedCity.id,
                       fillColor: cityZones[0] ? STATUS_COLORS[cityZones[0].status].hex : '#0ea5e9',
-                      opacity: 0.34,
+                      opacity: 0.42,
                     },
                   },
                 ] as any,
@@ -1136,17 +1155,22 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
               source: 'city-poly-src',
               paint: {
                 'line-color': '#ffffff',
-                'line-width': 2.8,
-                'line-opacity': 0.96,
+                'line-width': 3.0,
+                'line-opacity': 0.98,
               },
             });
           }
+
+          const [cCenterLng, cCenterLat] =
+            selCityPoly && selCityPoly.length >= 4
+              ? computePolygonCentroid(selCityPoly)
+              : [selectedCity.lng, selectedCity.lat];
 
           // City center label + covering Zone label
           const cityCenterFeats: any[] = [
             {
               type: 'Feature',
-              geometry: { type: 'Point', coordinates: [selectedCity.lng, selectedCity.lat] },
+              geometry: { type: 'Point', coordinates: [cCenterLng, cCenterLat] },
               properties: {
                 cityId: selectedCity.id,
                 dotColor: cityZones[0] ? STATUS_COLORS[cityZones[0].status].hex : '#38bdf8',
@@ -1193,7 +1217,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
           if (cityZones.length > 0) {
             const zLabels = cityZones.map((cz, idx) => ({
               type: 'Feature',
-              geometry: { type: 'Point', coordinates: [selectedCity.lng, selectedCity.lat + 0.032 + idx * 0.024] },
+              geometry: { type: 'Point', coordinates: [cCenterLng, cCenterLat + 0.032 + idx * 0.024] },
               properties: {
                 zoneId: cz.zone.id,
                 label: `${cz.zone.name} (${cz.zone.distributor ? `${cz.zone.distributor.firmName} · ${cz.daysLeft}d` : 'AVAILABLE'})\nBy ${cz.zone.managedBy} · ${formatLakhs(cz.zone.population)} · ${formatIN(cz.zone.areaKm2)} km²`,
@@ -1223,10 +1247,9 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
 
           const cityPinFeats = selectedCity.pincodes.map((pin, pIdx) => {
             const vCount = pin.villageCount || pin.villages.length;
-            const tooClose = selectedCity.pincodes.slice(0, pIdx).some((o) => Math.hypot(o.lng - pin.lng, o.lat - pin.lat) < 0.01);
             const pAngle = (pIdx / Math.max(1, selectedCity.pincodes.length)) * Math.PI * 2;
-            const pLng = tooClose ? pin.lng + Math.cos(pAngle) * 0.026 : pin.lng;
-            const pLat = tooClose ? pin.lat - 0.012 + Math.sin(pAngle) * 0.018 : pin.lat;
+            const pLng = cCenterLng + Math.cos(pAngle) * 0.032;
+            const pLat = cCenterLat - 0.008 + Math.sin(pAngle) * 0.024;
             return {
               type: 'Feature',
               geometry: { type: 'Point', coordinates: [pLng, pLat] },
@@ -1273,7 +1296,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             });
           }
 
-          map.flyTo({ center: [selectedCity.lng, selectedCity.lat], zoom: 11.4, pitch: 30, duration: 900 });
+          map.flyTo({ center: [cCenterLng, cCenterLat], zoom: 11.1, pitch: 30, duration: 900 });
           return;
         }
 

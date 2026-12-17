@@ -180,13 +180,28 @@ export function App() {
   const selectedState = useMemo(() => states.find((s) => s.id === stateId) || null, [states, stateId]);
   const selectedDistrict = useMemo(() => districts.find((d) => d.id === districtId) || null, [districts, districtId]);
   const selectedZone = useMemo(() => computedZones.find((c) => c.zone.id === zoneId) || null, [computedZones, zoneId]);
-  const selectedCity: CityGeo | null = useMemo(
-    () =>
-      selectedZone?.zone.cities.find((c) => c.id === cityId) ||
-      selectedDistrict?.cities.find((c) => c.id === cityId) ||
-      null,
-    [selectedZone, selectedDistrict, cityId]
+  const districtZones = useMemo(
+    () => computedZones.filter((c) => c.zone.districtId === districtId),
+    [computedZones, districtId]
   );
+
+  const selectedCity: CityGeo | null = useMemo(() => {
+    if (!cityId) return null;
+    const fromZone = selectedZone?.zone.cities.find((c) => c.id === cityId);
+    if (fromZone) return fromZone;
+    for (const cz of districtZones) {
+      const hit = cz.zone.cities.find((c) => c.id === cityId);
+      if (hit) return hit;
+    }
+    const fromDist = selectedDistrict?.cities.find((c) => c.id === cityId);
+    if (fromDist) return fromDist;
+    for (const cz of computedZones) {
+      const hit = cz.zone.cities.find((c) => c.id === cityId);
+      if (hit) return hit;
+    }
+    return null;
+  }, [cityId, selectedZone, districtZones, selectedDistrict, computedZones]);
+
   const selectedPincode: PincodeGeo | null = useMemo(
     () => selectedCity?.pincodes.find((p) => p.code === pincodeCode) || null,
     [selectedCity, pincodeCode]
@@ -195,11 +210,6 @@ export function App() {
   const stateDistricts = useMemo(
     () => districts.filter((d) => d.stateId === stateId),
     [districts, stateId]
-  );
-
-  const districtZones = useMemo(
-    () => computedZones.filter((c) => c.zone.districtId === districtId),
-    [computedZones, districtId]
   );
 
   const assignedTelecaller = useMemo(() => {

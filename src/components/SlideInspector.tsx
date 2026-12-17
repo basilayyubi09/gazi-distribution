@@ -116,7 +116,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
       ? districtZones.find(
           (cz) =>
             cz.zone.cityIds.includes(selectedCity.id) ||
-            cz.zone.cities.some((c) => c.id === selectedCity.id || c.name.toLowerCase() === selectedCity.name.toLowerCase())
+            isCityDuplicateOrCovered(selectedCity, cz.zone.cities)
         ) || null
       : null);
 
@@ -192,6 +192,16 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
               )}
               <p className="text-xs text-slate-400">
                 {selectedZone.zone.districtName}, {selectedZone.zone.stateName}
+              </p>
+            </>
+          ) : (level === 'city' || level === 'pincode') && selectedCity && !activeZone ? (
+            <>
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-sky-400">
+                Open Taluka · Not Zoned Yet
+              </span>
+              <h2 className="text-base font-bold text-white truncate">{selectedCity.name}</h2>
+              <p className="text-xs text-slate-400">
+                {selectedDistrict?.name}, {selectedDistrict?.stateName} · {selectedCity.pincodes.length} Pincodes
               </p>
             </>
           ) : selectedDistrict && level === 'district' ? (
@@ -683,6 +693,77 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
               )}
             </div>
           </>
+        )}
+
+        {/* ================= OPEN / UNZONED TALUKA LEVEL ================= */}
+        {(level === 'city' || level === 'pincode') && selectedCity && !activeZone && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-2">
+              <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
+                <div className="text-slate-400">Population</div>
+                <div className="font-bold text-emerald-300 mt-0.5">{formatIN(selectedCity.population)}</div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
+                <div className="text-slate-400">Area</div>
+                <div className="font-bold text-white mt-0.5">{formatIN(selectedCity.areaKm2)} km²</div>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-sky-950/40 border border-sky-400/30 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-sky-300">Pincodes & Villages ({selectedCity.pincodes.length})</span>
+                <span className="text-[10px] text-slate-400">Tap PIN to zoom</span>
+              </div>
+              {selectedCity.pincodes.length === 0 ? (
+                <div className="text-[11px] text-slate-400">No pincodes mapped yet for this Taluka.</div>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {selectedCity.pincodes.map((p) => {
+                    const active = selectedPincode?.code === p.code;
+                    return (
+                      <button
+                        key={p.code}
+                        onClick={() => onSelectPincode(p.code)}
+                        className={`px-2.5 py-1 rounded-lg font-mono font-bold border transition cursor-pointer ${
+                          active
+                            ? 'bg-sky-400 text-slate-950 border-sky-300'
+                            : 'bg-slate-900 text-sky-300 border-sky-500/30 hover:bg-sky-500/20'
+                        }`}
+                      >
+                        PIN {p.code} ({p.villageCount || p.villages.length} villages)
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {selectedPincode && (
+                <div className="pt-2 border-t border-white/10 space-y-1.5">
+                  <div className="text-slate-400">
+                    Key Villages / Areas in <b className="text-white">{selectedPincode.code}</b>:
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {selectedPincode.villages.map((v) => (
+                      <span key={v} className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-200 border border-amber-500/30">
+                        {v}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {canEdit && selectedDistrict && onOpenZoneStudio && (
+              <button
+                type="button"
+                onClick={() => onOpenZoneStudio(selectedDistrict)}
+                className="w-full py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Sparkles className="w-4 h-4" />
+                Include {selectedCity.name} in a Zone (Zone Studio)
+              </button>
+            )}
+          </div>
         )}
 
         {/* ================= ZONE / CITY / PINCODE LEVEL ================= */}

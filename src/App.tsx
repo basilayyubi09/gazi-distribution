@@ -120,6 +120,7 @@ export function App() {
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [posterDistrict, setPosterDistrict] = useState<DistrictRecord | null>(null);
   const [territoryZone, setTerritoryZone] = useState<ZoneComputed | null>(null);
+  const [territoryAllottedZones, setTerritoryAllottedZones] = useState<ZoneComputed[] | null>(null);
   const [studioDistrict, setStudioDistrict] = useState<DistrictRecord | null>(null);
 
   const showToast = (msg: string) => {
@@ -856,9 +857,12 @@ export function App() {
         : `${form.firmName} activated on ${form.zoneId} (GREEN)!`
     );
     if (wasNewAppoint && primarySaved) {
-      const distPop =
-        districts.find((d) => d.id === primarySaved.districtId)?.population || primarySaved.population;
-      setTerritoryZone(computeZoneMetrics(primarySaved, distPop));
+      const savedList = Array.from(updatedMap.values()).map((zRec) => {
+        const dPop = districts.find((d) => d.id === zRec.districtId)?.population || zRec.population;
+        return computeZoneMetrics(zRec, dPop);
+      });
+      setTerritoryAllottedZones(savedList);
+      setTerritoryZone(savedList[0] || null);
     }
   };
 
@@ -1816,13 +1820,30 @@ export function App() {
 
       {territoryZone && (() => {
         const tzDist = districts.find((d) => d.id === territoryZone.zone.districtId) || null;
+        const firmLower = (territoryZone.zone.distributor?.firmName || '').trim().toLowerCase();
+        const panUpper = (territoryZone.zone.distributor?.panNumber || '').trim().toUpperCase();
+        const matchedAllotted =
+          territoryAllottedZones && territoryAllottedZones.length > 0
+            ? territoryAllottedZones
+            : firmLower
+              ? computedZones.filter(
+                  (c) =>
+                    c.zone.distributor &&
+                    (c.zone.distributor.firmName.trim().toLowerCase() === firmLower ||
+                      (panUpper && (c.zone.distributor.panNumber || '').trim().toUpperCase() === panUpper))
+                )
+              : [territoryZone];
         return (
           <ZoneTerritoryModal
             computedZone={territoryZone}
+            allottedZones={matchedAllotted}
             district={tzDist}
             districtZones={computedZones.filter((c) => c.zone.districtId === territoryZone.zone.districtId)}
             stateSlug={(states.find((s) => s.id === territoryZone.zone.stateId) as any)?.slug}
-            onClose={() => setTerritoryZone(null)}
+            onClose={() => {
+              setTerritoryZone(null);
+              setTerritoryAllottedZones(null);
+            }}
           />
         );
       })()}

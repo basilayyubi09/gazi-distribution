@@ -560,6 +560,10 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, z
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    const totalDistVillages = district.cities.reduce(
+      (sum, ct) => sum + ct.pincodes.reduce((ps, p) => ps + (p.villageCount || p.villages.length || 0), 0),
+      0
+    ) || district.villagesCount || 0;
     const avgPop = zones.length ? Math.round(district.population / zones.length) : district.population;
 
     // 1. Sky-tinted crisp light poster background
@@ -600,28 +604,29 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, z
     ctx.fillStyle = '#ffffff';
     ctx.fillText(titleRest, startX + prefixW, 78);
 
-    // 3. Sub-header KPIs (Left & Right above Map, Right above Table)
+    // 3. Sub-header KPIs (Population, Area + Cities/Villages, Avg/Distributor)
     const drawKpi = (x: number, y: number, w: number, label: string, val: string) => {
       ctx.fillStyle = '#ffffff';
       ctx.strokeStyle = '#062c22';
       ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.roundRect(x, y, w, 66, 20);
+      ctx.roundRect(x, y, w, 68, 18);
       ctx.fill();
       ctx.stroke();
 
       ctx.fillStyle = '#334155';
-      ctx.font = 'bold 17px sans-serif';
+      ctx.font = 'bold 14px sans-serif';
       ctx.textAlign = 'left';
-      ctx.fillText(label, x + 20, y + 26);
+      ctx.fillText(label, x + 16, y + 24);
 
       ctx.fillStyle = '#020617';
-      ctx.font = '900 28px sans-serif';
-      ctx.fillText(val, x + 20, y + 56);
+      ctx.font = '900 22px sans-serif';
+      ctx.fillText(val, x + 16, y + 54);
     };
 
-    drawKpi(48, 124, 360, `Total Population (${district.name})`, formatIN(district.population));
-    drawKpi(424, 124, 360, 'Average per Distributor (Approx.)', formatIN(avgPop));
+    drawKpi(48, 124, 240, `Total Population`, formatIN(district.population));
+    drawKpi(300, 124, 240, `Total Area (${formatIN(district.areaKm2)} km²)`, `${district.citiesCount || district.cities.length} Cities · ~${formatIN(totalDistVillages)} Villages`);
+    drawKpi(552, 124, 240, 'Avg Pop / Zone', formatIN(avgPop));
 
     // 4. LEFT HALF: REAL ORGANIC VORONOI MAP INSIDE DISTRICT GEOJSON
     const mapBox = { x: 48, y: 214, w: 740, h: H - 290 };
@@ -713,42 +718,53 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, z
       ctx.stroke();
     });
 
-    // Zone Pill + City / Population labels directly INSIDE each Zone polygon!
+    // Zone Pill + City / Population / Area / Villages labels directly INSIDE each Zone polygon!
     zones.forEach((cz, idx) => {
       const poly = voronoiPolys[idx] || cz.zone.polygon;
       const centroid = poly && poly.length >= 3 ? computePolygonCentroid(poly) : cz.zone.center;
       const [cx, cy] = project(centroid);
+      const zVillages = cz.zone.cities.reduce(
+        (sum, ct) => sum + ct.pincodes.reduce((ps, p) => ps + (p.villageCount || p.villages.length || 0), 0),
+        0
+      );
 
       // ZONE X Pill
       ctx.fillStyle = 'rgba(2, 6, 23, 0.88)';
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.roundRect(cx - 50, cy - 34, 100, 26, 13);
+      ctx.roundRect(cx - 50, cy - 42, 100, 24, 12);
       ctx.fill();
       ctx.stroke();
 
       ctx.fillStyle = '#ffffff';
-      ctx.font = '900 14px sans-serif';
+      ctx.font = '900 13.5px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(`ZONE ${idx + 1}`, cx, cy - 16);
+      ctx.fillText(`ZONE ${idx + 1}`, cx, cy - 25);
 
-      // Cities label + Population right inside polygon
+      // Cities label + Population + Area + City/Village Count inside polygon
       const citySummary = cz.zone.cities.map((c) => c.name).slice(0, 2).join(' & ');
       ctx.fillStyle = '#020617';
-      ctx.font = 'bold 17px sans-serif';
-      ctx.fillText(citySummary.slice(0, 24), cx + 1, cy + 12);
+      ctx.font = 'bold 15.5px sans-serif';
+      ctx.fillText(citySummary.slice(0, 24), cx + 1, cy + 1);
       ctx.fillStyle = '#ffffff';
-      ctx.fillText(citySummary.slice(0, 24), cx, cy + 11);
+      ctx.fillText(citySummary.slice(0, 24), cx, cy);
 
       const popLine = cz.zone.distributor
-        ? `${cz.zone.distributor.firmName.slice(0, 18)} (${cz.daysLeft}d)`
+        ? `${formatIN(cz.zone.population)} · ${cz.zone.distributor.firmName.slice(0, 12)}`
         : formatIN(cz.zone.population);
       ctx.fillStyle = '#020617';
-      ctx.font = '900 17px sans-serif';
-      ctx.fillText(popLine, cx + 1, cy + 34);
+      ctx.font = '900 15.5px sans-serif';
+      ctx.fillText(popLine, cx + 1, cy + 21);
       ctx.fillStyle = '#fef08a';
-      ctx.fillText(popLine, cx, cy + 33);
+      ctx.fillText(popLine, cx, cy + 20);
+
+      const metaLine = `${formatIN(cz.zone.areaKm2)} km² · ${cz.zone.cities.length}C · ~${formatIN(zVillages)}V`;
+      ctx.fillStyle = '#020617';
+      ctx.font = 'bold 13px sans-serif';
+      ctx.fillText(metaLine, cx + 1, cy + 39);
+      ctx.fillStyle = '#e0f2fe';
+      ctx.fillText(metaLine, cx, cy + 38);
     });
 
     // District title watermark under left map
@@ -769,11 +785,11 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, z
     ctx.roundRect(tx, ty, tw, 48, 12);
     ctx.fill();
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 18px sans-serif';
-    ctx.fillText('Zone', tx + 34, ty + 31);
-    ctx.fillText('Taluka / City', tx + 165, ty + 31);
-    ctx.fillText('Population', tx + 430, ty + 31);
-    ctx.fillText('Zone Total', tx + 585, ty + 31);
+    ctx.font = 'bold 17px sans-serif';
+    ctx.fillText('Zone / Area', tx + 24, ty + 31);
+    ctx.fillText('Taluka / City', tx + 160, ty + 31);
+    ctx.fillText('Pop & Villages', tx + 408, ty + 31);
+    ctx.fillText('Zone Total', tx + 576, ty + 31);
 
     let cursorY = ty + 58;
     zones.forEach((cz, idx) => {
@@ -781,6 +797,10 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, z
         colorMode === 'status'
           ? STATUS_COLORS[cz.status].hex
           : ZONE_VISUAL_PALETTE[idx % ZONE_VISUAL_PALETTE.length];
+      const zVillages = cz.zone.cities.reduce(
+        (sum, ct) => sum + ct.pincodes.reduce((ps, p) => ps + (p.villageCount || p.villages.length || 0), 0),
+        0
+      );
 
       ctx.fillStyle = '#ffffff';
       ctx.strokeStyle = '#cbd5e1';
@@ -790,56 +810,65 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, z
       ctx.fill();
       ctx.stroke();
 
-      // Colored ZONE badge on left
+      // Colored ZONE badge on left (with Area + Cities/Villages count)
       ctx.fillStyle = hex;
       ctx.beginPath();
-      ctx.roundRect(tx + 12, cursorY + 12, 130, dynamicRowH - 24, 12);
+      ctx.roundRect(tx + 12, cursorY + 10, 134, dynamicRowH - 20, 12);
       ctx.fill();
       ctx.fillStyle = '#ffffff';
-      ctx.font = '900 20px sans-serif';
+      ctx.font = '900 18px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(`ZONE ${idx + 1}`, tx + 77, cursorY + dynamicRowH / 2 + 2);
-      ctx.font = 'bold 12px sans-serif';
+      ctx.fillText(`ZONE ${idx + 1}`, tx + 79, cursorY + dynamicRowH / 2 - 4);
+      ctx.font = 'bold 11.5px sans-serif';
+      ctx.fillText(`${formatIN(cz.zone.areaKm2)} km²`, tx + 79, cursorY + dynamicRowH / 2 + 13);
       ctx.fillText(
-        cz.zone.distributor ? `${cz.daysLeft}d left` : `${cz.zone.cities.length} Area(s)`,
-        tx + 77,
-        cursorY + dynamicRowH / 2 + 20
+        `${cz.zone.cities.length}C · ~${formatIN(zVillages)}V`,
+        tx + 79,
+        cursorY + dynamicRowH / 2 + 28
       );
 
-      // Taluka / Cities & Individual Populations
+      // Taluka / Cities & Individual Populations + Villages
       ctx.textAlign = 'left';
       const cityList = cz.zone.cities.slice(0, 4);
       const lineStep = Math.min(22, Math.floor((dynamicRowH - 18) / Math.max(1, cityList.length)));
       const textTop = cursorY + (dynamicRowH - cityList.length * lineStep) / 2 + 14;
       cityList.forEach((ct, cIdx) => {
+        const ctVillages = ct.pincodes.reduce((ps, p) => ps + (p.villageCount || p.villages.length || 0), 0);
         ctx.fillStyle = '#0f172a';
-        ctx.font = 'bold 16px sans-serif';
-        ctx.fillText(ct.name.slice(0, 22), tx + 160, textTop + cIdx * lineStep);
+        ctx.font = 'bold 15px sans-serif';
+        ctx.fillText(ct.name.slice(0, 21), tx + 158, textTop + cIdx * lineStep);
 
         ctx.fillStyle = '#1e293b';
-        ctx.font = 'bold 16px sans-serif';
-        ctx.fillText(formatIN(ct.population), tx + 430, textTop + cIdx * lineStep);
+        ctx.font = 'bold 14.5px sans-serif';
+        ctx.fillText(`${formatIN(ct.population)} (${ctVillages}V)`, tx + 392, textTop + cIdx * lineStep);
       });
 
-      // Right tinted Zone Total Box
+      // Right tinted Zone Total Box (Pop + Area + Cities/Villages + Firm)
       ctx.fillStyle = `${hex}22`;
       ctx.strokeStyle = `${hex}66`;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.roundRect(tx + 566, cursorY + 10, tw - 578, dynamicRowH - 20, 12);
+      ctx.roundRect(tx + 566, cursorY + 8, tw - 578, dynamicRowH - 16, 12);
       ctx.fill();
       ctx.stroke();
 
       ctx.textAlign = 'center';
       ctx.fillStyle = '#0f172a';
-      ctx.font = '900 22px sans-serif';
-      ctx.fillText(formatIN(cz.zone.population), tx + 566 + (tw - 578) / 2, cursorY + dynamicRowH / 2 + 2);
-      ctx.fillStyle = '#334155';
-      ctx.font = 'bold 12px sans-serif';
+      ctx.font = '900 19px sans-serif';
+      ctx.fillText(formatIN(cz.zone.population), tx + 566 + (tw - 578) / 2, cursorY + dynamicRowH / 2 - 4);
+      ctx.fillStyle = '#065f46';
+      ctx.font = 'bold 11.5px sans-serif';
       ctx.fillText(
-        cz.zone.distributor ? cz.zone.distributor.firmName.slice(0, 16) : 'AVAILABLE',
+        `${formatIN(cz.zone.areaKm2)} km² · ${cz.zone.cities.length}C / ~${formatIN(zVillages)}V`,
         tx + 566 + (tw - 578) / 2,
-        cursorY + dynamicRowH / 2 + 22
+        cursorY + dynamicRowH / 2 + 14
+      );
+      ctx.fillStyle = '#334155';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.fillText(
+        cz.zone.distributor ? `${cz.zone.distributor.firmName.slice(0, 15)} (${cz.daysLeft}d)` : 'AVAILABLE',
+        tx + 566 + (tw - 578) / 2,
+        cursorY + dynamicRowH / 2 + 30
       );
       ctx.textAlign = 'left';
 
@@ -910,10 +939,25 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, z
     drawPoster();
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const a = document.createElement('a');
-    a.download = `${district.name.toLowerCase()}-gazi-distributor-zones.png`;
-    a.href = canvas.toDataURL('image/png');
-    a.click();
+    const filename = `${district.name.toLowerCase()}-gazi-distributor-zones.png`;
+    const triggerAnchor = (href: string, revokeAfter = false) => {
+      const a = document.createElement('a');
+      a.download = filename;
+      a.href = href;
+      a.rel = 'noopener';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      if (revokeAfter) setTimeout(() => URL.revokeObjectURL(href), 2000);
+    };
+    if (typeof canvas.toBlob === 'function') {
+      canvas.toBlob((blob) => {
+        if (blob) triggerAnchor(URL.createObjectURL(blob), true);
+        else triggerAnchor(canvas.toDataURL('image/png'));
+      }, 'image/png');
+    } else {
+      triggerAnchor(canvas.toDataURL('image/png'));
+    }
   };
 
   return (
@@ -978,6 +1022,7 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, z
 
 interface ZoneTerritoryModalProps {
   computedZone: ZoneComputed | null;
+  allottedZones?: ZoneComputed[];
   district: DistrictRecord | null;
   districtZones: ZoneComputed[];
   stateSlug?: string;
@@ -986,6 +1031,7 @@ interface ZoneTerritoryModalProps {
 
 export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
   computedZone,
+  allottedZones = [],
   district,
   districtZones,
   stateSlug,
@@ -996,9 +1042,68 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
   const [logoLoaded, setLogoLoaded] = useState(false);
   const [districtRing, setDistrictRing] = useState<[number, number][] | undefined>(undefined);
   const [viewTab, setViewTab] = useState<'details' | 'certificate'>('details');
+  const [scopeMode, setScopeMode] = useState<'all' | 'single'>('all');
   const [copied, setCopied] = useState(false);
   const [copiedPins, setCopiedPins] = useState(false);
   const [areaCheckQuery, setAreaCheckQuery] = useState('');
+
+  useEffect(() => {
+    setScopeMode('all');
+  }, [computedZone?.zone.id, allottedZones.length]);
+
+  const effectiveComputed = React.useMemo<ZoneComputed | null>(() => {
+    if (!computedZone) return null;
+    if (scopeMode === 'single' || allottedZones.length <= 1) return computedZone;
+
+    const mergedCitiesMap = new Map<string, ZoneComputed['zone']['cities'][number]>();
+    let totalPop = 0;
+    let totalArea = 0;
+    let totalTargetPkts = 0;
+    let totalOrderedPkts = 0;
+    let totalSharePct = 0;
+
+    allottedZones.forEach((az) => {
+      totalPop += az.zone.population;
+      totalArea += az.zone.areaKm2;
+      totalTargetPkts += az.zone.targetPackets;
+      totalOrderedPkts += az.zone.activeOrder?.packets || 0;
+      totalSharePct += az.populationSharePct;
+      az.zone.cities.forEach((c) => {
+        if (!mergedCitiesMap.has(c.id)) mergedCitiesMap.set(c.id, c);
+      });
+    });
+
+    const mergedCities = Array.from(mergedCitiesMap.values());
+    const shortZoneTags = allottedZones.map((az) => az.zone.id.split('-').pop() || az.zone.id);
+    const sameDistrict = new Set(allottedZones.map((az) => az.zone.districtId)).size === 1;
+    const base = computedZone.zone;
+    const combinedId =
+      allottedZones.length <= 3
+        ? allottedZones.map((az) => az.zone.id).join(' + ')
+        : `${base.id} (+${allottedZones.length - 1})`;
+
+    return {
+      ...computedZone,
+      populationSharePct: Math.min(100, Math.round(totalSharePct * 10) / 10),
+      zone: {
+        ...base,
+        id: combinedId,
+        name: `${allottedZones.length} Zones (${shortZoneTags.join(', ')})`,
+        districtName: sameDistrict ? base.districtName : `${allottedZones.length} Districts`,
+        areaKm2: totalArea,
+        population: totalPop,
+        targetPackets: totalTargetPkts,
+        cityIds: mergedCities.map((c) => c.id),
+        cities: mergedCities,
+        activeOrder: base.activeOrder
+          ? {
+              ...base.activeOrder,
+              packets: totalOrderedPkts || base.activeOrder.packets,
+            }
+          : null,
+      },
+    };
+  }, [computedZone, allottedZones, scopeMode]);
 
   useEffect(() => {
     const img = new Image();
@@ -1040,8 +1145,8 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
 
   const drawCertificate = React.useCallback(() => {
     const canvas = canvasRef.current;
-    if (!canvas || !computedZone) return;
-    const { zone, daysLeft, populationSharePct, status, remainingPct } = computedZone;
+    if (!canvas || !effectiveComputed) return;
+    const { zone, daysLeft, populationSharePct, status, remainingPct } = effectiveComputed;
     const counts = getZoneTerritoryCounts(zone);
     const excludedTalukas = getExcludedDistrictTalukas(zone, district?.cities);
     const isAppointed = Boolean(zone.distributor && zone.activeOrder);
@@ -1229,7 +1334,16 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
         label: isAppointed ? 'APPOINTED DISTRIBUTOR' : 'ZONE ALLOCATION STATUS',
         val: isAppointed ? zone.distributor!.firmName.slice(0, 28) : 'OPEN / VACANT TERRITORY',
         sub: isAppointed
-          ? `${zone.distributor!.ownerName}  •  Ph: ${zone.distributor!.phone}${zone.distributor!.gstNumber ? `  •  GST: ${zone.distributor!.gstNumber}` : ''}`
+          ? [
+              zone.distributor!.ownerName,
+              zone.distributor!.panNumber ? `PAN: ${zone.distributor!.panNumber}` : '',
+              zone.distributor!.gstNumber ? `GST: ${zone.distributor!.gstNumber}` : '',
+              !zone.distributor!.panNumber && !zone.distributor!.gstNumber && zone.distributor!.phone
+                ? `Ph: ${zone.distributor!.phone}`
+                : '',
+            ]
+              .filter(Boolean)
+              .join('  •  ')
           : `Target MOQ: ${formatIN(zone.targetPackets)} Packets / ${zone.defaultValidityDays} Days`,
       },
       {
@@ -1657,17 +1771,17 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
       54,
       H - 36
     );
-  }, [computedZone, district, districtRing, districtZones, logoLoaded]);
+  }, [effectiveComputed, district, districtRing, districtZones, logoLoaded]);
 
   useEffect(() => {
     drawCertificate();
   }, [viewTab, drawCertificate]);
 
-  if (!computedZone) return null;
-  const { zone, daysLeft, populationSharePct, status } = computedZone;
+  if (!effectiveComputed) return null;
+  const { zone, daysLeft, populationSharePct, status } = effectiveComputed;
   const counts = getZoneTerritoryCounts(zone);
   const excludedTalukas = getExcludedDistrictTalukas(zone, district?.cities);
-  const fullText = buildZoneTerritoryReportText(computedZone, district?.cities);
+  const fullText = buildZoneTerritoryReportText(effectiveComputed, district?.cities);
 
   const areaCheckResult = React.useMemo(() => {
     const q = areaCheckQuery.trim().toLowerCase();
@@ -1726,7 +1840,7 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
     drawCertificate();
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const filename = `${zone.id.toLowerCase()}-allotted-territory.png`;
+    const filename = `${zone.id.toLowerCase().replace(/[^a-z0-9-_]+/g, '-')}-allotted-territory.png`;
     const triggerAnchor = (href: string, revokeAfter = false) => {
       const a = document.createElement('a');
       a.download = filename;
@@ -1795,7 +1909,7 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
               <span>{copied ? 'Copied!' : 'Copy Full List'}</span>
             </button>
             <a
-              href={buildWhatsAppAllotmentUrl(computedZone, district?.cities)}
+              href={buildWhatsAppAllotmentUrl(effectiveComputed, district?.cities)}
               target="_blank"
               rel="noreferrer"
               className="px-3 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 font-bold flex items-center gap-1.5"
@@ -1817,6 +1931,35 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Multi-Zone Scope Switcher when Distributor holds 2+ Zones */}
+        {allottedZones.length > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-2xl bg-purple-950/50 border border-purple-400/35">
+            <span className="text-[11px] font-extrabold text-purple-200">
+              Multi-Zone Distributor ({allottedZones.length} Allotted Zones):
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setScopeMode('all')}
+                className={`px-3 py-1 rounded-xl font-extrabold cursor-pointer transition ${
+                  scopeMode === 'all' ? 'bg-purple-400 text-slate-950' : 'bg-white/10 text-slate-200 hover:bg-white/15'
+                }`}
+              >
+                All {allottedZones.length} Zones Combined
+              </button>
+              <button
+                type="button"
+                onClick={() => setScopeMode('single')}
+                className={`px-3 py-1 rounded-xl font-bold cursor-pointer transition ${
+                  scopeMode === 'single' ? 'bg-emerald-500 text-slate-950' : 'bg-white/10 text-slate-200 hover:bg-white/15'
+                }`}
+              >
+                Only {computedZone?.zone.id}
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* View Toggle: Complete Area Breakdown vs Certificate Visual */}
         <div className="flex items-center gap-2 border-b border-white/10 pb-2.5">
@@ -1842,6 +1985,31 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
 
         {viewTab === 'details' && (
           <div className="space-y-4">
+            {/* Multi-Zone Breakdown Strip */}
+            {scopeMode === 'all' && allottedZones.length > 1 && (
+              <div className="p-3 rounded-2xl bg-slate-950/80 border border-purple-400/30 space-y-2">
+                <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-purple-300">
+                  Included Zones in This Combined Certificate ({allottedZones.length} Zones)
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {allottedZones.map((az) => (
+                    <div key={az.zone.id} className="p-2.5 rounded-xl bg-white/5 border border-white/10">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-mono font-bold text-emerald-300">{az.zone.id}</span>
+                        <span className="text-[10px] font-bold text-amber-300">
+                          {formatIN(az.zone.activeOrder?.packets || az.zone.targetPackets)} pkts
+                        </span>
+                      </div>
+                      <div className="font-bold text-white truncate mt-0.5">{az.zone.name}</div>
+                      <div className="text-[10px] text-slate-400">
+                        {formatLakhs(az.zone.population)} · {formatIN(az.zone.areaKm2)} km² · {az.zone.cities.length} Cities
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Call-Desk Spoken Script Box */}
             <div className="p-3.5 rounded-2xl bg-emerald-950/60 border border-emerald-400/40 space-y-2">
               <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-emerald-300">

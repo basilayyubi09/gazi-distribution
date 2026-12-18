@@ -24,6 +24,7 @@ import {
   ZONE_VISUAL_PALETTE,
 } from '../utils/zoneLogic';
 import { getSheetsApiUrl, pushToGoogleSheets } from '../services/sheetsApi';
+import { InstallAppButton } from './InstallAppWidget';
 
 interface LoginGateProps {
   deviceId: string;
@@ -194,6 +195,8 @@ export const LoginGate: React.FC<LoginGateProps> = ({
         >
           {loading ? 'Verifying Device & Sheet...' : 'Verify Device & Sign In'}
         </button>
+
+        <InstallAppButton fullWidth />
 
         <div className="text-[11px] text-slate-400 text-center">
           Demo credentials: <span className="font-mono text-slate-200">superadmin / gazi@2026</span> ·{' '}

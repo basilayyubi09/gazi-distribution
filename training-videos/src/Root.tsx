@@ -56,7 +56,7 @@ export const RemotionRoot: React.FC = () => {
           roleTitle: 'Telecaller Portal Guide',
           badgeText: 'Module 1 · Call Desk & Sales Team',
           accentHex: '#10b981',
-          voiceoverFile: '',
+          voiceoverFile: 'audio/telecaller.mp3',
         }}
       />
       <Composition
@@ -70,7 +70,7 @@ export const RemotionRoot: React.FC = () => {
           roleTitle: 'Admin & Operations Guide',
           badgeText: 'Module 2 · Zone & Order Manager',
           accentHex: '#38bdf8',
-          voiceoverFile: '',
+          voiceoverFile: 'audio/admin.mp3',
         }}
       />
       <Composition
@@ -84,7 +84,7 @@ export const RemotionRoot: React.FC = () => {
           roleTitle: 'Super Admin Security Guide',
           badgeText: 'Module 3 · Team, Devices & Cloud',
           accentHex: '#f59e0b',
-          voiceoverFile: '',
+          voiceoverFile: 'audio/super_admin.mp3',
         }}
       />
     </Folder>

@@ -19,6 +19,7 @@ import { IndiaMap3D } from './components/IndiaMap3D';
 import { DashboardView } from './components/DashboardView';
 import { SlideInspector } from './components/SlideInspector';
 import { ZoneStudioModal } from './components/ZoneStudioModal';
+import { InstallAppButton } from './components/InstallAppWidget';
 import {
   DistributorModal,
   LoginGate,
@@ -1235,6 +1236,7 @@ export function App() {
             </button>
           </div>
           <div className="flex items-center gap-0.5 sm:hidden">
+            <InstallAppButton compact />
             {viewMode === 'map' && (
               <button
                 onClick={() => setMobileSearchOpen((v) => !v)}
@@ -1403,8 +1405,9 @@ export function App() {
         </div>
         )}
 
-        {/* Right: Role Pill + My Zones + Sign Out (Desktop) */}
+        {/* Right: Role Pill + My Zones + Install App + Sign Out (Desktop) */}
         <div className="hidden sm:flex pointer-events-auto items-center gap-2 hud-glass rounded-2xl px-3 py-1.5 text-xs order-2 sm:order-3">
+          <InstallAppButton />
           {currentUser.role === 'telecaller' && (
             <button
               onClick={() => setMyAssignedOnly((v) => !v)}

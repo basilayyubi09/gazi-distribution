@@ -40,14 +40,32 @@ function setupSheets() {
     }
   });
 
-  // Seed default Super Admin if Users is empty
+  // Seed production Super Admin, Admins, and Telecallers if Users is empty
   const userSheet = ss.getSheetByName(SHEETS.USERS);
   if (userSheet.getLastRow() <= 1) {
-    userSheet.appendRow(['USR-001', 'Gazi Super Admin', 'superadmin', 'gazi@2026', 'super_admin', '9800000001', true]);
-    userSheet.appendRow(['USR-002', 'Operations Manager', 'admin', 'admin@2026', 'admin', '9800000002', true]);
-    userSheet.appendRow(['USR-003', 'Zaid Shaikh', 'zaid', 'zaid@2026', 'telecaller', '9800000003', true]);
-    userSheet.appendRow(['USR-004', 'Imran Khan', 'imran', 'imran@2026', 'telecaller', '9800000004', true]);
-    userSheet.appendRow(['USR-005', 'Farhan Ali', 'farhan', 'farhan@2026', 'telecaller', '9800000005', true]);
+    const defaultUsers = [
+      ['USR-001', 'Osama', 'Osama', 'Osama@123', 'super_admin', '', true],
+      ['USR-002', 'Admin 1', 'admin1', 'Admin1@123', 'admin', '', true],
+      ['USR-003', 'Admin 2', 'admin2', 'Admin2@123', 'admin', '', true],
+      ['USR-004', 'Admin 3', 'admin3', 'Admin3@123', 'admin', '', true],
+      ['USR-005', 'Zareena', 'zareena', 'Zareena@123', 'telecaller', '', true],
+      ['USR-006', 'Tooba', 'tooba', 'Tooba@123', 'telecaller', '', true],
+      ['USR-007', 'Musfera', 'musfera', 'Musfera@123', 'telecaller', '', true],
+      ['USR-008', 'Iram', 'iram', 'Iram@123', 'telecaller', '', true],
+      ['USR-009', 'Swaleha', 'swaleha', 'Swaleha@123', 'telecaller', '', true],
+      ['USR-010', 'Aarfa', 'aarfa', 'Aarfa@123', 'telecaller', '', true],
+      ['USR-011', 'Faiza', 'faiza', 'Faiza@123', 'telecaller', '', true],
+      ['USR-012', 'Fauziya', 'fauziya', 'Fauziya@123', 'telecaller', '', true],
+      ['USR-013', 'Aaisha', 'aaisha', 'Aaisha@123', 'telecaller', '', true],
+      ['USR-014', 'Saniya', 'saniya', 'Saniya@123', 'telecaller', '', true],
+      ['USR-015', 'Misbah', 'misbah', 'Misbah@123', 'telecaller', '', true],
+      ['USR-016', 'Aaisha 2', 'aaisha2', 'Aaisha2@123', 'telecaller', '', true],
+      ['USR-017', 'Fatma', 'fatma', 'Fatma@123', 'telecaller', '', true],
+      ['USR-018', 'Aabit', 'aabit', 'Aabit@123', 'telecaller', '', true],
+      ['USR-019', 'Saim', 'saim', 'Saim@123', 'telecaller', '', true],
+      ['USR-020', 'Aadil', 'aadil', 'Aadil@123', 'telecaller', '', true],
+    ];
+    defaultUsers.forEach((row) => userSheet.appendRow(row));
   }
   return { ok: true, message: 'All Gazi Wellness Pvt. Ltd. sheets initialized.' };
 }
@@ -222,9 +240,41 @@ function doPost(e) {
       return jsonResponse(verifyDeviceAndRole(payload.username, payload.password, payload.deviceId, payload.deviceLabel));
     }
 
+    if (action === 'resetSuperAdminPassword') {
+      setupSheets();
+      const users = sheetToObjects(SHEETS.USERS);
+      const user = users.find(
+        (u) =>
+          String(u.username).trim().toLowerCase() === String(payload.username || '').trim().toLowerCase() &&
+          String(u.role).trim() === 'super_admin'
+      );
+      if (!user) {
+        return jsonResponse({ ok: false, error: 'SuperAdmin account not found. Only SuperAdmin can reset password here.' });
+      }
+      const props = PropertiesService.getScriptProperties();
+      const expectedKey = props.getProperty('SA_RECOVERY_KEY') || 'GAZI-OSAMA-2026';
+      if (String(payload.recoveryKey || '').trim() !== expectedKey) {
+        return jsonResponse({ ok: false, error: 'Invalid Master Recovery Key.' });
+      }
+      if (!payload.newPassword || String(payload.newPassword).length < 6) {
+        return jsonResponse({ ok: false, error: 'New password must be at least 6 characters.' });
+      }
+      upsertRow(SHEETS.USERS, 'id', user.id, { ...user, password: String(payload.newPassword) });
+      return jsonResponse({ ok: true, userId: user.id });
+    }
+
     // Server-side guard: Telecaller is strictly 100% View-Only
     if (actorRole === 'telecaller') {
       return jsonResponse({ ok: false, error: 'Permission denied: Telecaller is 100% View-Only.' });
+    }
+
+    if (action === 'setSuperAdminRecoveryKey') {
+      if (actorRole !== 'super_admin') return jsonResponse({ ok: false, error: 'Only Super Admin can update recovery key.' });
+      if (!payload.recoveryKey || String(payload.recoveryKey).trim().length < 6) {
+        return jsonResponse({ ok: false, error: 'Recovery key must be at least 6 characters.' });
+      }
+      PropertiesService.getScriptProperties().setProperty('SA_RECOVERY_KEY', String(payload.recoveryKey).trim());
+      return jsonResponse({ ok: true });
     }
 
     if (action === 'approveDevice' || action === 'revokeDevice') {
@@ -340,7 +390,7 @@ function doPost(e) {
     }
 
     if (action === 'resetTestDatabase') {
-      if (actorRole !== 'super_admin') return jsonResponse({ ok: false, error: 'Only Super Admin can reset test data.' });
+      if (actorRole !== 'super_admin') return jsonResponse({ ok: false, error: 'Only Super Admin can reset data.' });
       setupSheets();
       [SHEETS.ZONES, SHEETS.DISTRIBUTORS, SHEETS.ORDERS, SHEETS.HISTORY, SHEETS.ASSIGNMENTS].forEach((name) => {
         const s = getSS().getSheetByName(name);
@@ -348,6 +398,14 @@ function doPost(e) {
           s.deleteRows(2, s.getLastRow() - 1);
         }
       });
+
+      if (Array.isArray(payload.users) && payload.users.length > 0) {
+        const us = getSS().getSheetByName(SHEETS.USERS);
+        if (us && us.getLastRow() > 1) {
+          us.deleteRows(2, us.getLastRow() - 1);
+        }
+        payload.users.forEach((u) => upsertRow(SHEETS.USERS, 'id', u.id, u));
+      }
 
       (payload.assignments || []).forEach((a) => upsertRow(SHEETS.ASSIGNMENTS, 'districtId', a.districtId, a));
 

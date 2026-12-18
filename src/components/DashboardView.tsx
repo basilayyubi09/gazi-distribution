@@ -52,7 +52,13 @@ import {
 import { downloadFormattedExcel } from '../utils/excelExport';
 import { ZoneDivisionControls } from './ZoneDivisionControls';
 import { OrdersReportsView } from './OrdersReportsView';
-import { getSheetsApiUrl, setSheetsApiUrl } from '../services/sheetsApi';
+import {
+  getSheetsApiUrl,
+  getSuperAdminRecoveryKey,
+  pushToGoogleSheets,
+  setSheetsApiUrl,
+  setSuperAdminRecoveryKey,
+} from '../services/sheetsApi';
 
 interface DashboardViewProps {
   role: UserRole;
@@ -205,6 +211,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [newUser, setNewUser] = useState({ name: '', username: '', password: '', phone: '', role: 'telecaller' as UserRole });
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showEditPassword, setShowEditPassword] = useState(false);
+  const [saCurrentPass, setSaCurrentPass] = useState('');
+  const [saNewPass, setSaNewPass] = useState('');
+  const [saConfirmPass, setSaConfirmPass] = useState('');
+  const [showSaPasses, setShowSaPasses] = useState(false);
+  const [saRecoveryKey, setSaRecoveryKey] = useState(getSuperAdminRecoveryKey());
+  const [showSaRecoveryKey, setShowSaRecoveryKey] = useState(false);
+  const [saSecurityMsg, setSaSecurityMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [confirmRevokeKey, setConfirmRevokeKey] = useState<string | null>(null);
   const [busyDeviceKey, setBusyDeviceKey] = useState<string | null>(null);
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
@@ -1683,7 +1696,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 {onResetAllTestData && (
                   <div className="pt-3 mt-2 border-t border-white/10 space-y-2">
                     <div className="text-[11px] text-amber-200 font-semibold">
-                      Clear all existing zones/orders/assignments &amp; load fresh pre-filled dummy data (Green, Orange, Red, Available &amp; Plain zones for complete testing):
+                      Wipe all existing zones, orders &amp; assignments and reset to clean empty production state (keeps approved devices &amp; 20 staff accounts):
                     </div>
                     {confirmResetData ? (
                       <div className="flex items-center gap-2">
@@ -1701,7 +1714,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           }}
                           className="flex-1 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold cursor-pointer"
                         >
-                          {syncing ? 'Resetting Data...' : 'Confirm Clear & Load Fresh Test Data'}
+                          {syncing ? 'Wiping Data...' : 'Confirm Wipe & Clean Reset'}
                         </button>
                         <button
                           type="button"
@@ -1717,11 +1730,143 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         onClick={() => setConfirmResetData(true)}
                         className="w-full py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-300 font-extrabold cursor-pointer"
                       >
-                        Reset All Data &amp; Load Fresh Test Dataset
+                        Wipe All Data &amp; Start Clean Production
                       </button>
                     )}
                   </div>
                 )}
+              </div>
+
+              {/* SuperAdmin-Only Password Update & Master Recovery Key */}
+              <div className="p-5 rounded-2xl bg-slate-900/80 border border-amber-400/30 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-bold text-amber-300 flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-amber-400" /> SuperAdmin Password &amp; Recovery Key
+                  </h2>
+                  <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-bold uppercase">
+                    SuperAdmin Only
+                  </span>
+                </div>
+
+                {saSecurityMsg && (
+                  <div
+                    className={`p-2.5 rounded-xl text-[11px] font-semibold border ${
+                      saSecurityMsg.ok
+                        ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                        : 'bg-red-500/15 border-red-500/40 text-red-300'
+                    }`}
+                  >
+                    {saSecurityMsg.text}
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  <div className="text-[11px] text-slate-300 font-bold">Update SuperAdmin Login Password</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div className="relative">
+                      <input
+                        type={showSaPasses ? 'text' : 'password'}
+                        value={saCurrentPass}
+                        onChange={(e) => setSaCurrentPass(e.target.value)}
+                        placeholder="Current Password"
+                        className="w-full rounded-xl bg-slate-950 border border-white/15 pl-3 pr-8 py-2 text-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowSaPasses((v) => !v)}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                      >
+                        {showSaPasses ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                    <input
+                      type={showSaPasses ? 'text' : 'password'}
+                      value={saNewPass}
+                      onChange={(e) => setSaNewPass(e.target.value)}
+                      placeholder="New Password (min 6)"
+                      className="rounded-xl bg-slate-950 border border-white/15 px-3 py-2 text-white"
+                    />
+                    <input
+                      type={showSaPasses ? 'text' : 'password'}
+                      value={saConfirmPass}
+                      onChange={(e) => setSaConfirmPass(e.target.value)}
+                      placeholder="Confirm New Password"
+                      className="rounded-xl bg-slate-950 border border-white/15 px-3 py-2 text-white"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setSaSecurityMsg(null);
+                      const saAccount = users.find((u) => u.role === 'super_admin');
+                      if (!saAccount) return;
+                      if (saCurrentPass !== (saAccount.password || '')) {
+                        setSaSecurityMsg({ ok: false, text: 'Current SuperAdmin password is incorrect.' });
+                        return;
+                      }
+                      if (saNewPass.length < 6) {
+                        setSaSecurityMsg({ ok: false, text: 'New password must be at least 6 characters.' });
+                        return;
+                      }
+                      if (saNewPass !== saConfirmPass) {
+                        setSaSecurityMsg({ ok: false, text: 'New password and Confirm password do not match.' });
+                        return;
+                      }
+                      if (onUpdateUser) {
+                        onUpdateUser({ ...saAccount, password: saNewPass });
+                      }
+                      setSaCurrentPass('');
+                      setSaNewPass('');
+                      setSaConfirmPass('');
+                      setSaSecurityMsg({ ok: true, text: `SuperAdmin (@${saAccount.username}) password updated & synced!` });
+                    }}
+                    className="w-full py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold cursor-pointer"
+                  >
+                    Update SuperAdmin Password
+                  </button>
+                </div>
+
+                <div className="pt-3 border-t border-white/10 space-y-2">
+                  <div className="text-[11px] text-slate-300 font-bold">
+                    Master Recovery Key (Used for SuperAdmin Forgot Password on Login Screen)
+                  </div>
+                  <div className="flex gap-2">
+                    <div className="relative flex-1">
+                      <input
+                        type={showSaRecoveryKey ? 'text' : 'password'}
+                        value={saRecoveryKey}
+                        onChange={(e) => setSaRecoveryKey(e.target.value)}
+                        placeholder="Master Recovery Key"
+                        className="w-full rounded-xl bg-slate-950 border border-white/15 pl-3 pr-9 py-2 text-white font-mono"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowSaRecoveryKey((v) => !v)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                      >
+                        {showSaRecoveryKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setSaSecurityMsg(null);
+                        if (saRecoveryKey.trim().length < 6) {
+                          setSaSecurityMsg({ ok: false, text: 'Recovery Key must be at least 6 characters.' });
+                          return;
+                        }
+                        setSuperAdminRecoveryKey(saRecoveryKey.trim());
+                        await pushToGoogleSheets('setSuperAdminRecoveryKey', role, currentDeviceId, {
+                          recoveryKey: saRecoveryKey.trim(),
+                        });
+                        setSaSecurityMsg({ ok: true, text: 'Master Recovery Key saved & synced!' });
+                      }}
+                      className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-bold cursor-pointer"
+                    >
+                      Save Key
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>

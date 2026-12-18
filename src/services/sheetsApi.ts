@@ -7,7 +7,9 @@ import type {
 } from '../types';
 import { getSeedDevices, SEED_ASSIGNMENTS, SEED_USERS, SEED_ZONES } from '../data/seedData';
 
-const DB_SCHEMA_VERSION = 'gazi_clean_v2';
+const DB_SCHEMA_VERSION = 'gazi_prod_v3';
+
+export const DEFAULT_SUPERADMIN_RECOVERY_KEY = 'GAZI-OSAMA-2026';
 
 const STORAGE_KEYS = {
   API_URL: 'gazi_sheets_webapp_url_v1',
@@ -18,7 +20,19 @@ const STORAGE_KEYS = {
   ZONES: 'gazi_zones_v1',
   ORDERS: 'gazi_orders_v1',
   SESSION_USER: 'gazi_session_user_v1',
+  SA_RECOVERY_KEY: 'gazi_sa_recovery_key_v1',
 };
+
+export function getSuperAdminRecoveryKey(): string {
+  return localStorage.getItem(STORAGE_KEYS.SA_RECOVERY_KEY) || DEFAULT_SUPERADMIN_RECOVERY_KEY;
+}
+
+export function setSuperAdminRecoveryKey(key: string): void {
+  const clean = key.trim();
+  if (clean) {
+    localStorage.setItem(STORAGE_KEYS.SA_RECOVERY_KEY, clean);
+  }
+}
 
 export interface AppDbState {
   users: UserAccount[];

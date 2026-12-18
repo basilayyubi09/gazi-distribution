@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Check, Copy, Download, Eye, EyeOff, Lock, MessageCircle, Printer, Search, ShieldAlert, X } from 'lucide-react';
+import { ArrowLeft, Check, Copy, Download, Eye, EyeOff, KeyRound, Lock, MessageCircle, Printer, Search, ShieldAlert, X } from 'lucide-react';
 import type {
   ApprovedDevice,
   DistrictRecord,
@@ -23,7 +23,7 @@ import {
   todayISO,
   ZONE_VISUAL_PALETTE,
 } from '../utils/zoneLogic';
-import { getSheetsApiUrl, pushToGoogleSheets } from '../services/sheetsApi';
+import { getSheetsApiUrl, getSuperAdminRecoveryKey, pushToGoogleSheets } from '../services/sheetsApi';
 import { InstallAppButton } from './InstallAppWidget';
 
 interface LoginGateProps {
@@ -33,6 +33,7 @@ interface LoginGateProps {
   devices: ApprovedDevice[];
   onLoginSuccess: (user: UserAccount) => void;
   onRegisterPendingDevice: (user: UserAccount) => void;
+  onResetSuperAdminPassword?: (userId: string, newPassword: string) => void;
 }
 
 export const LoginGate: React.FC<LoginGateProps> = ({
@@ -42,13 +43,24 @@ export const LoginGate: React.FC<LoginGateProps> = ({
   devices,
   onLoginSuccess,
   onRegisterPendingDevice,
+  onResetSuperAdminPassword,
 }) => {
-  const [username, setUsername] = useState('superadmin');
-  const [password, setPassword] = useState('gazi@2026');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [pendingMsg, setPendingMsg] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
   const [loading, setLoading] = useState(false);
+
+  // SuperAdmin-Only Forgot Password state
+  const [forgotMode, setForgotMode] = useState(false);
+  const [saUser, setSaUser] = useState('Osama');
+  const [recoveryKey, setRecoveryKey] = useState('');
+  const [newSaPass, setNewSaPass] = useState('');
+  const [confirmSaPass, setConfirmSaPass] = useState('');
+  const [showSaResetPass, setShowSaResetPass] = useState(false);
+  const [showRecoveryKey, setShowRecoveryKey] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -96,8 +108,8 @@ export const LoginGate: React.FC<LoginGateProps> = ({
       return;
     }
 
-    const expectedPass = user.password || (user.username === 'superadmin' ? 'gazi@2026' : `${user.username}@2026`);
-    if (password !== expectedPass) {
+    const expectedPass = user.password || '';
+    if (!expectedPass || password !== expectedPass) {
       setError('Incorrect password.');
       return;
     }
@@ -120,6 +132,190 @@ export const LoginGate: React.FC<LoginGateProps> = ({
       `Device ${deviceId} is not yet authorized for ${user.name}. Share this Device ID with Super Admin to approve access.`
     );
   };
+
+  const handleResetSuperAdminSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setPendingMsg('');
+    setSuccessMsg('');
+
+    const target = users.find(
+      (u) => u.username.toLowerCase() === saUser.trim().toLowerCase()
+    );
+    if (!target || target.role !== 'super_admin') {
+      setError('Password reset is restricted to SuperAdmin only. Admins & Telecallers must contact SuperAdmin.');
+      return;
+    }
+    if (newSaPass.length < 6) {
+      setError('New password must be at least 6 characters.');
+      return;
+    }
+    if (newSaPass !== confirmSaPass) {
+      setError('New password and Confirm password do not match.');
+      return;
+    }
+
+    setLoading(true);
+    const apiUrl = getSheetsApiUrl();
+    if (apiUrl) {
+      const res = await pushToGoogleSheets('resetSuperAdminPassword', 'super_admin', deviceId, {
+        username: saUser.trim(),
+        recoveryKey: recoveryKey.trim(),
+        newPassword: newSaPass,
+      });
+      if (res.ok) {
+        setLoading(false);
+        onResetSuperAdminPassword?.(target.id, newSaPass);
+        setSuccessMsg('SuperAdmin password reset successfully! Sign in with your new password.');
+        setUsername(target.username);
+        setPassword('');
+        setRecoveryKey('');
+        setNewSaPass('');
+        setConfirmSaPass('');
+        setForgotMode(false);
+        return;
+      }
+      if (res.error && !res.error.toLowerCase().includes('network') && !res.error.toLowerCase().includes('unknown')) {
+        setLoading(false);
+        setError(res.error);
+        return;
+      }
+    }
+
+    setLoading(false);
+    if (recoveryKey.trim() !== getSuperAdminRecoveryKey()) {
+      setError('Invalid Master Recovery Key.');
+      return;
+    }
+    onResetSuperAdminPassword?.(target.id, newSaPass);
+    setSuccessMsg('SuperAdmin password reset successfully! Sign in with your new password.');
+    setUsername(target.username);
+    setPassword('');
+    setRecoveryKey('');
+    setNewSaPass('');
+    setConfirmSaPass('');
+    setForgotMode(false);
+  };
+
+  if (forgotMode) {
+    return (
+      <div className="fixed inset-0 z-50 bg-slate-950 flex items-center justify-center p-4">
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(245,158,11,0.18),transparent_55%)]" />
+        <form
+          onSubmit={handleResetSuperAdminSubmit}
+          className="relative w-full max-w-md hud-glass rounded-3xl p-6 space-y-4 border border-amber-400/25"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="w-10 h-10 rounded-full bg-amber-500/20 border border-amber-400/40 flex items-center justify-center">
+                <KeyRound className="w-5 h-5 text-amber-300" />
+              </div>
+              <div>
+                <h2 className="text-base font-extrabold text-white">SuperAdmin Password Reset</h2>
+                <p className="text-[11px] text-amber-300 font-semibold">Restricted to SuperAdmin Only</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => { setForgotMode(false); setError(''); }}
+              className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="p-2.5 rounded-xl bg-white/5 border border-white/10 text-[11px] text-slate-300">
+            Enter your SuperAdmin username and Master Recovery Key to set a new password. Admins &amp; Telecallers cannot reset passwords here.
+          </div>
+
+          <div className="space-y-3">
+            <div>
+              <label className="block text-xs text-slate-300 mb-1">SuperAdmin Username</label>
+              <input
+                value={saUser}
+                onChange={(e) => setSaUser(e.target.value)}
+                required
+                placeholder="Osama"
+                className="w-full rounded-xl bg-slate-900/80 border border-white/15 px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-amber-400"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-300 mb-1">Master Recovery Key</label>
+              <div className="relative">
+                <input
+                  type={showRecoveryKey ? 'text' : 'password'}
+                  value={recoveryKey}
+                  onChange={(e) => setRecoveryKey(e.target.value)}
+                  required
+                  placeholder="Enter Master Recovery Key"
+                  className="w-full rounded-xl bg-slate-900/80 border border-white/15 pl-3.5 pr-10 py-2.5 text-sm text-white font-mono focus:outline-none focus:border-amber-400"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowRecoveryKey((v) => !v)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-400 hover:text-white cursor-pointer"
+                >
+                  {showRecoveryKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs text-slate-300 mb-1">New Password</label>
+              <div className="relative">
+                <input
+                  type={showSaResetPass ? 'text' : 'password'}
+                  value={newSaPass}
+                  onChange={(e) => setNewSaPass(e.target.value)}
+                  required
+                  placeholder="Minimum 6 characters"
+                  className="w-full rounded-xl bg-slate-900/80 border border-white/15 pl-3.5 pr-10 py-2.5 text-sm text-white focus:outline-none focus:border-amber-400"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowSaResetPass((v) => !v)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-400 hover:text-white cursor-pointer"
+                >
+                  {showSaResetPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs text-slate-300 mb-1">Confirm New Password</label>
+              <input
+                type={showSaResetPass ? 'text' : 'password'}
+                value={confirmSaPass}
+                onChange={(e) => setConfirmSaPass(e.target.value)}
+                required
+                placeholder="Re-enter new password"
+                className="w-full rounded-xl bg-slate-900/80 border border-white/15 px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-amber-400"
+              />
+            </div>
+          </div>
+
+          {error && (
+            <div className="p-2.5 rounded-xl bg-red-500/15 border border-red-500/40 text-red-300 text-xs flex items-center gap-2">
+              <ShieldAlert className="w-4 h-4 shrink-0" /> {error}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full py-3 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-60 text-slate-950 font-extrabold text-sm transition cursor-pointer"
+          >
+            {loading ? 'Resetting Password...' : 'Reset SuperAdmin Password'}
+          </button>
+          <button
+            type="button"
+            onClick={() => { setForgotMode(false); setError(''); }}
+            className="w-full py-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 font-semibold text-xs cursor-pointer"
+          >
+            Back to Sign In
+          </button>
+        </form>
+      </div>
+    );
+  }
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-950 flex items-center justify-center p-4">
@@ -174,9 +370,23 @@ export const LoginGate: React.FC<LoginGateProps> = ({
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
             </div>
+            <div className="flex justify-end mt-1.5">
+              <button
+                type="button"
+                onClick={() => { setForgotMode(true); setError(''); setSuccessMsg(''); }}
+                className="text-[11px] font-semibold text-amber-300 hover:text-amber-200 underline underline-offset-2 cursor-pointer"
+              >
+                SuperAdmin Forgot Password?
+              </button>
+            </div>
           </div>
         </div>
 
+        {successMsg && (
+          <div className="p-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs flex items-center gap-2">
+            <Check className="w-4 h-4 shrink-0" /> {successMsg}
+          </div>
+        )}
         {error && (
           <div className="p-2.5 rounded-xl bg-red-500/15 border border-red-500/40 text-red-300 text-xs flex items-center gap-2">
             <ShieldAlert className="w-4 h-4 shrink-0" /> {error}
@@ -199,9 +409,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({
         <InstallAppButton fullWidth />
 
         <div className="text-[11px] text-slate-400 text-center">
-          Demo credentials: <span className="font-mono text-slate-200">superadmin / gazi@2026</span> ·{' '}
-          <span className="font-mono text-slate-200">admin / admin@2026</span> ·{' '}
-          <span className="font-mono text-slate-200">zaid / zaid@2026</span>
+          Authorized GAZI WELLNESS PVT LTD Staff Only · Device-Verified Access
         </div>
       </form>
     </div>

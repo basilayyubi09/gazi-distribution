@@ -1038,6 +1038,22 @@ export function App() {
             };
           });
         }}
+        onResetSuperAdminPassword={async (userId, newPassword) => {
+          let updatedUser: UserAccount | null = null;
+          updateDb((prev) => ({
+            ...prev,
+            users: prev.users.map((u) => {
+              if (u.id === userId && u.role === 'super_admin') {
+                updatedUser = { ...u, password: newPassword };
+                return updatedUser;
+              }
+              return u;
+            }),
+          }));
+          if (updatedUser) {
+            await pushToGoogleSheets('saveUser', 'super_admin', deviceId, updatedUser);
+          }
+        }}
       />
     );
   }
@@ -1194,14 +1210,15 @@ export function App() {
             setPincodeCode(null);
             setLevel('india');
             const res = await pushToGoogleSheets('resetTestDatabase', currentUser.role, deviceId, {
+              users: freshDb.users,
               assignments: freshDb.assignments,
               zones: freshDb.zones,
               devices: freshDb.devices,
             });
             if (!res.ok) {
-              showToast(`Fresh test data loaded locally. Sheets warning: ${res.error}`);
+              showToast(`Clean production data loaded locally. Sheets warning: ${res.error}`);
             } else {
-              showToast(`All old data cleared! Fresh pre-filled test dataset loaded locally & on Google Sheets.`);
+              showToast(`All old zones, orders & assignments cleared! Fresh clean production data synced.`);
             }
           }}
         />

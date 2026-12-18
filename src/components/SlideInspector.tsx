@@ -314,11 +314,16 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
             <div className="grid grid-cols-3 gap-1.5">
               <div className="p-2 rounded-xl bg-emerald-950/60 border border-emerald-500/30">
                 <div className="text-[9.5px] uppercase tracking-wide text-emerald-300 font-semibold">
-                  Population
+                  Pop (2026 Est.)
                 </div>
                 <div className="text-xs font-black text-white mt-0.5">
                   {formatIN(selectedDistrict.population)}
                 </div>
+                {selectedDistrict.census2011Population && (
+                  <div className="text-[9px] text-emerald-200/80 mt-0.5">
+                    C2011: {formatIN(selectedDistrict.census2011Population)}
+                  </div>
+                )}
               </div>
               <div className="p-2 rounded-xl bg-sky-950/50 border border-sky-500/30">
                 <div className="text-[9.5px] uppercase tracking-wide text-sky-300 font-semibold">
@@ -409,7 +414,9 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                             {taluka.name}
                           </div>
                           <div className="text-[9.5px] text-slate-400 truncate">
-                            {formatIN(taluka.population)} pop · {taluka.areaKm2} km² · {taluka.pincodes.length} Pins
+                            {formatIN(taluka.population)} pop
+                            {taluka.census2011Population ? ` (C11: ${formatLakhs(taluka.census2011Population)})` : ''}
+                            {` · ${taluka.areaKm2} km² · ${taluka.pincodes.length} Pins`}
                           </div>
                         </div>
                         {covering ? (
@@ -726,8 +733,13 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
           <div className="space-y-3">
             <div className="grid grid-cols-2 gap-2">
               <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
-                <div className="text-slate-400">Population</div>
+                <div className="text-slate-400">Population (2026 Est.)</div>
                 <div className="font-bold text-emerald-300 mt-0.5">{formatIN(selectedCity.population)}</div>
+                {selectedCity.census2011Population && (
+                  <div className="text-[10px] text-slate-400 mt-0.5">
+                    Census 2011: {formatIN(selectedCity.census2011Population)}
+                  </div>
+                )}
               </div>
               <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
                 <div className="text-slate-400">Area</div>
@@ -990,7 +1002,10 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                 <div className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="font-bold text-white">{selectedCity.name}</span>
-                    <span className="text-slate-400">Pop: {formatIN(selectedCity.population)}</span>
+                    <span className="text-slate-400">
+                      Pop: {formatIN(selectedCity.population)}
+                      {selectedCity.census2011Population ? ` (C11: ${formatIN(selectedCity.census2011Population)})` : ''}
+                    </span>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {selectedCity.pincodes.map((p) => {

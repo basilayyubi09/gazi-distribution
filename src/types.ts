@@ -40,6 +40,9 @@ export interface CityGeo {
   name: string;
   areaKm2: number;
   population: number;
+  census2011Population?: number;
+  sdtcode11?: string;
+  subdtLgd?: number;
   lat: number;
   lng: number;
   pincodes: PincodeGeo[];
@@ -123,6 +126,7 @@ export interface DistrictRecord {
   name: string;
   areaKm2: number;
   population: number;
+  census2011Population?: number;
   citiesCount: number;
   pincodesCount: number;
   villagesCount: number;
@@ -138,6 +142,7 @@ export interface StateRecord {
   type: 'State' | 'UT';
   areaKm2: number;
   population: number;
+  census2011Population?: number;
   districtsCount: number;
   center: [number, number]; // [lng, lat]
   zoom: number;

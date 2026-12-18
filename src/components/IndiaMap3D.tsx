@@ -179,6 +179,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
   const markersRef = useRef<maplibregl.Marker[]>([]);
   const overviewGeoRef = useRef<any>(null);
   const stateGeoCacheRef = useRef<Record<string, any>>({});
+  const subdistGeoCacheRef = useRef<Record<string, any>>({});
   const [mapReady, setMapReady] = useState(false);
 
   const cityBuilderModeRef = useRef(cityBuilderMode);
@@ -737,13 +738,77 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
 
       // ================= LEVEL 3+: DISTRICT ZONES -> CITIES -> PINCODES -> VILLAGES =================
       if (selectedDistrict) {
+        const slug = (selectedState as any)?.slug || (selectedDistrict as any)?.stateSlug || '';
+        let subdistGeo = slug ? subdistGeoCacheRef.current[slug] : null;
+        if (slug && !subdistGeo) {
+          try {
+            const res = await fetch(`./data/geo/subdistricts/${slug}.geojson`);
+            if (res.ok) {
+              subdistGeo = await res.json();
+              subdistGeoCacheRef.current[slug] = subdistGeo;
+            }
+          } catch (err) {
+            console.error('Failed to load real subdistrict GeoJSON', err);
+          }
+        }
+        if (cancelled) return;
+
+        const normGeoName = (s: string) =>
+          String(s || '')
+            .toLowerCase()
+            .replace(/&/g, 'and')
+            .replace(/[^a-z0-9]/g, '');
+
+        const lgdById = new Map<number, any>();
+        const lgdBySdt = new Map<string, any>();
+        const lgdByDtAndName = new Map<string, any>();
+        const lgdByName = new Map<string, any>();
+        if (subdistGeo?.features) {
+          for (const f of subdistGeo.features) {
+            const p = f.properties || {};
+            if (p.subdtLgd) lgdById.set(Number(p.subdtLgd), f);
+            if (p.sdtcode11 && !lgdBySdt.has(String(p.sdtcode11))) {
+              lgdBySdt.set(String(p.sdtcode11), f);
+            }
+            const dn = normGeoName(p.dtname);
+            const sn = normGeoName(p.sdtname);
+            if (dn && sn) lgdByDtAndName.set(`${dn}::${sn}`, f);
+            if (sn && !lgdByName.has(sn)) lgdByName.set(sn, f);
+          }
+        }
+
+        const findRealSubdistFeature = (city: CityGeo): any | null => {
+          if (city.subdtLgd && lgdById.has(Number(city.subdtLgd))) {
+            return lgdById.get(Number(city.subdtLgd));
+          }
+          if (city.sdtcode11 && lgdBySdt.has(String(city.sdtcode11))) {
+            return lgdBySdt.get(String(city.sdtcode11));
+          }
+          const dn = normGeoName(selectedDistrict.name);
+          const cn = normGeoName(city.name);
+          return lgdByDtAndName.get(`${dn}::${cn}`) || lgdByName.get(cn) || null;
+        };
+
+        const getOuterRing = (geom: any): [number, number][] | null => {
+          if (!geom) return null;
+          if (geom.type === 'Polygon') return geom.coordinates[0] || null;
+          if (geom.type === 'MultiPolygon') {
+            let best: [number, number][] | null = null;
+            for (const poly of geom.coordinates || []) {
+              if (poly[0] && (!best || poly[0].length > best.length)) best = poly[0];
+            }
+            return best;
+          }
+          return null;
+        };
+
         const distZones = computedZones.filter(
           (cz) =>
             cz.zone.districtId === selectedDistrict.id &&
             (!myAssignedOnly || cz.zone.managedBy.toLowerCase() === currentUserName.toLowerCase())
         );
 
-        // Build seamless organic Voronoi polygon for EVERY City inside the District (matching State/District appearance!)
+        // Fallback ring only used if a user creates a custom city not found in real LGD boundaries
         const districtFallbackBox = selectedDistrict.bbox || [
           selectedDistrict.center[0] - 0.35,
           selectedDistrict.center[1] - 0.35,
@@ -774,22 +839,39 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
           });
         });
         selectedDistrict.cities.forEach((c) => {
-          // Never add a duplicate catalog city if a Zone already covers that City (by name/pincode/coords)!
           if (!isCityDuplicateOrCovered(c, zonedCitiesList)) {
             allCitiesMap.set(c.id, c);
           }
         });
         const allDistrictCities = Array.from(allCitiesMap.values());
-        const cityPolygons = partitionPolygonVoronoi(
-          districtParentRing,
-          allDistrictCities.map((c) => [c.lng, c.lat])
-        );
+
+        // Match REAL LGD sub-district polygons first; Voronoi fallback ONLY for unmatched custom entries
+        const cityGeomById = new Map<string, any>();
         const cityPolyById = new Map<string, [number, number][]>();
-        allDistrictCities.forEach((c, idx) => {
-          if (cityPolygons[idx] && cityPolygons[idx].length >= 4) {
-            cityPolyById.set(c.id, cityPolygons[idx]);
+        let hasAnyRealCityGeom = false;
+        allDistrictCities.forEach((c) => {
+          const realFeat = findRealSubdistFeature(c);
+          if (realFeat?.geometry) {
+            cityGeomById.set(c.id, realFeat.geometry);
+            const ring = getOuterRing(realFeat.geometry);
+            if (ring && ring.length >= 4) cityPolyById.set(c.id, ring);
+            hasAnyRealCityGeom = true;
           }
         });
+
+        const fallbackCities = allDistrictCities.filter((c) => !cityGeomById.has(c.id));
+        if (fallbackCities.length > 0 && !hasAnyRealCityGeom) {
+          const voronoiFallback = partitionPolygonVoronoi(
+            districtParentRing,
+            fallbackCities.map((c) => [c.lng, c.lat])
+          );
+          fallbackCities.forEach((c, idx) => {
+            if (voronoiFallback[idx] && voronoiFallback[idx].length >= 4) {
+              cityPolyById.set(c.id, voronoiFallback[idx]);
+              cityGeomById.set(c.id, { type: 'Polygon', coordinates: [voronoiFallback[idx]] });
+            }
+          });
+        }
 
         const activeCityZones =
           level === 'city' && selectedCity
@@ -852,8 +934,9 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
 
           const cityPolyFeats = allDistrictCities
             .map((city) => {
+              const geom = cityGeomById.get(city.id);
               const poly = cityPolyById.get(city.id);
-              if (!poly || poly.length < 4) return null;
+              if (!geom && (!poly || poly.length < 4)) return null;
               const zonesForCity = cityZoneMap.get(city.id) || [];
               const primaryZone = zonesForCity[0];
               const isPicked = selectedBuilderCityIds.includes(city.id);
@@ -866,11 +949,13 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
                   : getDistinctStateColor(city.id);
               return {
                 type: 'Feature',
-                geometry: { type: 'Polygon', coordinates: [poly] },
+                geometry: geom || { type: 'Polygon', coordinates: [poly] },
                 properties: {
                   cityId: city.id,
                   fillColor,
                   opacity: isPicked ? 0.78 : visible ? (primaryZone ? 0.62 : 0.48) : 0.14,
+                  strokeWidth: primaryZone ? 2.6 : 1.4,
+                  strokeColor: primaryZone ? '#ffffff' : 'rgba(255,255,255,0.82)',
                 },
               };
             })
@@ -890,70 +975,120 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             },
           });
 
-          // Exact edge separation: internal same-zone city borders (thin dashed) vs Zone outer borders (bold 3.4px solid white!)
-          const { zoneOuterEdges, internalCityEdges } = buildCityGroupedZoneEdges(
-            allDistrictCities,
-            cityPolyById,
-            cityToZoneId
-          );
-
-          if (internalCityEdges.length > 0) {
-            map.addSource('city-internal-src', {
-              type: 'geojson',
-              data: {
-                type: 'FeatureCollection',
-                features: [
-                  {
-                    type: 'Feature',
-                    geometry: { type: 'MultiLineString', coordinates: internalCityEdges },
-                    properties: {},
-                  },
-                ] as any,
-              },
-            });
+          if (hasAnyRealCityGeom) {
+            // Render exact 100% REAL LGD Taluka/Tehsil/Mandal borders directly!
             map.addLayer({
               id: 'city-poly-line',
               type: 'line',
-              source: 'city-internal-src',
+              source: 'city-poly-src',
               paint: {
-                'line-color': 'rgba(255,255,255,0.75)',
-                'line-width': 1.4,
-                'line-dasharray': [2.5, 2],
+                'line-color': ['get', 'strokeColor'],
+                'line-width': ['get', 'strokeWidth'],
+                'line-opacity': 0.95,
               },
             });
+          } else {
+            // Voronoi fallback edge separation
+            const { zoneOuterEdges, internalCityEdges } = buildCityGroupedZoneEdges(
+              allDistrictCities,
+              cityPolyById,
+              cityToZoneId
+            );
+
+            if (internalCityEdges.length > 0) {
+              map.addSource('city-internal-src', {
+                type: 'geojson',
+                data: {
+                  type: 'FeatureCollection',
+                  features: [
+                    {
+                      type: 'Feature',
+                      geometry: { type: 'MultiLineString', coordinates: internalCityEdges },
+                      properties: {},
+                    },
+                  ] as any,
+                },
+              });
+              map.addLayer({
+                id: 'city-poly-line',
+                type: 'line',
+                source: 'city-internal-src',
+                paint: {
+                  'line-color': 'rgba(255,255,255,0.75)',
+                  'line-width': 1.4,
+                  'line-dasharray': [2.5, 2],
+                },
+              });
+            }
+
+            if (zoneOuterEdges.length > 0) {
+              map.addSource('zone-src', {
+                type: 'geojson',
+                data: {
+                  type: 'FeatureCollection',
+                  features: [
+                    {
+                      type: 'Feature',
+                      geometry: { type: 'MultiLineString', coordinates: zoneOuterEdges },
+                      properties: {},
+                    },
+                  ] as any,
+                },
+              });
+              map.addLayer({
+                id: 'zone-line',
+                type: 'line',
+                source: 'zone-src',
+                paint: {
+                  'line-color': '#ffffff',
+                  'line-width': 3.2,
+                  'line-opacity': 0.98,
+                },
+              });
+            }
+          }
+        } else if (zoneFeatures.length > 0 || (level === 'city' && selectedCity && cityGeomById.has(selectedCity.id))) {
+          // At Zone or City level, prefer REAL LGD taluka boundaries!
+          let focusFeats: any[] = [];
+          if (level === 'city' && selectedCity && cityGeomById.has(selectedCity.id)) {
+            const pZone = (cityZoneMap.get(selectedCity.id) || [])[0];
+            focusFeats = [
+              {
+                type: 'Feature',
+                geometry: cityGeomById.get(selectedCity.id),
+                properties: {
+                  zoneId: pZone?.zone.id || '',
+                  fillColor: pZone ? STATUS_COLORS[pZone.status].hex : getDistinctStateColor(selectedCity.id),
+                  opacity: 0.34,
+                },
+              },
+            ];
+          } else if (level === 'zone' && selectedZone) {
+            const realZoneGeoms = selectedZone.zone.cities
+              .map((c) => cityGeomById.get(c.id))
+              .filter(Boolean);
+            if (realZoneGeoms.length > 0) {
+              focusFeats = realZoneGeoms.map((g) => ({
+                type: 'Feature',
+                geometry: g,
+                properties: {
+                  zoneId: selectedZone.zone.id,
+                  fillColor: STATUS_COLORS[selectedZone.status].hex,
+                  opacity: 0.34,
+                },
+              }));
+            }
           }
 
-          if (zoneOuterEdges.length > 0) {
-            map.addSource('zone-src', {
-              type: 'geojson',
-              data: {
-                type: 'FeatureCollection',
-                features: [
-                  {
-                    type: 'Feature',
-                    geometry: { type: 'MultiLineString', coordinates: zoneOuterEdges },
-                    properties: {},
-                  },
-                ] as any,
-              },
-            });
-            map.addLayer({
-              id: 'zone-line',
-              type: 'line',
-              source: 'zone-src',
-              paint: {
-                'line-color': '#ffffff',
-                'line-width': 3.2,
-                'line-opacity': 0.98,
-              },
-            });
+          if (focusFeats.length === 0) {
+            focusFeats = zoneFeatures.map(({ _centroid, _cz, ...f }) => f);
           }
-        } else if (zoneFeatures.length > 0) {
+
           map.addSource('zone-src', {
             type: 'geojson',
             data: {
               type: 'FeatureCollection',
-              features: zoneFeatures.map(({ _centroid, _cz, ...f }) => f) as any,
+              features: focusFeats as any,
             },
           });
 

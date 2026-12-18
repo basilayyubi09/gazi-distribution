@@ -5,6 +5,7 @@ import type {
   ZoneRecord,
   ZoneStatus,
 } from '../types';
+import { downloadFormattedExcel } from './excelExport';
 
 export const STATUS_COLORS: Record<
   ZoneStatus,
@@ -1120,7 +1121,7 @@ export function buildWhatsAppRenewalUrl(zone: ZoneRecord, daysLeft: number): str
   const fullPhone = phone.length === 10 ? `91${phone}` : phone;
   const msg =
     `Assalamu Alaikum ${zone.distributor?.ownerName || 'Partner'},\n\n` +
-    `This is a reminder from *Gazi Talbina Private Limited* regarding your distributorship for *${zone.id} (${zone.name}, ${zone.districtName})*.\n` +
+    `This is a reminder from *GAZI WELLNESS PVT LTD* regarding your distributorship for *${zone.id} (${zone.name}, ${zone.districtName})*.\n` +
     `• Current Order: ${formatIN(zone.activeOrder?.packets || 0)} packets\n` +
     `• Validity Remaining: *${daysLeft} days* (Expires: ${zone.activeOrder?.endDate})\n\n` +
     `Please place your repeat order of ${formatIN(zone.targetPackets)} packets before ${zone.activeOrder?.endDate} to keep your exclusive zone active.`;
@@ -1167,8 +1168,8 @@ export function buildZoneTerritoryReportText(
   const isAppointed = Boolean(zone.distributor && zone.activeOrder);
 
   const header = isAppointed
-    ? `*GAZI TALBINA PRIVATE LIMITED — OFFICIAL ALLOTTED DISTRIBUTOR TERRITORY*`
-    : `*GAZI TALBINA PRIVATE LIMITED — EXCLUSIVE DISTRIBUTORSHIP TERRITORY SHEET*`;
+    ? `*GAZI WELLNESS PVT LTD — OFFICIAL ALLOTTED DISTRIBUTOR TERRITORY*`
+    : `*GAZI WELLNESS PVT LTD — EXCLUSIVE DISTRIBUTORSHIP TERRITORY SHEET*`;
 
   const partyBlock = isAppointed
     ? `• *Distributor:* ${zone.distributor!.firmName} (${zone.distributor!.ownerName})\n` +
@@ -1230,7 +1231,7 @@ export function buildWhatsAppPitchUrl(zone: ZoneRecord): string {
     )
     .join('\n');
   const msg =
-    `*Gazi Talbina Private Limited — Exclusive Distributorship Territory*\n\n` +
+    `*GAZI WELLNESS PVT LTD — Exclusive Distributorship Territory*\n\n` +
     `• Zone ID: *${zone.id}* (${zone.name})\n` +
     `• District: ${zone.districtName}, ${zone.stateName}\n` +
     `• Total Population: *${formatIN(zone.population)}* (${formatLakhs(zone.population)})\n` +
@@ -1241,7 +1242,66 @@ export function buildWhatsAppPitchUrl(zone: ZoneRecord): string {
   return `https://wa.me/?text=${encodeURIComponent(msg)}`;
 }
 
-export function exportZonesToCSV(computedZones: ZoneComputed[], filename = 'gazi-zones-report.csv'): void {
+export function exportZonesToExcel(
+  computedZones: ZoneComputed[],
+  filename = `gazi-wellness-zones-${todayISO()}.xlsx`
+): void {
+  const headers = [
+    'Zone ID',
+    'State',
+    'District',
+    'Zone Name',
+    'Status',
+    'Distributor Firm',
+    'Owner Name',
+    'PAN Card',
+    'GST Number',
+    'Packets Ordered',
+    'Target Packets',
+    'Start Date',
+    'End Date',
+    'Days Left',
+    'Managed By (Telecaller)',
+    'Population',
+    'Share %',
+    'Area (km2)',
+    'Cities / Towns',
+  ];
+
+  const rows: Array<Array<string | number>> = computedZones.map((c) => [
+    c.zone.id,
+    c.zone.stateName,
+    c.zone.districtName,
+    c.zone.name,
+    c.status.toUpperCase(),
+    c.zone.distributor?.firmName || 'VACANT',
+    c.zone.distributor?.ownerName || '',
+    c.zone.distributor?.panNumber || '',
+    c.zone.distributor?.gstNumber || '',
+    c.zone.activeOrder?.packets || 0,
+    c.zone.targetPackets,
+    c.zone.activeOrder?.startDate || '',
+    c.zone.activeOrder?.endDate || '',
+    c.daysLeft,
+    c.zone.managedBy,
+    c.zone.population,
+    `${c.populationSharePct}%`,
+    c.zone.areaKm2,
+    c.zone.cities.map((ct) => ct.name).join(' | '),
+  ]);
+
+  downloadFormattedExcel({
+    title: 'GAZI WELLNESS PVT LTD — ZONES & DISTRIBUTOR TERRITORY REPORT',
+    subtitle: `Generated on ${todayISO()} · Total Zones: ${computedZones.length}`,
+    sheetName: 'Zones Master',
+    headers,
+    rows,
+    filename,
+    sumColumnIndices: [9, 10, 15, 17],
+  });
+}
+
+export function exportZonesToCSV(computedZones: ZoneComputed[], filename = `gazi-wellness-zones-${todayISO()}.csv`): void {
   const headers = [
     'Zone ID',
     'State',
@@ -1296,9 +1356,10 @@ export function downloadCSVFile(
 ): void {
   const csv = [headers, ...rows]
     .map((r) => r.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(','))
-    .join('\n');
+    .join('\r\n');
 
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  // Prepend UTF-8 BOM so Microsoft Excel renders ₹, km², and unicode cleanly without garbling
+  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

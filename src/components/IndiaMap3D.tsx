@@ -1062,11 +1062,11 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
               source: 'city-src',
               layout: {
                 'text-field': ['get', 'label'],
-                'text-size': 10,
+                'text-size': 9.5,
                 'text-font': ['Open Sans Semibold'],
-                'text-offset': [0, 1.2],
+                'text-offset': [0, 1.1],
                 'text-anchor': 'top',
-                'text-allow-overlap': true,
+                'text-allow-overlap': false,
                 'text-padding': 2,
               },
               paint: {

@@ -130,7 +130,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({
         <div className="flex items-center gap-3.5">
           <img src="./gazi-logo.jpg" alt="Gazi Logo" className="w-14 h-14 rounded-full object-cover border-2 border-emerald-500/40" />
           <div>
-            <h1 className="text-lg font-extrabold text-white tracking-tight">Gazi Talbina Pvt. Ltd.</h1>
+            <h1 className="text-lg font-extrabold text-white tracking-tight">GAZI WELLNESS PVT LTD</h1>
             <p className="text-xs text-emerald-400 font-medium">3D All-India Distribution Command Center</p>
           </div>
         </div>
@@ -620,7 +620,7 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, z
       ctx.fillText(label, x + 16, y + 24);
 
       ctx.fillStyle = '#020617';
-      ctx.font = '900 22px sans-serif';
+      ctx.font = val.length > 15 ? '900 16px sans-serif' : '900 22px sans-serif';
       ctx.fillText(val, x + 16, y + 54);
     };
 
@@ -923,7 +923,7 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, z
     ctx.fillStyle = '#e2e8f0';
     ctx.font = '15px sans-serif';
     ctx.fillText(
-      `ⓘ Gazi Talbina Private Limited · 2026 Commercial Distributor Planning (${district.name}, ${district.stateName}) · Managed By: ${zones[0]?.zone.managedBy || district.managedBy || 'Team'}`,
+      `ⓘ GAZI WELLNESS PVT LTD · 2026 Commercial Distributor Planning (${district.name}, ${district.stateName}) · Managed By: ${zones[0]?.zone.managedBy || district.managedBy || 'Team'}`,
       48,
       fy + 28
     );
@@ -1212,7 +1212,7 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
     ctx.textAlign = 'center';
     for (let wy = -700; wy <= 700; wy += 210) {
       for (let wx = -1100; wx <= 1100; wx += 740) {
-        ctx.fillText('GAZI TALBINA PVT. LTD.', wx, wy);
+        ctx.fillText('GAZI WELLNESS PVT. LTD.', wx, wy);
       }
     }
     ctx.restore();
@@ -1287,7 +1287,7 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
     ctx.textAlign = 'left';
     ctx.fillStyle = '#fcd34d';
     ctx.font = 'bold 15px sans-serif';
-    ctx.fillText('GAZI TALBINA PRIVATE LIMITED  •  B2B AUTHORIZED DISTRIBUTION NETWORK', 186, 82);
+    ctx.fillText('GAZI WELLNESS PVT LTD  •  B2B AUTHORIZED DISTRIBUTION NETWORK', 186, 82);
 
     ctx.fillStyle = '#ffffff';
     ctx.font = '900 31px Georgia, serif';
@@ -1751,7 +1751,7 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
     ctx.textAlign = 'center';
     ctx.fillStyle = '#064e3b';
     ctx.font = '900 9.5px sans-serif';
-    ctx.fillText('GAZI TALBINA', 0, -14);
+    ctx.fillText('GAZI WELLNESS', 0, -14);
     ctx.fillStyle = '#b45309';
     ctx.font = '900 11px sans-serif';
     ctx.fillText('AUTHORIZED', 0, 2);
@@ -1767,7 +1767,7 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
     ctx.fillStyle = '#a7f3d0';
     ctx.font = '12px sans-serif';
     ctx.fillText(
-      `Gazi Talbina Private Limited  •  Official Territory Certificate (${zone.id})  •  Generated ${todayISO()}  •  Managed By ${zone.managedBy}`,
+      `GAZI WELLNESS PVT LTD  •  Official Territory Certificate (${zone.id})  •  Generated ${todayISO()}  •  Managed By ${zone.managedBy}`,
       54,
       H - 36
     );

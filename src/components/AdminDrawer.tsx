@@ -131,7 +131,7 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
           <div className="flex items-center gap-3">
             <img src="./gazi-logo.jpg" alt="Gazi Logo" className="w-9 h-9 rounded-full object-cover border border-white/20" />
             <div>
-              <h2 className="text-sm font-bold text-white">Gazi Command Center</h2>
+              <h2 className="text-sm font-bold text-white">GAZI WELLNESS Command Center</h2>
               <p className="text-xs text-slate-400">Alerts Radar · Telecaller Territory · Security · Sheets Sync</p>
             </div>
           </div>

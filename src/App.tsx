@@ -1211,8 +1211,8 @@ export function App() {
         {/* Left: Brand & Mode Switcher */}
         <div className="pointer-events-auto flex items-center gap-1.5 hud-glass rounded-2xl px-2 py-1 flex-1 sm:flex-initial justify-between sm:justify-start">
           <button onClick={() => { setViewMode('map'); handleResetIndia(); }} className="flex items-center gap-2 pr-1 cursor-pointer">
-            <img src="./gazi-logo.jpg" alt="Gazi Talbina" className="w-7 h-7 rounded-full object-cover border border-emerald-500/40" />
-            <span className="text-xs font-extrabold text-white hidden md:inline">Gazi Talbina</span>
+            <img src="./gazi-logo.jpg" alt="Gazi Wellness Pvt Ltd" className="w-7 h-7 rounded-full object-cover border border-emerald-500/40" />
+            <span className="text-xs font-extrabold text-white hidden md:inline">Gazi Wellness Pvt. Ltd.</span>
           </button>
           <div className="flex items-center bg-slate-950/70 rounded-xl p-0.5 border border-white/10 text-[11px] sm:text-xs">
             <button
@@ -1276,6 +1276,7 @@ export function App() {
                     key={`${hit.type}-${hit.title}-${i}`}
                     onClick={() => {
                       setSearchQuery('');
+                      setMobileSearchOpen(false);
                       if (hit.type === 'state') handleSelectState(hit.stateId);
                       else if (hit.type === 'district' && hit.districtId) handleSelectDistrict(hit.districtId);
                       else if (hit.type === 'zone' && hit.zoneId) handleSelectZone(hit.zoneId);
@@ -1486,7 +1487,7 @@ export function App() {
       )}
 
       {/* CITY BUILDER BAR WHEN TAPPING CITIES TO MERGE INTO A ZONE */}
-      {level === 'district' && selectedDistrict && cityBuilderMode && (
+      {viewMode === 'map' && level === 'district' && selectedDistrict && cityBuilderMode && (
         <div className="fixed bottom-16 left-2.5 right-14 sm:right-auto sm:max-w-lg z-20 hud-glass rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs border border-emerald-400/50">
           <div>
             <div className="font-bold text-emerald-300">Tap Cities on Map to Group into 1 Zone</div>
@@ -1524,7 +1525,7 @@ export function App() {
       )}
 
       {/* CITY VIEW BAR: TELLS CALLER EXACT ZONE & ALL TALUKAS COVERED + APPOINT */}
-      {level === 'city' && selectedCity && selectedDistrict && !inspectorOpen && (() => {
+      {viewMode === 'map' && level === 'city' && selectedCity && selectedDistrict && !inspectorOpen && (() => {
         const coveringZones = districtZones.filter(
           (cz) =>
             cz.zone.cityIds.includes(selectedCity.id) ||
@@ -1601,7 +1602,7 @@ export function App() {
       })()}
 
       {/* COMPACT ZONE DISTRIBUTOR BANNER WHEN INSIDE A ZONE (Never blocks map!) */}
-      {level === 'zone' && selectedZone && !inspectorOpen && (
+      {viewMode === 'map' && level === 'zone' && selectedZone && !inspectorOpen && (
         <div className="fixed bottom-16 left-2.5 right-14 sm:right-auto sm:max-w-lg z-20 hud-glass rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs border border-white/15">
           <div className="min-w-0">
             <div className="flex items-center gap-2">

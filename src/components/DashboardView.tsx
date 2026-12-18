@@ -42,11 +42,14 @@ import {
   buildWhatsAppPitchUrl,
   buildWhatsAppRenewalUrl,
   exportZonesToCSV,
+  exportZonesToExcel,
   formatIN,
   formatLakhs,
   getRecommendedZoneCount,
   STATUS_COLORS,
+  todayISO,
 } from '../utils/zoneLogic';
+import { downloadFormattedExcel } from '../utils/excelExport';
 import { ZoneDivisionControls } from './ZoneDivisionControls';
 import { OrdersReportsView } from './OrdersReportsView';
 import { getSheetsApiUrl, setSheetsApiUrl } from '../services/sheetsApi';
@@ -344,7 +347,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-lg sm:text-xl font-extrabold text-white tracking-tight">
-              Gazi Talbina — Operations & Territory Management
+              GAZI WELLNESS PVT LTD — Operations & Territory Management
             </h1>
             <p className="text-xs text-slate-400">
               Complete Create, Edit, Update & Delete controls across Distributors, Zones, Cities, Telecallers & Devices
@@ -361,11 +364,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </button>
             )}
             <button
+              onClick={() => exportZonesToExcel(computedZones)}
+              className="px-3.5 py-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition"
+            >
+              <Download className="w-4 h-4 text-emerald-300" />
+              Excel (.xlsx)
+            </button>
+            <button
               onClick={() => exportZonesToCSV(computedZones)}
-              className="px-3.5 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-slate-200 font-semibold text-xs flex items-center gap-1.5 cursor-pointer transition"
+              className="px-3 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-slate-200 font-semibold text-xs flex items-center gap-1.5 cursor-pointer transition"
             >
               <Download className="w-4 h-4 text-sky-400" />
-              Export CSV
+              CSV
             </button>
           </div>
         </div>
@@ -1303,9 +1313,70 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {/* Left: Team Accounts Full CRUD */}
             <div className="space-y-5">
               <div className="p-5 rounded-2xl bg-slate-900/80 border border-white/10 space-y-3">
-                <h2 className="text-sm font-bold text-white flex items-center gap-2">
-                  <Users className="w-4 h-4 text-emerald-400" /> Team Accounts ({users.length})
-                </h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-bold text-white flex items-center gap-2">
+                    <Users className="w-4 h-4 text-emerald-400" /> Team Accounts ({users.length})
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const today = todayISO();
+                      const rows: Array<Array<string | number>> = users.map((u) => {
+                        const uLower = u.name.toLowerCase();
+                        const uAssign = assignments.filter(
+                          (a) => a.telecallerId === u.id || a.telecallerName.toLowerCase() === uLower
+                        );
+                        const uZones = computedZones.filter(
+                          (cz) => cz.zone.managedBy.toLowerCase() === uLower
+                        );
+                        const uActive = uZones.filter((cz) => cz.zone.distributor && cz.daysLeft > 0).length;
+                        const uRed = uZones.filter((cz) => cz.status === 'red').length;
+                        const uDevices = devices.filter(
+                          (d) => d.userId === u.id && d.status === 'approved'
+                        ).length;
+                        return [
+                          u.id,
+                          u.name,
+                          u.username,
+                          u.phone || '-',
+                          u.role.replace('_', ' ').toUpperCase(),
+                          u.active ? 'ACTIVE' : 'DISABLED',
+                          uAssign.length,
+                          uAssign.map((a) => `${a.districtName} (${a.stateId})`).join(' | ') || '-',
+                          uZones.length,
+                          uActive,
+                          uRed,
+                          uDevices,
+                        ];
+                      });
+                      downloadFormattedExcel({
+                        title: 'GAZI WELLNESS PVT LTD — EMPLOYEE & TEAM DIRECTORY',
+                        subtitle: `Generated on ${today} · Total Staff Accounts: ${users.length}`,
+                        sheetName: 'Employees Directory',
+                        headers: [
+                          'Emp ID',
+                          'Employee Name',
+                          'Username',
+                          'Mobile / Phone',
+                          'Role',
+                          'Account Status',
+                          'Assigned Districts Count',
+                          'Assigned Districts',
+                          'Total Zones Managed',
+                          'Active Distributor Zones',
+                          'Red Alert Zones',
+                          'Approved Devices',
+                        ],
+                        rows,
+                        filename: `gazi-wellness-employees-${today}.xlsx`,
+                        sumColumnIndices: [6, 8, 9, 10, 11],
+                      });
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-[11px] flex items-center gap-1.5 cursor-pointer transition"
+                  >
+                    <Download className="w-3.5 h-3.5" /> Export Staff Excel (.xlsx)
+                  </button>
+                </div>
                 <div className="space-y-2 max-h-64 overflow-y-auto thin-scroll">
                   {users.map((u) => {
                     const isEditing = editingUserId === u.id && draftUser;

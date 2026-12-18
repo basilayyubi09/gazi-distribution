@@ -36,6 +36,7 @@ import {
   STATUS_COLORS,
   todayISO,
 } from '../utils/zoneLogic';
+import { downloadFormattedExcel } from '../utils/excelExport';
 
 export type ReportsMode = 'orders' | 'performance' | 'expiry';
 
@@ -263,10 +264,10 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
       const packetsSold = tcPeriodOrders.reduce((s, o) => s + o.packets, 0);
       const totalOrders = tcPeriodOrders.length;
 
-      const incentiveEarned =
-        newAppointments * ratePerNewZone +
-        renewals * ratePerRenewal +
-        Math.round((packetsSold / 1000) * ratePer1kPkts);
+      const newZoneBonus = newAppointments * ratePerNewZone;
+      const repeatBonus = renewals * ratePerRenewal;
+      const packetCommission = Math.round((packetsSold / 1000) * ratePer1kPkts);
+      const incentiveEarned = newZoneBonus + repeatBonus + packetCommission;
       const estimatedPayout = baseSalary + incentiveEarned;
 
       return {
@@ -283,6 +284,10 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
         renewals,
         totalOrders,
         packetsSold,
+        fixedBaseSalary: baseSalary,
+        newZoneBonus,
+        repeatBonus,
+        packetCommission,
         incentiveEarned,
         estimatedPayout,
         periodOrders: tcPeriodOrders,
@@ -665,6 +670,62 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
             )}
             <button
               type="button"
+              onClick={() => {
+                const headers = [
+                  'Order ID',
+                  'Date',
+                  'End Date',
+                  'Order Type',
+                  'Status',
+                  'Zone ID',
+                  'Zone Name',
+                  'District',
+                  'State',
+                  'Distributor',
+                  'PAN Card',
+                  'Packets',
+                  'Validity Days',
+                  'Telecaller',
+                  'Dispatch Ref',
+                  'Notes',
+                ];
+                const rows: Array<Array<string | number>> = filteredOrders.map((o) => {
+                  const z = zoneMap.get(o.zoneId)?.zone;
+                  return [
+                    o.id,
+                    o.startDate,
+                    o.endDate,
+                    (o.orderType || 'new').toUpperCase(),
+                    (o.status || 'confirmed').toUpperCase(),
+                    o.zoneId,
+                    o.zoneName || z?.name || '',
+                    o.districtName || z?.districtName || '',
+                    o.stateName || z?.stateName || '',
+                    o.distributorName,
+                    o.panNumber || z?.distributor?.panNumber || '',
+                    o.packets,
+                    o.validityDays,
+                    o.managedBy || z?.managedBy || '',
+                    o.dispatchRef || '',
+                    o.notes || '',
+                  ];
+                });
+                downloadFormattedExcel({
+                  title: 'GAZI WELLNESS PVT LTD — ORDERS LEDGER & DISPATCH REPORT',
+                  subtitle: `Period: ${periodMode === 'month' ? selectedMonth : periodMode === 'custom' ? `${fromDate} to ${toDate}` : 'All Time'} · Total Orders: ${rows.length}`,
+                  sheetName: 'Orders Ledger',
+                  headers,
+                  rows,
+                  filename: `gazi-wellness-orders-${periodMode === 'month' ? selectedMonth : today}.xlsx`,
+                  sumColumnIndices: [11],
+                });
+              }}
+              className="px-3.5 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Download className="w-4 h-4 text-sky-300" /> Export Orders Excel (.xlsx)
+            </button>
+            <button
+              type="button"
               onClick={() =>
                 downloadCSVFile(
                   [
@@ -706,12 +767,12 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
                       o.notes || '',
                     ];
                   }),
-                  `gazi-orders-report-${periodMode === 'month' ? selectedMonth : today}.csv`
+                  `gazi-wellness-orders-${periodMode === 'month' ? selectedMonth : today}.csv`
                 )
               }
-              className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-bold flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold flex items-center gap-1.5 cursor-pointer"
             >
-              <Download className="w-4 h-4 text-sky-400" /> Export Orders CSV
+              <Download className="w-4 h-4 text-slate-300" /> CSV
             </button>
           </div>
         </div>
@@ -990,30 +1051,48 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
                 : 'Filter any month or custom range to review appointments, repeat packets, empty territories, and calculate payroll.'}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() =>
-              downloadCSVFile(
-                [
-                  'Telecaller',
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const headers = [
+                  'Emp ID',
+                  'Employee Name',
+                  'Username',
+                  'Mobile / Phone',
+                  'Role',
+                  'Account Status',
                   'Period',
+                  'Districts Count',
                   'Assigned Districts',
                   'Total Zones',
-                  'New Appointments',
+                  'New Appoints',
                   'Repeat Renewals',
                   'Total Orders',
                   'Packets Sold',
                   'Active Zones',
                   'Red Alert Zones',
                   'Empty / Open Zones',
-                  'Lapsed / Expired Count',
-                  'Incentive INR',
-                  'Est. Total Payout INR',
-                ],
-                telecallerScorecards.map((s) => [
+                  'Lapsed / Expired',
+                  'Base Salary (INR)',
+                  'New Zone Bonus (INR)',
+                  'Repeat Bonus (INR)',
+                  'Packet Commission (INR)',
+                  'Total Incentive (INR)',
+                  'Est. Total Payout (INR)',
+                ];
+                const periodLabel =
+                  periodMode === 'month' ? selectedMonth : periodMode === 'custom' ? `${fromDate} to ${toDate}` : 'All Time';
+                const rows: Array<Array<string | number>> = telecallerScorecards.map((s) => [
+                  s.telecaller.id,
                   s.telecaller.name,
-                  periodMode === 'month' ? selectedMonth : periodMode,
-                  s.districts.map((d) => d.districtName).join(' | '),
+                  s.telecaller.username,
+                  s.telecaller.phone || '-',
+                  s.telecaller.role.replace('_', ' ').toUpperCase(),
+                  s.telecaller.active ? 'ACTIVE' : 'DISABLED',
+                  periodLabel,
+                  s.districts.length,
+                  s.districts.map((d) => `${d.districtName} (${d.stateId})`).join(' | ') || '-',
                   s.totalZones,
                   s.newAppointments,
                   s.renewals,
@@ -1023,16 +1102,89 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
                   s.redCount,
                   s.emptyZones.length,
                   s.lapsedOrExpiredCount,
+                  s.fixedBaseSalary,
+                  s.newZoneBonus,
+                  s.repeatBonus,
+                  s.packetCommission,
                   s.incentiveEarned,
                   s.estimatedPayout,
-                ]),
-                `gazi-telecaller-performance-${periodMode === 'month' ? selectedMonth : today}.csv`
-              )
-            }
-            className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold flex items-center gap-1.5 cursor-pointer"
-          >
-            <Download className="w-4 h-4" /> Export Salary / Performance CSV
-          </button>
+                ]);
+                downloadFormattedExcel({
+                  title: 'GAZI WELLNESS PVT LTD — EMPLOYEE PERFORMANCE & PAYROLL SHEET',
+                  subtitle: `Period: ${periodLabel} · Employees Included: ${rows.length} · Generated on ${today}`,
+                  sheetName: 'Employee Salary Report',
+                  headers,
+                  rows,
+                  filename: `gazi-wellness-employee-salary-${periodMode === 'month' ? selectedMonth : today}.xlsx`,
+                  sumColumnIndices: [7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23],
+                });
+              }}
+              className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Download className="w-4 h-4" /> Export Employee Salary Excel (.xlsx)
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                downloadCSVFile(
+                  [
+                    'Emp ID',
+                    'Employee Name',
+                    'Username',
+                    'Mobile / Phone',
+                    'Role',
+                    'Account Status',
+                    'Period',
+                    'Assigned Districts',
+                    'Total Zones',
+                    'New Appointments',
+                    'Repeat Renewals',
+                    'Total Orders',
+                    'Packets Sold',
+                    'Active Zones',
+                    'Red Alert Zones',
+                    'Empty / Open Zones',
+                    'Lapsed / Expired Count',
+                    'Base Salary INR',
+                    'New Zone Bonus INR',
+                    'Repeat Bonus INR',
+                    'Packet Commission INR',
+                    'Total Incentive INR',
+                    'Est. Total Payout INR',
+                  ],
+                  telecallerScorecards.map((s) => [
+                    s.telecaller.id,
+                    s.telecaller.name,
+                    s.telecaller.username,
+                    s.telecaller.phone || '-',
+                    s.telecaller.role.replace('_', ' ').toUpperCase(),
+                    s.telecaller.active ? 'ACTIVE' : 'DISABLED',
+                    periodMode === 'month' ? selectedMonth : periodMode,
+                    s.districts.map((d) => d.districtName).join(' | '),
+                    s.totalZones,
+                    s.newAppointments,
+                    s.renewals,
+                    s.totalOrders,
+                    s.packetsSold,
+                    s.activeCount,
+                    s.redCount,
+                    s.emptyZones.length,
+                    s.lapsedOrExpiredCount,
+                    s.fixedBaseSalary,
+                    s.newZoneBonus,
+                    s.repeatBonus,
+                    s.packetCommission,
+                    s.incentiveEarned,
+                    s.estimatedPayout,
+                  ]),
+                  `gazi-wellness-employee-salary-${periodMode === 'month' ? selectedMonth : today}.csv`
+                )
+              }
+              className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Download className="w-4 h-4 text-slate-300" /> CSV
+            </button>
+          </div>
         </div>
 
         {renderFilterBar(false)}
@@ -1192,11 +1344,11 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
             Track active ongoing partnerships separately from expired, lapsed, or removed distributors across India.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() =>
-            downloadCSVFile(
-              [
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const headers = [
                 'Record Type',
                 'Status',
                 'Distributor Firm',
@@ -1211,10 +1363,10 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
                 'Start Date',
                 'End Date',
                 'Days Remaining / Overdue',
-                'Telecaller',
+                'Managed By (Telecaller)',
                 'Reason / Note',
-              ],
-              distributorRows.map((r) => [
+              ];
+              const rows: Array<Array<string | number>> = distributorRows.map((r) => [
                 r.recordType.toUpperCase(),
                 r.statusBadge,
                 r.firmName,
@@ -1231,14 +1383,69 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
                 r.daysDelta,
                 r.managedBy,
                 r.reasonNote,
-              ]),
-              `gazi-distributors-${expiryTab}-${today}.csv`
-            )
-          }
-          className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-bold flex items-center gap-1.5 cursor-pointer"
-        >
-          <Download className="w-4 h-4 text-sky-400" /> Export {expiryTab.toUpperCase()} CSV
-        </button>
+              ]);
+              downloadFormattedExcel({
+                title: `GAZI WELLNESS PVT LTD — DISTRIBUTORS (${expiryTab.toUpperCase()}) REPORT`,
+                subtitle: `Generated on ${today} · Active: ${currentDistCount} · Expired / Lapsed: ${expiredDistCount}`,
+                sheetName: 'Distributors Report',
+                headers,
+                rows,
+                filename: `gazi-wellness-distributors-${expiryTab}-${today}.xlsx`,
+                sumColumnIndices: [10],
+              });
+            }}
+            className="px-3.5 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 font-bold flex items-center gap-1.5 cursor-pointer"
+          >
+            <Download className="w-4 h-4 text-sky-300" /> Export {expiryTab.toUpperCase()} Excel (.xlsx)
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              downloadCSVFile(
+                [
+                  'Record Type',
+                  'Status',
+                  'Distributor Firm',
+                  'Owner',
+                  'PAN Card',
+                  'GST Number',
+                  'Zone ID',
+                  'Zone Name',
+                  'District',
+                  'State',
+                  'Packets',
+                  'Start Date',
+                  'End Date',
+                  'Days Remaining / Overdue',
+                  'Telecaller',
+                  'Reason / Note',
+                ],
+                distributorRows.map((r) => [
+                  r.recordType.toUpperCase(),
+                  r.statusBadge,
+                  r.firmName,
+                  r.ownerName || '',
+                  r.panNumber || '',
+                  r.gstNumber || '',
+                  r.zoneId,
+                  r.zoneName,
+                  r.districtName,
+                  r.stateName,
+                  r.packets,
+                  r.startDate,
+                  r.endDate,
+                  r.daysDelta,
+                  r.managedBy,
+                  r.reasonNote,
+                ]),
+                `gazi-wellness-distributors-${expiryTab}-${today}.csv`
+              )
+            }
+            className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold flex items-center gap-1.5 cursor-pointer"
+          >
+            <Download className="w-4 h-4 text-slate-300" /> CSV
+          </button>
+        </div>
       </div>
 
       {/* Current vs Expired Pills */}

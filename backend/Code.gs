@@ -1,5 +1,5 @@
 /**
- * Gazi Talbina Private Limited — Google Apps Script Backend API
+ * GAZI WELLNESS PVT LTD — Google Apps Script Backend API
  * Deploy as Web App: Execute as "Me", Who has access: "Anyone"
  *
  * Uses text/plain POST payloads to avoid CORS preflight failures on GitHub Pages.
@@ -49,7 +49,7 @@ function setupSheets() {
     userSheet.appendRow(['USR-004', 'Imran Khan', 'imran', 'imran@2026', 'telecaller', '9800000004', true]);
     userSheet.appendRow(['USR-005', 'Farhan Ali', 'farhan', 'farhan@2026', 'telecaller', '9800000005', true]);
   }
-  return { ok: true, message: 'All Gazi Talbina sheets initialized.' };
+  return { ok: true, message: 'All Gazi Wellness Pvt. Ltd. sheets initialized.' };
 }
 
 function sheetToObjects(sheetName) {
@@ -129,7 +129,7 @@ function jsonResponse(payload) {
 function doGet(e) {
   const action = (e && e.parameter && e.parameter.action) || 'ping';
   if (action === 'ping') {
-    return jsonResponse({ ok: true, app: 'Gazi Talbina Distribution API', time: new Date().toISOString() });
+    return jsonResponse({ ok: true, app: 'GAZI WELLNESS PVT LTD Distribution API', time: new Date().toISOString() });
   }
   if (action === 'init') {
     return jsonResponse(setupSheets());

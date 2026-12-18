@@ -94,8 +94,18 @@ export const LoginGate: React.FC<LoginGateProps> = ({
         return;
       }
       if (res.error) {
-        setError(res.error);
-        return;
+        const localMatch = users.find(
+          (u) =>
+            u.username.toLowerCase() === username.trim().toLowerCase() &&
+            u.active &&
+            Boolean(u.password) &&
+            u.password === password
+        );
+        // If Google Sheet still holds old unmigrated users, fall back to local production credentials
+        if (!localMatch) {
+          setError(res.error);
+          return;
+        }
       }
     }
 
@@ -115,7 +125,8 @@ export const LoginGate: React.FC<LoginGateProps> = ({
     }
 
     const matchDev = devices.find((d) => d.deviceId === deviceId && d.userId === user.id);
-    if (matchDev && matchDev.status === 'approved') {
+    const anySuperApproved = devices.some((d) => d.role === 'super_admin' && d.status === 'approved');
+    if ((matchDev && matchDev.status === 'approved') || (!matchDev && user.role === 'super_admin' && !anySuperApproved)) {
       onLoginSuccess(user);
       return;
     }

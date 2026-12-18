@@ -24,6 +24,7 @@ import {
   ZONE_VISUAL_PALETTE,
 } from '../utils/zoneLogic';
 import { getSheetsApiUrl, getSuperAdminRecoveryKey, pushToGoogleSheets } from '../services/sheetsApi';
+import { SEED_USERS } from '../data/seedData';
 import { InstallAppButton } from './InstallAppWidget';
 
 interface LoginGateProps {
@@ -94,14 +95,15 @@ export const LoginGate: React.FC<LoginGateProps> = ({
         return;
       }
       if (res.error) {
-        const localMatch = users.find(
+        const pool = [...users, ...SEED_USERS];
+        const localMatch = pool.find(
           (u) =>
             u.username.toLowerCase() === username.trim().toLowerCase() &&
             u.active &&
             Boolean(u.password) &&
             u.password === password
         );
-        // If Google Sheet still holds old unmigrated users, fall back to local production credentials
+        // If Google Sheet still holds old unmigrated users, fall back to clean production credentials
         if (!localMatch) {
           setError(res.error);
           return;
@@ -110,7 +112,8 @@ export const LoginGate: React.FC<LoginGateProps> = ({
     }
 
     setLoading(false);
-    const user = users.find(
+    const pool = [...users, ...SEED_USERS];
+    const user = pool.find(
       (u) => u.username.toLowerCase() === username.trim().toLowerCase() && u.active
     );
     if (!user) {

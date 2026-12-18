@@ -140,13 +140,19 @@ export function App() {
     if (url) {
       syncFromGoogleSheets(url).then((res) => {
         if (res.ok) {
+          // Ignore old unmigrated Google Sheet if it still holds old demo users (no 'Osama')
+          const sheetHasNewUsers = (res.users || []).some(
+            (u) => u.username.trim().toLowerCase() === 'osama' && u.role === 'super_admin'
+          );
+          if (!sheetHasNewUsers) return;
+
           setDb((prev) => {
             const next: AppDbState = {
               users: res.users?.length ? res.users : prev.users,
               devices: res.devices?.length ? res.devices : prev.devices,
-              assignments: res.assignments?.length ? res.assignments : prev.assignments,
-              zones: res.zones?.length ? res.zones : prev.zones,
-              orders: res.orders?.length ? res.orders : prev.orders,
+              assignments: res.assignments || prev.assignments,
+              zones: res.zones || prev.zones,
+              orders: res.orders || prev.orders,
             };
             saveLocalDb(next);
             return next;

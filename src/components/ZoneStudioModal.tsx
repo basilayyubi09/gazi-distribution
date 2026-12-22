@@ -6,9 +6,9 @@ import {
   Lock,
   MapPin,
   Plus,
+  Scissors,
   Search,
   ShieldCheck,
-  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -18,17 +18,22 @@ import {
   autoSuggestZonesForDistrict,
   buildCityGroupedZoneEdges,
   computePolygonCentroid,
+  findDroppedDistributors,
   formatIN,
   formatLakhs,
   getNextZoneNumber,
+  DEFAULT_ZONE_TARGET_POP,
   getRecommendedZoneCount,
   isCityDuplicateOrCovered,
-  partitionPolygonVoronoi,
+  makeZoneId,
+  baseCityId,
   preserveDistributorsOnRegroup,
   rebalanceDistrictZonePolygons,
   recalcZoneTotals,
+  splitCityIntoZones,
   ZONE_VISUAL_PALETTE,
 } from '../utils/zoneLogic';
+import { shapeTalukas, useTalukaFeatures } from '../utils/talukaShapes';
 import { ZoneDivisionControls } from './ZoneDivisionControls';
 
 interface ZoneStudioModalProps {
@@ -37,8 +42,13 @@ interface ZoneStudioModalProps {
   initialZones: ZoneRecord[];
   telecallers: UserAccount[];
   defaultTelecaller: string;
+  /** The assigned telecaller owns every zone, so the zone itself cannot have another one. */
+  isDistrictAssigned: boolean;
   onClose: () => void;
-  onSaveDistrictZones: (district: DistrictRecord, nextZones: ZoneRecord[]) => Promise<void>;
+  /** Divides a district with few people together with its neighbours; false when it can be divided alone */
+  onDivideWithNeighbours?: (district: DistrictRecord) => Promise<boolean>;
+  /** Resolves to false when the zones were refused (the reason is shown to the user). */
+  onSaveDistrictZones: (district: DistrictRecord, nextZones: ZoneRecord[]) => Promise<boolean>;
 }
 
 export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
@@ -47,13 +57,16 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
   initialZones,
   telecallers,
   defaultTelecaller,
+  isDistrictAssigned,
   onClose,
+  onDivideWithNeighbours,
   onSaveDistrictZones,
 }) => {
   const [draftZones, setDraftZones] = useState<ZoneRecord[]>(() =>
     initialZones.map((z) => ({ ...z, cities: z.cities.map((c) => ({ ...c })), cityIds: [...z.cityIds] }))
   );
   const [customCities, setCustomCities] = useState<CityGeo[]>([]);
+  const talukaFeatures = useTalukaFeatures(stateSlug);
   const [districtRing, setDistrictRing] = useState<[number, number][] | undefined>(undefined);
   const [autoCount, setAutoCount] = useState<number>(
     district ? getRecommendedZoneCount(district) : 5
@@ -63,6 +76,9 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
   const [expandedCityIds, setExpandedCityIds] = useState<string[]>([]);
   const [inlineAreaTargetZoneId, setInlineAreaTargetZoneId] = useState<string | null>(null);
   const [inlineAreaForm, setInlineAreaForm] = useState({ name: '', pincode: '', population: '25000' });
+  const [splitTargetCityId, setSplitTargetCityId] = useState<string | null>(null);
+  const [splitParts, setSplitParts] = useState<number>(3);
+  const [regroupError, setRegroupError] = useState('');
   const [showAddCity, setShowAddCity] = useState(false);
   const [newCity, setNewCity] = useState({
     name: '',
@@ -118,7 +134,7 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
     customCities.forEach((c) => mergedMap.set(c.id, c));
     draftZones.forEach((z) =>
       z.cities.forEach((c) => {
-        if (!c.id.includes('-S') && !mergedMap.has(c.id)) mergedMap.set(c.id, c);
+        if (baseCityId(c.id) === c.id && !mergedMap.has(c.id)) mergedMap.set(c.id, c);
       })
     );
     return { ...district, cities: Array.from(mergedMap.values()) };
@@ -168,14 +184,7 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
     });
 
     const citiesList = Array.from(allCitiesMap.values());
-    const cityPolys = partitionPolygonVoronoi(
-      parentRing,
-      citiesList.map((c) => [c.lng, c.lat])
-    );
-    const cityPolyById = new Map<string, [number, number][]>();
-    citiesList.forEach((c, idx) => {
-      if (cityPolys[idx]) cityPolyById.set(c.id, cityPolys[idx]);
-    });
+    const { ringById: cityPolyById } = shapeTalukas(citiesList, talukaFeatures || [], effectiveDistrict.name, parentRing);
 
     const { zoneOuterEdges, internalCityEdges } = buildCityGroupedZoneEdges(
       citiesList,
@@ -187,7 +196,7 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
     let minY = Infinity;
     let maxX = -Infinity;
     let maxY = -Infinity;
-    parentRing.forEach(([x, y]) => {
+    (cityPolyById.size > 0 ? [...cityPolyById.values()].flat() : parentRing).forEach(([x, y]) => {
       if (x < minX) minX = x;
       if (y < minY) minY = y;
       if (x > maxX) maxX = x;
@@ -208,13 +217,20 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
     ];
 
     return { w, h, citiesList, cityPolyById, cityToZoneIdx, zoneOuterEdges, internalCityEdges, proj };
-  }, [effectiveDistrict, districtRing, draftZones]);
+  }, [effectiveDistrict, districtRing, talukaFeatures, draftZones]);
 
   if (!district || !effectiveDistrict || !audit) return null;
 
-  const distCode = district.name.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || 'DST';
-
-  const handleAutoRegroup = (targetPop = 600000, countOverride = autoCount) => {
+  const handleAutoRegroup = async (targetPop = DEFAULT_ZONE_TARGET_POP, countOverride = autoCount) => {
+    if (
+      district.zoneGroup &&
+      targetPop === DEFAULT_ZONE_TARGET_POP &&
+      countOverride === getRecommendedZoneCount(district) &&
+      (await onDivideWithNeighbours?.(district))
+    ) {
+      onClose();
+      return;
+    }
     const generated = autoSuggestZonesForDistrict(
       effectiveDistrict,
       targetPop,
@@ -223,6 +239,14 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
       countOverride
     );
     const preserved = preserveDistributorsOnRegroup(draftZones, generated);
+    const dropped = findDroppedDistributors(draftZones, preserved);
+    if (dropped.length > 0) {
+      setRegroupError(
+        `Not regrouped: ${dropped.map((d) => d.distributor!.firmName).join(', ')} would lose their zone. Choose more zones, or remove the distributor first.`
+      );
+      return;
+    }
+    setRegroupError('');
     setDraftZones(preserved);
     setPickedUnassigned([]);
   };
@@ -230,7 +254,7 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
   const handleAddEmptyZone = () => {
     const nextNum = getNextZoneNumber(draftZones);
     const newZ: ZoneRecord = {
-      id: `${district.stateId}-${distCode}-Z${String(nextNum).padStart(2, '0')}`,
+      id: makeZoneId(district, nextNum),
       stateId: district.stateId,
       stateName: district.stateName,
       districtId: district.id,
@@ -260,7 +284,7 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
     const pop = cities.reduce((s, c) => s + c.population, 0);
     const area = Math.max(10, cities.reduce((s, c) => s + c.areaKm2, 0));
     const newZ: ZoneRecord = {
-      id: `${district.stateId}-${distCode}-Z${String(nextNum).padStart(2, '0')}`,
+      id: makeZoneId(district, nextNum),
       stateId: district.stateId,
       stateName: district.stateName,
       districtId: district.id,
@@ -412,6 +436,39 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
     setShowAddCity(false);
   };
 
+  const handleSplitCityInStudio = (city: CityGeo, fromZoneId: string | null, parts: number) => {
+    if (!effectiveDistrict) return;
+    if (fromZoneId) {
+      const fromZ = draftZones.find((z) => z.id === fromZoneId);
+      if (fromZ?.distributor) return; // Protect active distributor zones
+    }
+    const baseWithoutCity = draftZones
+      .map((z, idx) => {
+        if (z.id !== fromZoneId) return z;
+        const remaining = z.cities.filter((c) => c.id !== city.id);
+        if (remaining.length === 0) return null;
+        return recalcZoneTotals({ ...z, cities: remaining }, idx);
+      })
+      .filter((z): z is ZoneRecord => Boolean(z));
+
+    const newSubZones = splitCityIntoZones(
+      effectiveDistrict,
+      city,
+      parts,
+      baseWithoutCity,
+      defaultTelecaller,
+      districtRing
+    );
+    const rebalanced = rebalanceDistrictZonePolygons(
+      [...baseWithoutCity, ...newSubZones],
+      effectiveDistrict,
+      districtRing
+    );
+    setDraftZones(rebalanced);
+    setSplitTargetCityId(null);
+    setPickedUnassigned((prev) => prev.filter((id) => id !== city.id));
+  };
+
   const canSave = draftZones.every((z) => z.cities.length > 0) && audit.duplicateCityNames.length === 0;
 
   const handlePublish = async () => {
@@ -423,53 +480,53 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
         effectiveDistrict,
         districtRing
       );
-      await onSaveDistrictZones(effectiveDistrict, finalized);
-      onClose();
+      const accepted = await onSaveDistrictZones(effectiveDistrict, finalized);
+      if (accepted) onClose();
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
-      <div className="w-full max-w-6xl bg-slate-900 border border-white/15 rounded-3xl flex flex-col max-h-[94vh] overflow-hidden text-xs shadow-2xl">
+    <div className="fixed inset-0 z-50 bg-ink/50 flex items-center justify-center p-2 sm:p-4">
+      <div className="w-full max-w-6xl bg-white border border-line rounded-md flex flex-col max-h-[94vh] overflow-hidden text-xs">
         {/* Top Studio Header */}
-        <div className="px-4 sm:px-6 py-3.5 border-b border-white/10 bg-slate-950/70 flex flex-wrap items-center justify-between gap-3">
+        <div className="px-4 sm:px-6 py-3.5 border-b border-line bg-white flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
-              <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 font-bold text-[10px] uppercase tracking-wider">
+              <span className="px-2 py-0.5 rounded-md bg-tint border border-tint-line text-brand font-semibold text-xs">
                 Zone Creation Studio
               </span>
-              <span className="text-slate-400 font-semibold">{district.stateName}</span>
+              <span className="text-muted font-semibold">{district.stateName}</span>
             </div>
-            <h2 className="text-base sm:text-lg font-extrabold text-white mt-0.5">
+            <h2 className="text-base sm:text-lg font-semibold text-ink mt-0.5">
               {district.name} District — Territory & City Grouping Workbench
             </h2>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             {/* Live Audit Pills */}
-            <div className={`px-3 py-1.5 rounded-xl border font-bold flex items-center gap-1.5 ${
+            <div className={`px-3 py-1.5 rounded-md border font-semibold flex items-center gap-1.5 ${
               audit.coveragePct === 100
-                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                : 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                ? 'bg-tint border-tint-line text-brand'
+                : 'bg-soon-tint border-soon-line text-soon'
             }`}>
               <CheckCircle2 className="w-3.5 h-3.5" />
               <span>Coverage: {audit.coveredCitiesCount}/{audit.totalCatalogCities} Cities ({audit.coveragePct}%)</span>
             </div>
             {audit.duplicateCityNames.length > 0 && (
-              <div className="px-3 py-1.5 rounded-xl bg-red-500/20 border border-red-500/40 text-red-300 font-bold flex items-center gap-1.5">
+              <div className="px-3 py-1.5 rounded-md bg-expired-tint border border-expired-line text-expired font-semibold flex items-center gap-1.5">
                 <AlertTriangle className="w-3.5 h-3.5" />
                 Duplicate: {audit.duplicateCityNames.join(', ')}
               </div>
             )}
             {audit.activeDistributorCount > 0 && (
-              <div className="px-3 py-1.5 rounded-xl bg-sky-500/15 border border-sky-400/40 text-sky-200 font-bold flex items-center gap-1.5">
+              <div className="px-3 py-1.5 rounded-md bg-ground border border-line text-ink font-semibold flex items-center gap-1.5">
                 <ShieldCheck className="w-3.5 h-3.5" />
                 {audit.activeDistributorCount} Active Protected
               </div>
             )}
-            <button onClick={onClose} className="p-2 rounded-xl hover:bg-white/10 text-slate-300 cursor-pointer">
+            <button onClick={onClose} className="p-2 rounded-md hover:bg-ground text-muted cursor-pointer">
               <X className="w-4 h-4" />
             </button>
           </div>
@@ -481,17 +538,17 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
           <div className="lg:col-span-5 space-y-4">
             {/* Live District Mini-Map Preview */}
             {mapPreviewData && (
-              <div className="p-3 rounded-2xl bg-slate-950/90 border border-white/10 space-y-2">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="font-bold text-slate-200 flex items-center gap-1.5">
-                    <MapPin className="w-3.5 h-3.5 text-emerald-400" />
+              <div className="p-3 rounded-md bg-white border border-line space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-ink flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-brand" />
                     Live Territory Preview (City-Aligned Borders)
                   </span>
-                  <span className="text-slate-400">{draftZones.length} Zones</span>
+                  <span className="text-muted">{draftZones.length} Zones</span>
                 </div>
                 <svg
                   viewBox={`0 0 ${mapPreviewData.w} ${mapPreviewData.h}`}
-                  className="w-full h-auto rounded-xl bg-slate-900 border border-white/10"
+                  className="w-full h-auto rounded-md bg-white border border-line"
                 >
                   {mapPreviewData.citiesList.map((city) => {
                     const poly = mapPreviewData.cityPolyById.get(city.id);
@@ -553,11 +610,11 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
                         x={cx}
                         y={cy}
                         textAnchor="middle"
-                        fill="#ffffff"
-                        fontSize="8.5"
-                        fontWeight="bold"
-                        stroke="#020617"
-                        strokeWidth="2.2"
+                        fill="#22303a"
+                        fontSize={mapPreviewData.citiesList.length > 12 ? 8 : 13}
+                        fontWeight="600"
+                        stroke="#ffffff"
+                        strokeWidth={mapPreviewData.citiesList.length > 12 ? 2 : 3}
                         paintOrder="stroke"
                       >
                         {city.name.slice(0, 14)}
@@ -569,12 +626,11 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
             )}
 
             {/* Quick Auto-Division (Whole Cities OR Micro-Split by Population) & Add Custom City */}
-            <div className="p-3.5 rounded-2xl bg-white/5 border border-white/10 space-y-3">
+            <div className="p-3.5 rounded-md bg-white border border-line space-y-3">
               <div className="flex items-center justify-between">
-                <span className="font-bold text-emerald-300 flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5" /> Auto-Divide Zones (Any Size)
+                <span className="font-semibold text-brand flex items-center gap-1.5"> Auto-Divide Zones (Any Size)
                 </span>
-                <span className="text-[11px] text-slate-400">Preserves active distributors</span>
+                <span className="text-xs text-muted">Preserves active distributors</span>
               </div>
               <ZoneDivisionControls
                 district={effectiveDistrict}
@@ -584,67 +640,70 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
                 hasExistingZones={draftZones.length > 0}
                 compact
                 primaryLabel={`Generate ${autoCount} Zones`}
-                primaryClassName="flex-1 py-2 px-3 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-extrabold cursor-pointer"
+                primaryClassName="flex-1 py-2 px-3 rounded-md bg-white hover:bg-ground text-ink font-semibold cursor-pointer border border-control"
               />
+              {regroupError && (
+                <p role="alert" className="text-xs font-semibold text-expired">{regroupError}</p>
+              )}
 
-              <div className="flex gap-2 pt-1 border-t border-white/10">
+              <div className="flex gap-2 pt-1 border-t border-line">
                 <button
                   type="button"
                   onClick={handleAddEmptyZone}
-                  className="flex-1 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 font-bold flex items-center justify-center gap-1 cursor-pointer"
+                  className="flex-1 py-2 rounded-md bg-tint hover:bg-tint-line border border-tint-line text-brand font-semibold flex items-center justify-center gap-1 cursor-pointer"
                 >
-                  <Plus className="w-3.5 h-3.5" /> + New Empty Zone
+                  <Plus className="w-3.5 h-3.5" /> New Empty Zone
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowAddCity((v) => !v)}
-                  className="flex-1 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-bold flex items-center justify-center gap-1 cursor-pointer"
+                  className="flex-1 py-2 rounded-md bg-white hover:bg-ground text-ink font-semibold flex items-center justify-center gap-1 cursor-pointer border border-control"
                 >
-                  <Plus className="w-3.5 h-3.5" /> + Missing City / Pin
+                  <Plus className="w-3.5 h-3.5" /> Missing City / Pin
                 </button>
               </div>
 
               {showAddCity && (
-                <form onSubmit={handleAddCustomCity} className="p-3 rounded-xl bg-slate-950 border border-white/15 space-y-2">
-                  <div className="font-bold text-white">Add Custom Town / Taluka to {district.name}</div>
+                <form onSubmit={handleAddCustomCity} className="p-3 rounded-md bg-white border border-line space-y-2">
+                  <div className="font-semibold text-ink">Add Custom Town / Taluka to {district.name}</div>
                   <div className="grid grid-cols-2 gap-2">
                     <input
                       required
                       placeholder="City / Taluka (e.g. Deola)"
                       value={newCity.name}
                       onChange={(e) => setNewCity((p) => ({ ...p, name: e.target.value }))}
-                      className="col-span-2 rounded-lg bg-slate-900 border border-white/15 px-2.5 py-1.5 text-white"
+                      className="col-span-2 rounded-md bg-white border border-control px-2.5 py-1.5 text-ink"
                     />
                     <input
                       type="number"
                       placeholder="Population"
                       value={newCity.population}
                       onChange={(e) => setNewCity((p) => ({ ...p, population: e.target.value }))}
-                      className="rounded-lg bg-slate-900 border border-white/15 px-2.5 py-1.5 text-white"
+                      className="rounded-md bg-white border border-control px-2.5 py-1.5 text-ink"
                     />
                     <input
                       type="number"
                       placeholder="Area km²"
                       value={newCity.areaKm2}
                       onChange={(e) => setNewCity((p) => ({ ...p, areaKm2: e.target.value }))}
-                      className="rounded-lg bg-slate-900 border border-white/15 px-2.5 py-1.5 text-white"
+                      className="rounded-md bg-white border border-control px-2.5 py-1.5 text-ink"
                     />
                     <input
                       placeholder="Pincodes (423102, ...)"
                       value={newCity.pincodes}
                       onChange={(e) => setNewCity((p) => ({ ...p, pincodes: e.target.value }))}
-                      className="col-span-2 rounded-lg bg-slate-900 border border-white/15 px-2.5 py-1.5 text-white"
+                      className="col-span-2 rounded-md bg-white border border-control px-2.5 py-1.5 text-ink"
                     />
                     <input
                       placeholder="Villages (comma separated)"
                       value={newCity.villages}
                       onChange={(e) => setNewCity((p) => ({ ...p, villages: e.target.value }))}
-                      className="col-span-2 rounded-lg bg-slate-900 border border-white/15 px-2.5 py-1.5 text-white"
+                      className="col-span-2 rounded-md bg-white border border-control px-2.5 py-1.5 text-ink"
                     />
                     <select
                       value={newCity.targetZoneId}
                       onChange={(e) => setNewCity((p) => ({ ...p, targetZoneId: e.target.value }))}
-                      className="col-span-2 rounded-lg bg-slate-900 border border-white/15 px-2.5 py-1.5 text-white"
+                      className="col-span-2 rounded-md bg-white border border-control px-2.5 py-1.5 text-ink"
                     >
                       <option value="">Leave in Unassigned Cities pool</option>
                       {draftZones.map((z, idx) => (
@@ -655,10 +714,10 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
                     </select>
                   </div>
                   <div className="flex justify-end gap-2">
-                    <button type="button" onClick={() => setShowAddCity(false)} className="px-2.5 py-1 rounded-lg bg-white/10 text-slate-300 cursor-pointer">
+                    <button type="button" onClick={() => setShowAddCity(false)} className="px-2.5 py-1 rounded-md bg-ground text-muted cursor-pointer">
                       Cancel
                     </button>
-                    <button type="submit" className="px-3 py-1 rounded-lg bg-emerald-500 text-slate-950 font-extrabold cursor-pointer">
+                    <button type="submit" className="px-3 py-1 rounded-md bg-brand text-white font-semibold cursor-pointer">
                       Add City
                     </button>
                   </div>
@@ -667,16 +726,16 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
             </div>
 
             {/* Unassigned Cities & Villages Pool */}
-            <div className="p-3.5 rounded-2xl bg-slate-950/70 border border-white/10 space-y-2.5">
+            <div className="p-3.5 rounded-md bg-white border border-line space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-bold text-amber-300">
+                <span className="font-semibold text-ink">
                   Unassigned Talukas &amp; Areas ({audit.uncoveredCities.length})
                 </span>
                 {pickedUnassigned.length > 0 && (
                   <button
                     type="button"
                     onClick={handleGroupPickedCities}
-                    className="px-2.5 py-1 rounded-lg bg-emerald-500 text-slate-950 font-extrabold text-[11px] cursor-pointer"
+                    className="px-2.5 py-1 rounded-md bg-brand text-white font-semibold text-xs cursor-pointer"
                   >
                     + New Zone ({pickedUnassigned.length})
                   </button>
@@ -684,17 +743,17 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
               </div>
 
               <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+                <Search className="w-3.5 h-3.5 text-muted absolute left-2.5 top-2" />
                 <input
                   value={areaFilter}
                   onChange={(e) => setAreaFilter(e.target.value)}
                   placeholder="Search Taluka, Village, or Pincode (e.g. Dabhadi, Ravalgaon, 423201)..."
-                  className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-[11px] text-white"
+                  className="w-full pl-8 pr-2.5 py-1.5 rounded-md bg-white border border-control text-xs text-ink"
                 />
               </div>
 
               {audit.uncoveredCities.length === 0 ? (
-                <div className="text-emerald-300/90 text-[11px] py-2">
+                <div className="text-brand text-xs py-2">
                   All {audit.totalCatalogCities} Talukas/Areas in {district.name} are covered by Zones!
                 </div>
               ) : (
@@ -714,7 +773,7 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
                       const villagesList = uc.pincodes.flatMap((p) => p.villages);
                       const isExpanded = expandedCityIds.includes(uc.id) || areaFilter.trim().length > 0;
                       return (
-                        <div key={uc.id} className="p-2 rounded-xl bg-white/5 border border-white/10 space-y-1.5">
+                        <div key={uc.id} className="p-2 rounded-md bg-white border border-line space-y-1.5">
                           <div className="flex items-center justify-between gap-2">
                             <label className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
                               <input
@@ -725,16 +784,33 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
                                     prev.includes(uc.id) ? prev.filter((x) => x !== uc.id) : [...prev, uc.id]
                                   )
                                 }
-                                className="accent-emerald-500 shrink-0"
+                                className="accent-brand shrink-0"
                               />
                               <div className="min-w-0">
-                                <div className="font-bold text-white truncate">{uc.name}</div>
-                                <div className="text-[10px] text-slate-400">
+                                <div className="font-semibold text-ink truncate">{uc.name}</div>
+                                <div className="text-xs text-muted">
                                   {formatLakhs(uc.population)} · {uc.areaKm2} km² · {uc.pincodes.length} Pins · {villagesList.length} Villages
                                 </div>
                               </div>
                             </label>
                             <div className="flex items-center gap-1 shrink-0">
+                              {baseCityId(uc.id) === uc.id && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSplitTargetCityId((cur) => (cur === uc.id ? null : uc.id));
+                                    setSplitParts(Math.min(4, Math.max(2, Math.round(uc.pincodes.length / 3) || 3)));
+                                  }}
+                                  title={`Split ${uc.name} into multiple zones`}
+                                  className={`px-1.5 py-1 rounded-md text-xs font-semibold flex items-center gap-0.5 cursor-pointer ${
+                                    splitTargetCityId === uc.id
+                                      ? 'bg-brand text-white'
+                                      : 'bg-ground text-ink border border-line hover:bg-ground'
+                                  }`}
+                                >
+                                  <Scissors className="w-3 h-3" /> Split
+                                </button>
+                              )}
                               {villagesList.length > 0 && (
                                 <button
                                   type="button"
@@ -743,7 +819,7 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
                                       prev.includes(uc.id) ? prev.filter((x) => x !== uc.id) : [...prev, uc.id]
                                     )
                                   }
-                                  className="px-1.5 py-1 rounded-lg bg-white/10 text-sky-300 text-[10px] font-bold cursor-pointer"
+                                  className="px-1.5 py-1 rounded-md bg-ground text-ink text-xs font-semibold cursor-pointer"
                                 >
                                   {isExpanded ? 'Hide' : 'Areas'}
                                 </button>
@@ -754,7 +830,7 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
                                   onChange={(e) => {
                                     if (e.target.value) handleMoveCity(uc, null, e.target.value);
                                   }}
-                                  className="rounded-lg bg-slate-900 border border-white/15 px-2 py-1 text-[10.5px] text-emerald-300 font-semibold max-w-[110px]"
+                                  className="rounded-md bg-white border border-control px-2 py-1 text-xs text-brand font-semibold max-w-[110px]"
                                 >
                                   <option value="">Assign ▾</option>
                                   {draftZones.map((z, idx) => (
@@ -766,10 +842,45 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
                               )}
                             </div>
                           </div>
+                          {splitTargetCityId === uc.id && (
+                            <div className="pl-6 pr-1 pt-1.5 border-t border-line flex flex-wrap items-center justify-between gap-1.5">
+                              <div className="flex items-center gap-1">
+                                {[2, 3, 4, 5, 6].map((n) => (
+                                  <button
+                                    key={n}
+                                    type="button"
+                                    onClick={() => setSplitParts(n)}
+                                    className={`px-2 py-0.5 rounded text-xs font-semibold border cursor-pointer ${
+                                      splitParts === n
+                                        ? 'bg-brand text-white border-line'
+                                        : 'bg-white text-muted border-line'
+                                    }`}
+                                  >
+                                    {n}Z
+                                  </button>
+                                ))}
+                                <input
+                                  type="number"
+                                  min={2}
+                                  max={24}
+                                  value={splitParts}
+                                  onChange={(e) => setSplitParts(Math.max(2, Math.min(24, Number(e.target.value) || 2)))}
+                                  className="w-11 rounded bg-white border border-control px-1 py-0.5 text-xs text-ink text-center font-semibold"
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleSplitCityInStudio(uc, null, splitParts)}
+                                className="px-2.5 py-1 rounded-md bg-white hover:bg-ground text-ink font-semibold text-xs cursor-pointer border border-control"
+                              >
+                                Split into {splitParts} Zones
+                              </button>
+                            </div>
+                          )}
                           {isExpanded && villagesList.length > 0 && (
-                            <div className="pl-6 flex flex-wrap gap-1 pt-1 border-t border-white/10">
+                            <div className="pl-6 flex flex-wrap gap-1 pt-1 border-t border-line">
                               {uc.pincodes.map((p) => (
-                                <span key={p.code} className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-200 font-mono text-[9.5px]">
+                                <span key={p.code} className="px-1.5 py-0.5 rounded bg-ground text-ink tabular-nums text-xs">
                                   {p.code}: {p.villages.slice(0, 6).join(', ')}
                                   {p.villages.length > 6 ? ` +${p.villages.length - 6}` : ''}
                                 </span>
@@ -787,8 +898,8 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
           {/* RIGHT COLUMN (7 cols): Draft Zones Configuration Cards */}
           <div className="lg:col-span-7 space-y-3">
             {draftZones.length === 0 ? (
-              <div className="p-8 rounded-2xl border border-dashed border-white/20 text-center text-slate-400 space-y-2">
-                <div className="text-sm font-bold text-white">No Zones Drafted Yet</div>
+              <div className="p-8 rounded-md border border-dashed border-line text-center text-muted space-y-2">
+                <div className="text-sm font-semibold text-ink">No Zones Drafted Yet</div>
                 <p>Click <b>Auto-Cluster Cities</b> on the left OR check cities under Unassigned Cities to build custom Zones.</p>
               </div>
             ) : (
@@ -802,22 +913,22 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
                 return (
                   <div
                     key={z.id}
-                    className={`p-3.5 rounded-2xl border space-y-3 ${
+                    className={`p-3.5 rounded-md border space-y-3 ${
                       z.cities.length === 0
-                        ? 'bg-red-950/25 border-red-500/50'
-                        : 'bg-slate-950/75 border-white/10'
+                        ? 'bg-expired-tint border-expired-line'
+                        : 'bg-white border-line'
                     }`}
                   >
                     {/* Zone Header & Name Input */}
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2 flex-1 min-w-[200px]">
                         <span
-                          className="px-2.5 py-1 rounded-lg text-white font-black text-[11px] shrink-0"
+                          className="px-2.5 py-1 rounded-md text-ink font-semibold text-xs shrink-0"
                           style={{ background: pillColor }}
                         >
                           ZONE {zIdx + 1}
                         </span>
-                        <span className="font-mono text-[11px] text-emerald-400 font-bold shrink-0">{z.id}</span>
+                        <span className="tabular-nums text-xs text-brand font-semibold shrink-0">{z.id}</span>
                         <input
                           value={z.name}
                           onChange={(e) =>
@@ -825,18 +936,18 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
                               prev.map((x) => (x.id === z.id ? { ...x, name: e.target.value } : x))
                             )
                           }
-                          className="flex-1 min-w-0 rounded-lg bg-slate-900 border border-white/15 px-2.5 py-1 text-xs font-bold text-white"
+                          className="flex-1 min-w-0 rounded-md bg-white border border-control px-2.5 py-1 text-xs font-semibold text-ink"
                         />
                       </div>
 
                       <div className="flex items-center gap-2">
-                        <span className="text-[11px] font-bold text-white">
+                        <span className="text-xs font-semibold text-ink">
                           {formatIN(z.population)} ({sharePct}%) · {formatIN(z.areaKm2)} km²
                         </span>
                         {isProtected ? (
                           <span
                             title={`Protected: ${z.distributor?.firmName} active`}
-                            className="px-2 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold flex items-center gap-1"
+                            className="px-2 py-1 rounded-md bg-tint border border-tint-line text-brand text-xs font-semibold flex items-center gap-1"
                           >
                             <Lock className="w-3 h-3" /> {z.distributor?.firmName.slice(0, 14)}
                           </span>
@@ -845,7 +956,7 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
                             type="button"
                             onClick={() => handleDeleteZoneDraft(z.id)}
                             title="Delete Zone (cities return to Unassigned)"
-                            className="p-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-400 cursor-pointer"
+                            className="p-1.5 rounded-md bg-expired-tint hover:bg-expired-tint text-expired cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -856,7 +967,7 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
                     {/* Commercial Rule Inputs: Target MOQ, Cycle Days, Alert Days, Telecaller */}
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       <div>
-                        <label className="block text-[10px] text-slate-400 mb-0.5">Target MOQ (Pkts)</label>
+                        <label className="block text-xs text-muted mb-0.5">Target MOQ (Pkts)</label>
                         <input
                           type="number"
                           min={500}
@@ -869,11 +980,11 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
                               )
                             )
                           }
-                          className="w-full rounded-lg bg-slate-900 border border-white/15 px-2 py-1 text-white font-bold"
+                          className="w-full rounded-md bg-white border border-control px-2 py-1 text-ink font-semibold"
                         />
                       </div>
                       <div>
-                        <label className="block text-[10px] text-slate-400 mb-0.5">Cycle (Days)</label>
+                        <label className="block text-xs text-muted mb-0.5">Cycle (Days)</label>
                         <input
                           type="number"
                           min={15}
@@ -885,11 +996,11 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
                               )
                             )
                           }
-                          className="w-full rounded-lg bg-slate-900 border border-white/15 px-2 py-1 text-white font-bold"
+                          className="w-full rounded-md bg-white border border-control px-2 py-1 text-ink font-semibold"
                         />
                       </div>
                       <div>
-                        <label className="block text-[10px] text-slate-400 mb-0.5">Red Alert (≤ Days)</label>
+                        <label className="block text-xs text-muted mb-0.5">Red Alert (≤ Days)</label>
                         <input
                           type="number"
                           min={3}
@@ -901,19 +1012,21 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
                               )
                             )
                           }
-                          className="w-full rounded-lg bg-slate-900 border border-white/15 px-2 py-1 text-white font-bold"
+                          className="w-full rounded-md bg-white border border-control px-2 py-1 text-ink font-semibold"
                         />
                       </div>
                       <div>
-                        <label className="block text-[10px] text-slate-400 mb-0.5">Managed By</label>
+                        <label className="block text-xs text-muted mb-0.5">Managed By</label>
                         <select
                           value={z.managedBy}
+                          disabled={isDistrictAssigned}
+                          title={isDistrictAssigned ? 'This district is assigned to a telecaller. Change the district assignment instead.' : undefined}
                           onChange={(e) =>
                             setDraftZones((prev) =>
                               prev.map((x) => (x.id === z.id ? { ...x, managedBy: e.target.value } : x))
                             )
                           }
-                          className="w-full rounded-lg bg-slate-900 border border-white/15 px-2 py-1 text-white"
+                          className="w-full rounded-md bg-white border border-control px-2 py-1 text-ink"
                         >
                           {telecallers.map((t) => (
                             <option key={t.id} value={t.name}>{t.name}</option>
@@ -926,7 +1039,7 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
                     {/* Assigned Cities List with Move & Explicit Split */}
                     <div className="space-y-1.5">
                       {z.cities.length === 0 ? (
-                        <div className="text-red-300 text-[11px] font-semibold">
+                        <div className="text-expired text-xs font-semibold">
                           Empty Zone — Assign at least 1 City from the left or delete this Zone before saving.
                         </div>
                       ) : (
@@ -934,15 +1047,32 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
                           const cityVillages = ct.pincodes.flatMap((p) => p.villages);
                           const isExp = expandedCityIds.includes(ct.id) || areaFilter.trim().length > 0;
                           return (
-                            <div key={ct.id} className="p-2 rounded-xl bg-white/5 border border-white/10 space-y-1.5">
+                            <div key={ct.id} className="p-2 rounded-md bg-white border border-line space-y-1.5">
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div className="min-w-0 flex-1">
-                                  <span className="font-bold text-white">{ct.name}</span>
-                                  <span className="text-slate-400 ml-2">
+                                  <span className="font-semibold text-ink">{ct.name}</span>
+                                  <span className="text-muted ml-2">
                                     {formatIN(ct.population)} · {ct.areaKm2} km² · {ct.pincodes.length} Pins · {cityVillages.length} Villages
                                   </span>
                                 </div>
                                 <div className="flex items-center gap-1.5">
+                                  {!isProtected && baseCityId(ct.id) === ct.id && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSplitTargetCityId((cur) => (cur === ct.id ? null : ct.id));
+                                        setSplitParts(Math.min(4, Math.max(2, Math.round(ct.pincodes.length / 3) || 3)));
+                                      }}
+                                      title={`Split ${ct.name} into multiple zones`}
+                                      className={`px-2 py-1 rounded-md text-xs font-semibold flex items-center gap-0.5 cursor-pointer ${
+                                        splitTargetCityId === ct.id
+                                          ? 'bg-brand text-white'
+                                          : 'bg-ground text-ink border border-line hover:bg-ground'
+                                      }`}
+                                    >
+                                      <Scissors className="w-3 h-3" /> Split
+                                    </button>
+                                  )}
                                   {cityVillages.length > 0 && (
                                     <button
                                       type="button"
@@ -951,7 +1081,7 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
                                           prev.includes(ct.id) ? prev.filter((x) => x !== ct.id) : [...prev, ct.id]
                                         )
                                       }
-                                      className="px-2 py-1 rounded-lg bg-white/10 text-sky-300 text-[10px] font-bold cursor-pointer"
+                                      className="px-2 py-1 rounded-md bg-ground text-ink text-xs font-semibold cursor-pointer"
                                     >
                                       {isExp ? 'Hide Villages' : 'Villages'}
                                     </button>
@@ -961,7 +1091,7 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
                                     onChange={(e) => {
                                       if (e.target.value) handleMoveCity(ct, z.id, e.target.value);
                                     }}
-                                    className="rounded-lg bg-slate-900 border border-white/15 px-2 py-1 text-[10.5px] text-slate-200 cursor-pointer"
+                                    className="rounded-md bg-white border border-control px-2 py-1 text-xs text-ink cursor-pointer"
                                   >
                                     <option value="">Move Area ▾</option>
                                     {draftZones
@@ -975,11 +1105,46 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
                                   </select>
                                 </div>
                               </div>
+                              {splitTargetCityId === ct.id && !isProtected && (
+                                <div className="pt-1.5 border-t border-line flex flex-wrap items-center justify-between gap-1.5">
+                                  <div className="flex items-center gap-1">
+                                    {[2, 3, 4, 5, 6].map((n) => (
+                                      <button
+                                        key={n}
+                                        type="button"
+                                        onClick={() => setSplitParts(n)}
+                                        className={`px-2 py-0.5 rounded text-xs font-semibold border cursor-pointer ${
+                                          splitParts === n
+                                            ? 'bg-brand text-white border-line'
+                                            : 'bg-white text-muted border-line'
+                                        }`}
+                                      >
+                                        {n}Z
+                                      </button>
+                                    ))}
+                                    <input
+                                      type="number"
+                                      min={2}
+                                      max={24}
+                                      value={splitParts}
+                                      onChange={(e) => setSplitParts(Math.max(2, Math.min(24, Number(e.target.value) || 2)))}
+                                      className="w-11 rounded bg-white border border-control px-1 py-0.5 text-xs text-ink text-center font-semibold"
+                                    />
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSplitCityInStudio(ct, z.id, splitParts)}
+                                    className="px-2.5 py-1 rounded-md bg-white hover:bg-ground text-ink font-semibold text-xs cursor-pointer border border-control"
+                                  >
+                                    Split into {splitParts} Zones
+                                  </button>
+                                </div>
+                              )}
                               {isExp && cityVillages.length > 0 && (
-                                <div className="flex flex-wrap gap-1 pt-1 border-t border-white/10">
+                                <div className="flex flex-wrap gap-1 pt-1 border-t border-line">
                                   {ct.pincodes.map((pin) => (
-                                    <span key={pin.code} className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-200 text-[10px]">
-                                      <b className="font-mono text-sky-300">{pin.code}</b>: {pin.villages.slice(0, 8).join(', ')}
+                                    <span key={pin.code} className="px-1.5 py-0.5 rounded bg-tint text-brand text-xs">
+                                      <b className="tabular-nums text-ink">{pin.code}</b>: {pin.villages.slice(0, 8).join(', ')}
                                       {pin.villages.length > 8 ? ` +${pin.villages.length - 8}` : ''}
                                     </span>
                                   ))}
@@ -992,18 +1157,18 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
 
                       {/* Direct + Add Specific Village / Town / Sub-Area to this Zone */}
                       {inlineAreaTargetZoneId === z.id ? (
-                        <div className="p-2 rounded-xl bg-slate-900 border border-emerald-500/40 grid grid-cols-1 sm:grid-cols-4 gap-1.5">
+                        <div className="p-2 rounded-md bg-white border border-tint-line grid grid-cols-1 sm:grid-cols-4 gap-1.5">
                           <input
                             placeholder="Village / Town (e.g. Aghar Bk)"
                             value={inlineAreaForm.name}
                             onChange={(e) => setInlineAreaForm((p) => ({ ...p, name: e.target.value }))}
-                            className="sm:col-span-2 rounded-lg bg-slate-950 border border-white/15 px-2 py-1 text-[11px] text-white"
+                            className="sm:col-span-2 rounded-md bg-white border border-control px-2 py-1 text-xs text-ink"
                           />
                           <input
                             placeholder="Pincode (423201)"
                             value={inlineAreaForm.pincode}
                             onChange={(e) => setInlineAreaForm((p) => ({ ...p, pincode: e.target.value }))}
-                            className="rounded-lg bg-slate-950 border border-white/15 px-2 py-1 text-[11px] text-white font-mono"
+                            className="rounded-md bg-white border border-control px-2 py-1 text-xs text-ink tabular-nums"
                           />
                           <div className="flex items-center gap-1">
                             <button
@@ -1018,14 +1183,14 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
                                 setInlineAreaForm({ name: '', pincode: '', population: '25000' });
                                 setInlineAreaTargetZoneId(null);
                               }}
-                              className="flex-1 py-1 rounded-lg bg-emerald-500 text-slate-950 font-extrabold text-[10.5px] cursor-pointer"
+                              className="flex-1 py-1 rounded-md bg-brand text-white font-semibold text-xs cursor-pointer"
                             >
                               Add
                             </button>
                             <button
                               type="button"
                               onClick={() => setInlineAreaTargetZoneId(null)}
-                              className="px-2 py-1 rounded-lg bg-white/10 text-slate-300 text-[10.5px] cursor-pointer"
+                              className="px-2 py-1 rounded-md bg-ground text-muted text-xs cursor-pointer"
                             >
                               ✕
                             </button>
@@ -1038,9 +1203,9 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
                             setInlineAreaTargetZoneId(z.id);
                             setInlineAreaForm({ name: '', pincode: z.cities[0]?.pincodes[0]?.code || '', population: '25000' });
                           }}
-                          className="text-[10.5px] font-bold text-emerald-300 hover:text-emerald-200 flex items-center gap-1 cursor-pointer pt-0.5"
+                          className="text-xs font-semibold text-brand hover:text-brand-dark flex items-center gap-1 cursor-pointer pt-0.5"
                         >
-                          <Plus className="w-3 h-3" /> + Add Village / Town / Sub-Area to Zone {zIdx + 1}
+                          <Plus className="w-3 h-3" /> Add Village / Town / Sub-Area to Zone {zIdx + 1}
                         </button>
                       )}
                     </div>
@@ -1048,14 +1213,14 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
                     {/* Merge Vacant Zone into Another Zone */}
                     {!isProtected && draftZones.length > 1 && (
                       <div className="flex justify-end">
-                        <div className="flex items-center gap-1.5 text-[10.5px] text-slate-400">
-                          <GitMerge className="w-3.5 h-3.5 text-amber-300" />
+                        <div className="flex items-center gap-1.5 text-xs text-muted">
+                          <GitMerge className="w-3.5 h-3.5 text-ink" />
                           <select
                             value=""
                             onChange={(e) => {
                               if (e.target.value) handleMergeZones(z.id, e.target.value);
                             }}
-                            className="rounded-lg bg-slate-900 border border-white/15 px-2 py-1 text-slate-300 cursor-pointer"
+                            className="rounded-md bg-white border border-control px-2 py-1 text-muted cursor-pointer"
                           >
                             <option value="">Merge Zone {zIdx + 1} into...</option>
                             {draftZones
@@ -1077,10 +1242,10 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
         </div>
 
         {/* Sticky Bottom Publish Bar */}
-        <div className="px-4 sm:px-6 py-3 border-t border-white/10 bg-slate-950/90 flex flex-wrap items-center justify-between gap-3">
-          <div className="text-[11px] text-slate-300">
+        <div className="px-4 sm:px-6 py-3 border-t border-line bg-white flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs text-muted">
             {!canSave ? (
-              <span className="text-red-300 font-bold">
+              <span className="text-expired font-semibold">
                 Fix empty zones or duplicate cities above before saving.
               </span>
             ) : (
@@ -1093,7 +1258,7 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-bold cursor-pointer"
+              className="px-4 py-2 rounded-md bg-white hover:bg-ground text-ink font-semibold cursor-pointer border border-control"
             >
               Cancel
             </button>
@@ -1101,7 +1266,7 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
               type="button"
               disabled={!canSave || saving}
               onClick={handlePublish}
-              className="px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-extrabold cursor-pointer"
+              className="px-5 py-2 rounded-md bg-brand hover:bg-brand-dark disabled:opacity-40 text-white font-semibold cursor-pointer"
             >
               {saving ? 'Syncing to Google Sheets...' : `Save & Sync ${draftZones.length} Zones`}
             </button>

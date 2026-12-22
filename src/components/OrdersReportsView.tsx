@@ -34,6 +34,7 @@ import {
   formatIN,
   formatLakhs,
   STATUS_COLORS,
+  makeIdStamp,
   todayISO,
 } from '../utils/zoneLogic';
 import { downloadFormattedExcel } from '../utils/excelExport';
@@ -57,10 +58,10 @@ interface OrdersReportsViewProps {
 }
 
 const ORDER_STATUS_STYLE: Record<OrderDispatchStatus, string> = {
-  confirmed: 'bg-sky-500/20 text-sky-300 border-sky-400/40',
-  dispatched: 'bg-amber-500/20 text-amber-300 border-amber-400/40',
-  delivered: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40',
-  cancelled: 'bg-red-500/20 text-red-300 border-red-400/40',
+  confirmed: 'bg-ground text-ink border-line',
+  dispatched: 'bg-soon-tint text-soon border-soon-line',
+  delivered: 'bg-tint text-brand border-tint-line',
+  cancelled: 'bg-expired-tint text-expired border-expired-line',
 };
 
 const NEXT_STATUS: Record<OrderDispatchStatus, OrderDispatchStatus> = {
@@ -71,10 +72,8 @@ const NEXT_STATUS: Record<OrderDispatchStatus, OrderDispatchStatus> = {
 };
 
 function getMonthPrefix(offsetMonths = 0): string {
-  const d = new Date();
-  d.setDate(1);
-  d.setMonth(d.getMonth() + offsetMonths);
-  return d.toISOString().slice(0, 7);
+  const [year, month] = todayISO().split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1 + offsetMonths, 1)).toISOString().slice(0, 7);
 }
 
 export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
@@ -386,7 +385,7 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
             key: rowKey,
             recordType: 'expired',
             statusBadge: `EXPIRED (${overdue}d ago)`,
-            badgeClass: 'bg-red-500 text-white',
+            badgeClass: 'bg-expired text-white',
             firmName: z.distributor.firmName,
             ownerName: z.distributor.ownerName,
             panNumber: z.distributor.panNumber,
@@ -425,7 +424,7 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
             key: rowKey,
             recordType: 'expired',
             statusBadge: h.outcome === 'removed' ? 'REMOVED' : 'LAPSED / EXPIRED',
-            badgeClass: 'bg-slate-600 text-white',
+            badgeClass: 'bg-ground text-muted border border-line',
             firmName: h.distributorName,
             panNumber: h.panNumber,
             phone: h.phone,
@@ -503,7 +502,8 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
     setFormStatus(ord.status || 'confirmed');
     setFormDispatchRef(ord.dispatchRef || '');
     setFormNotes(ord.notes || '');
-    setFormSyncActiveZone(true);
+    // Editing an old order must not make it the zone's current order
+    setFormSyncActiveZone(zoneMap.get(ord.zoneId)?.zone.activeOrder?.id === ord.id);
     setOrderFormOpen(true);
   };
 
@@ -512,7 +512,7 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
     const cz = zoneMap.get(formZoneId);
     const z = cz?.zone;
     const orderPayload: OrderRecord = {
-      id: editingOrderId || `ORD-${Date.now().toString().slice(-6)}`,
+      id: editingOrderId || `ORD-${makeIdStamp()}`,
       zoneId: formZoneId,
       zoneName: z?.name,
       districtId: z?.districtId,
@@ -540,10 +540,10 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
 
   // ==================== SHARED FILTER BAR ====================
   const renderFilterBar = (showSearch = true) => (
-    <div className="p-3.5 rounded-2xl bg-slate-900/80 border border-white/10 space-y-2.5 text-xs">
+    <div className="p-3.5 rounded-md bg-white border border-line space-y-2.5 text-xs">
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className="text-[11px] font-bold text-slate-400 mr-1 flex items-center gap-1">
-          <Calendar className="w-3.5 h-3.5 text-emerald-400" /> Period:
+        <span className="text-xs font-semibold text-muted mr-1 flex items-center gap-1">
+          <Calendar className="w-3.5 h-3.5 text-brand" /> Period:
         </span>
         {[
           { key: 'all' as const, label: 'All Time' },
@@ -556,8 +556,8 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
             key={p.key}
             type="button"
             onClick={() => setPeriodMode(p.key)}
-            className={`px-2.5 py-1.5 rounded-xl font-bold cursor-pointer transition ${
-              periodMode === p.key ? 'bg-emerald-500 text-slate-950' : 'bg-white/5 text-slate-300 hover:bg-white/10'
+            className={`px-2.5 py-1.5 rounded-md font-semibold cursor-pointer transition ${
+              periodMode === p.key ? 'bg-brand text-white' : 'bg-white text-muted hover:bg-ground'
             }`}
           >
             {p.label}
@@ -569,7 +569,7 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
             type="month"
             value={selectedMonth}
             onChange={(e) => setSelectedMonth(e.target.value)}
-            className="rounded-xl bg-slate-950 border border-emerald-400/40 px-2.5 py-1 text-white font-mono"
+            className="rounded-md bg-white border border-tint-line px-2.5 py-1 text-ink tabular-nums"
           />
         )}
 
@@ -579,14 +579,14 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
               type="date"
               value={fromDate}
               onChange={(e) => setFromDate(e.target.value)}
-              className="rounded-xl bg-slate-950 border border-white/15 px-2 py-1 text-white"
+              className="rounded-md bg-white border border-control px-2 py-1 text-ink"
             />
-            <span className="text-slate-400">→</span>
+            <span className="text-muted">→</span>
             <input
               type="date"
               value={toDate}
               onChange={(e) => setToDate(e.target.value)}
-              className="rounded-xl bg-slate-950 border border-white/15 px-2 py-1 text-white"
+              className="rounded-md bg-white border border-control px-2 py-1 text-ink"
             />
           </div>
         )}
@@ -595,12 +595,12 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
         {showSearch && (
           <div className="relative sm:col-span-2">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+            <Search className="w-3.5 h-3.5 text-muted absolute left-3 top-2.5" />
             <input
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search Firm, Order ID, Zone ID, PAN, District, Dispatch Ref..."
-              className="w-full pl-8 pr-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white"
+              className="w-full pl-8 pr-3 py-2 rounded-md bg-white border border-control text-ink"
             />
           </div>
         )}
@@ -608,7 +608,7 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
           <select
             value={stateFilter}
             onChange={(e) => setStateFilter(e.target.value)}
-            className="rounded-xl bg-slate-950 border border-white/15 px-3 py-2 text-white"
+            className="rounded-md bg-white border border-control px-3 py-2 text-ink"
           >
             <option value="">All States</option>
             {states.map((s) => (
@@ -620,7 +620,7 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
           <select
             value={telecallerFilter}
             onChange={(e) => setTelecallerFilter(e.target.value)}
-            className="rounded-xl bg-slate-950 border border-white/15 px-3 py-2 text-white"
+            className="rounded-md bg-white border border-control px-3 py-2 text-ink"
           >
             <option value="">All Telecallers</option>
             {telecallers.map((t) => (
@@ -632,7 +632,7 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="rounded-xl bg-slate-950 border border-white/15 px-3 py-2 text-white"
+            className="rounded-md bg-white border border-control px-3 py-2 text-ink"
           >
             <option value="all">All Order Statuses</option>
             <option value="confirmed">Confirmed</option>
@@ -651,8 +651,8 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
       <div className="space-y-4 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-extrabold text-white">Complete Orders Ledger & Dispatch Management</h2>
-            <p className="text-slate-400">
+            <h2 className="text-base font-semibold text-ink">Complete Orders Ledger & Dispatch Management</h2>
+            <p className="text-muted">
               {isTelecaller
                 ? `Showing orders & packets managed by ${currentUserName}`
                 : 'Track New & Repeat Orders, Update Dispatch Status, and Export Monthly Order Reports.'}
@@ -663,7 +663,7 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
               <button
                 type="button"
                 onClick={openNewOrderForm}
-                className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold flex items-center gap-1.5 cursor-pointer"
+                className="px-3.5 py-2 rounded-md bg-brand hover:bg-brand-dark text-white font-semibold flex items-center gap-1.5 cursor-pointer"
               >
                 <Plus className="w-4 h-4" /> Log / Add Order
               </button>
@@ -720,9 +720,9 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
                   sumColumnIndices: [11],
                 });
               }}
-              className="px-3.5 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 font-bold flex items-center gap-1.5 cursor-pointer"
+              className="px-3.5 py-2 rounded-md bg-white hover:bg-ground border border-control text-ink font-semibold flex items-center gap-1.5 cursor-pointer"
             >
-              <Download className="w-4 h-4 text-sky-300" /> Export Orders Excel (.xlsx)
+              <Download className="w-4 h-4 text-ink" /> Export Orders Excel (.xlsx)
             </button>
             <button
               type="button"
@@ -770,34 +770,34 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
                   `gazi-wellness-orders-${periodMode === 'month' ? selectedMonth : today}.csv`
                 )
               }
-              className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-2 rounded-md bg-white hover:bg-ground text-ink font-semibold flex items-center gap-1.5 cursor-pointer border border-control"
             >
-              <Download className="w-4 h-4 text-slate-300" /> CSV
+              <Download className="w-4 h-4 text-muted" /> CSV
             </button>
           </div>
         </div>
 
         {/* Order KPI Cards */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          <div className="p-3 rounded-2xl bg-slate-900 border border-white/10">
-            <div className="text-[10.5px] text-slate-400">Total Active Orders</div>
-            <div className="text-xl font-black text-white mt-0.5">{orderSummary.totalOrders}</div>
-            <div className="text-[10.5px] text-emerald-300 font-semibold">{orderSummary.deliveredCount} Delivered</div>
+          <div className="p-3 rounded-md bg-white border border-line">
+            <div className="text-xs text-muted">Total Active Orders</div>
+            <div className="text-xl font-semibold text-ink mt-0.5">{orderSummary.totalOrders}</div>
+            <div className="text-xs text-brand font-semibold">{orderSummary.deliveredCount} Delivered</div>
           </div>
-          <div className="p-3 rounded-2xl bg-slate-900 border border-emerald-500/30">
-            <div className="text-[10.5px] text-slate-400">Total Packets</div>
-            <div className="text-xl font-black text-emerald-300 mt-0.5">{formatIN(orderSummary.totalPackets)}</div>
-            <div className="text-[10.5px] text-slate-400">In selected period</div>
+          <div className="p-3 rounded-md bg-white border border-tint-line">
+            <div className="text-xs text-muted">Total Packets</div>
+            <div className="text-xl font-semibold text-brand mt-0.5">{formatIN(orderSummary.totalPackets)}</div>
+            <div className="text-xs text-muted">In selected period</div>
           </div>
-          <div className="p-3 rounded-2xl bg-slate-900 border border-sky-500/30">
-            <div className="text-[10.5px] text-slate-400">New Appointments</div>
-            <div className="text-xl font-black text-sky-300 mt-0.5">{orderSummary.newOrders}</div>
-            <div className="text-[10.5px] text-slate-400">{formatIN(orderSummary.newPackets)} pkts</div>
+          <div className="p-3 rounded-md bg-white border border-line">
+            <div className="text-xs text-muted">New Appointments</div>
+            <div className="text-xl font-semibold text-ink mt-0.5">{orderSummary.newOrders}</div>
+            <div className="text-xs text-muted">{formatIN(orderSummary.newPackets)} pkts</div>
           </div>
-          <div className="p-3 rounded-2xl bg-slate-900 border border-amber-500/30">
-            <div className="text-[10.5px] text-slate-400">Repeat / Renewals</div>
-            <div className="text-xl font-black text-amber-300 mt-0.5">{orderSummary.renewalOrders}</div>
-            <div className="text-[10.5px] text-slate-400">{formatIN(orderSummary.renewalPackets)} pkts</div>
+          <div className="p-3 rounded-md bg-white border border-line">
+            <div className="text-xs text-muted">Repeat / Renewals</div>
+            <div className="text-xl font-semibold text-ink mt-0.5">{orderSummary.renewalOrders}</div>
+            <div className="text-xs text-muted">{formatIN(orderSummary.renewalPackets)} pkts</div>
           </div>
         </div>
 
@@ -805,18 +805,18 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
 
         {/* Inline Add/Edit Order Drawer */}
         {orderFormOpen && canEdit && (
-          <form onSubmit={handleSubmitOrderForm} className="p-4 rounded-2xl bg-slate-900 border border-emerald-500/40 space-y-3">
+          <form onSubmit={handleSubmitOrderForm} className="p-4 rounded-md bg-white border border-tint-line space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="font-extrabold text-sm text-emerald-300">
+              <h3 className="font-semibold text-sm text-brand">
                 {editingOrderId ? `Edit Order ${editingOrderId}` : 'Log New / Repeat Order'}
               </h3>
-              <button type="button" onClick={() => setOrderFormOpen(false)} className="p-1 text-slate-400 hover:text-white cursor-pointer">
+              <button type="button" onClick={() => setOrderFormOpen(false)} className="p-1 text-muted hover:text-ink cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div>
-                <label className="block text-slate-300 mb-1">Zone *</label>
+                <label className="block text-muted mb-1">Zone *</label>
                 <select
                   value={formZoneId}
                   onChange={(e) => {
@@ -834,7 +834,7 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
                     }
                   }}
                   required
-                  className="w-full rounded-xl bg-slate-950 border border-white/15 px-2.5 py-2 text-white"
+                  className="w-full rounded-md bg-white border border-control px-2.5 py-2 text-ink"
                 >
                   {computedZones.map((cz) => (
                     <option key={cz.zone.id} value={cz.zone.id}>
@@ -844,19 +844,19 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
                 </select>
               </div>
               <div>
-                <label className="block text-slate-300 mb-1">Firm / Distributor Name *</label>
-                <input value={formDistName} onChange={(e) => setFormDistName(e.target.value)} required className="w-full rounded-xl bg-slate-950 border border-white/15 px-2.5 py-2 text-white" />
+                <label className="block text-muted mb-1">Firm / Distributor Name *</label>
+                <input value={formDistName} onChange={(e) => setFormDistName(e.target.value)} required className="w-full rounded-md bg-white border border-control px-2.5 py-2 text-ink" />
               </div>
               <div>
-                <label className="block text-slate-300 mb-1">PAN Card (Optional)</label>
-                <input value={formPan} onChange={(e) => setFormPan(e.target.value.toUpperCase())} maxLength={10} placeholder="ABCDE1234F" className="w-full rounded-xl bg-slate-950 border border-white/15 px-2.5 py-2 text-white font-mono uppercase" />
+                <label className="block text-muted mb-1">PAN Card (Optional)</label>
+                <input value={formPan} onChange={(e) => setFormPan(e.target.value.toUpperCase())} maxLength={10} placeholder="ABCDE1234F" className="w-full rounded-md bg-white border border-control px-2.5 py-2 text-ink tabular-nums uppercase placeholder:normal-case" />
               </div>
               <div>
-                <label className="block text-slate-300 mb-1">Packets *</label>
-                <input type="number" min={100} value={formPackets} onChange={(e) => setFormPackets(Number(e.target.value))} required className="w-full rounded-xl bg-slate-950 border border-white/15 px-2.5 py-2 text-white font-bold" />
+                <label className="block text-muted mb-1">Packets *</label>
+                <input type="number" min={100} value={formPackets} onChange={(e) => setFormPackets(Number(e.target.value))} required className="w-full rounded-md bg-white border border-control px-2.5 py-2 text-ink font-semibold" />
               </div>
               <div>
-                <label className="block text-slate-300 mb-1">Start Date *</label>
+                <label className="block text-muted mb-1">Start Date *</label>
                 <input
                   type="date"
                   value={formStartDate}
@@ -865,11 +865,11 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
                     setFormEndDate(addDaysISO(e.target.value, formValidityDays));
                   }}
                   required
-                  className="w-full rounded-xl bg-slate-950 border border-white/15 px-2.5 py-2 text-white"
+                  className="w-full rounded-md bg-white border border-control px-2.5 py-2 text-ink"
                 />
               </div>
               <div>
-                <label className="block text-slate-300 mb-1">Validity Days & End Date *</label>
+                <label className="block text-muted mb-1">Validity Days & End Date *</label>
                 <div className="flex gap-1.5">
                   <input
                     type="number"
@@ -880,21 +880,21 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
                       setFormValidityDays(d);
                       setFormEndDate(addDaysISO(formStartDate, d));
                     }}
-                    className="w-20 rounded-xl bg-slate-950 border border-white/15 px-2 py-2 text-white font-bold"
+                    className="w-20 rounded-md bg-white border border-control px-2 py-2 text-ink font-semibold"
                   />
-                  <input type="date" value={formEndDate} onChange={(e) => setFormEndDate(e.target.value)} required className="flex-1 rounded-xl bg-slate-950 border border-white/15 px-2 py-2 text-white" />
+                  <input type="date" value={formEndDate} onChange={(e) => setFormEndDate(e.target.value)} required className="flex-1 rounded-md bg-white border border-control px-2 py-2 text-ink" />
                 </div>
               </div>
               <div>
-                <label className="block text-slate-300 mb-1">Order Type</label>
-                <select value={formOrderType} onChange={(e) => setFormOrderType(e.target.value as 'new' | 'renewal')} className="w-full rounded-xl bg-slate-950 border border-white/15 px-2.5 py-2 text-white">
+                <label className="block text-muted mb-1">Order Type</label>
+                <select value={formOrderType} onChange={(e) => setFormOrderType(e.target.value as 'new' | 'renewal')} className="w-full rounded-md bg-white border border-control px-2.5 py-2 text-ink">
                   <option value="new">New Appointment</option>
                   <option value="renewal">Repeat Order / Renewal</option>
                 </select>
               </div>
               <div>
-                <label className="block text-slate-300 mb-1">Dispatch Status</label>
-                <select value={formStatus} onChange={(e) => setFormStatus(e.target.value as OrderDispatchStatus)} className="w-full rounded-xl bg-slate-950 border border-white/15 px-2.5 py-2 text-white">
+                <label className="block text-muted mb-1">Dispatch Status</label>
+                <select value={formStatus} onChange={(e) => setFormStatus(e.target.value as OrderDispatchStatus)} className="w-full rounded-md bg-white border border-control px-2.5 py-2 text-ink">
                   <option value="confirmed">Confirmed</option>
                   <option value="dispatched">Dispatched</option>
                   <option value="delivered">Delivered</option>
@@ -902,8 +902,8 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
                 </select>
               </div>
               <div>
-                <label className="block text-slate-300 mb-1">Telecaller (Managed By)</label>
-                <select value={formManagedBy} onChange={(e) => setFormManagedBy(e.target.value)} className="w-full rounded-xl bg-slate-950 border border-white/15 px-2.5 py-2 text-white">
+                <label className="block text-muted mb-1">Telecaller (Managed By)</label>
+                <select value={formManagedBy} onChange={(e) => setFormManagedBy(e.target.value)} className="w-full rounded-md bg-white border border-control px-2.5 py-2 text-ink">
                   {telecallers.map((t) => (
                     <option key={t.id} value={t.name}>{t.name}</option>
                   ))}
@@ -911,21 +911,21 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
                 </select>
               </div>
               <div>
-                <label className="block text-slate-300 mb-1">Invoice / LR / Dispatch Ref</label>
-                <input value={formDispatchRef} onChange={(e) => setFormDispatchRef(e.target.value)} placeholder="e.g. INV-2026-041 / VRL" className="w-full rounded-xl bg-slate-950 border border-white/15 px-2.5 py-2 text-white" />
+                <label className="block text-muted mb-1">Invoice / LR / Dispatch Ref</label>
+                <input value={formDispatchRef} onChange={(e) => setFormDispatchRef(e.target.value)} placeholder="e.g. INV-2026-041 / VRL" className="w-full rounded-md bg-white border border-control px-2.5 py-2 text-ink" />
               </div>
               <div className="sm:col-span-2">
-                <label className="block text-slate-300 mb-1">Notes</label>
-                <input value={formNotes} onChange={(e) => setFormNotes(e.target.value)} placeholder="Payment mode, transport remarks..." className="w-full rounded-xl bg-slate-950 border border-white/15 px-2.5 py-2 text-white" />
+                <label className="block text-muted mb-1">Notes</label>
+                <input value={formNotes} onChange={(e) => setFormNotes(e.target.value)} placeholder="Payment mode, transport remarks..." className="w-full rounded-md bg-white border border-control px-2.5 py-2 text-ink" />
               </div>
             </div>
-            <label className="flex items-center gap-2 text-slate-200 cursor-pointer">
-              <input type="checkbox" checked={formSyncActiveZone} onChange={(e) => setFormSyncActiveZone(e.target.checked)} className="accent-emerald-500" />
+            <label className="flex items-center gap-2 text-ink cursor-pointer">
+              <input type="checkbox" checked={formSyncActiveZone} onChange={(e) => setFormSyncActiveZone(e.target.checked)} className="accent-brand" />
               <span>Update Zone active validity & distributor map status using this order</span>
             </label>
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setOrderFormOpen(false)} className="px-4 py-2 rounded-xl bg-white/10 text-slate-200 font-bold cursor-pointer">Cancel</button>
-              <button type="submit" className="px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold cursor-pointer">
+              <button type="button" onClick={() => setOrderFormOpen(false)} className="px-4 py-2 rounded-md bg-ground text-ink font-semibold cursor-pointer">Cancel</button>
+              <button type="submit" className="px-5 py-2 rounded-md bg-brand hover:bg-brand-dark text-white font-semibold cursor-pointer">
                 {editingOrderId ? 'Update Order' : 'Save Order'}
               </button>
             </div>
@@ -933,11 +933,11 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
         )}
 
         {/* Orders Table */}
-        <div className="rounded-2xl bg-slate-900/80 border border-white/10 overflow-hidden">
+        <div className="rounded-md bg-white border border-line overflow-hidden">
           <div className="overflow-x-auto thin-scroll">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-white/10 bg-slate-950/60 text-[10.5px] text-slate-400 uppercase">
+                <tr className="border-b border-line bg-white text-xs text-muted">
                   <th className="py-2.5 px-3">Order & Date</th>
                   <th className="py-2.5 px-3">Distributor & Zone</th>
                   <th className="py-2.5 px-3">Packets / Cycle</th>
@@ -946,10 +946,10 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
                   {canEdit && <th className="py-2.5 px-3 text-right">Actions</th>}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-white/5">
+              <tbody className="divide-y divide-line">
                 {filteredOrders.length === 0 ? (
                   <tr>
-                    <td colSpan={canEdit ? 6 : 5} className="py-8 text-center text-slate-400">
+                    <td colSpan={canEdit ? 6 : 5} className="py-8 text-center text-muted">
                       No orders matched the selected month/filters.
                     </td>
                   </tr>
@@ -958,28 +958,28 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
                     const cz = zoneMap.get(ord.zoneId);
                     const st = ord.status || 'confirmed';
                     return (
-                      <tr key={ord.id} className="hover:bg-white/5">
+                      <tr key={ord.id} className="hover:bg-ground">
                         <td className="py-2.5 px-3">
-                          <div className="font-mono font-bold text-emerald-400">{ord.id}</div>
-                          <div className="text-[10.5px] text-slate-300">{ord.startDate} → {ord.endDate}</div>
-                          <span className={`inline-block mt-0.5 px-1.5 py-0.2 rounded text-[9.5px] font-bold uppercase ${
-                            ord.orderType === 'renewal' ? 'bg-amber-500/15 text-amber-300' : 'bg-sky-500/15 text-sky-300'
+                          <div className="tabular-nums font-semibold text-brand">{ord.id}</div>
+                          <div className="text-xs text-muted">{ord.startDate} → {ord.endDate}</div>
+                          <span className={`inline-block mt-0.5 px-1.5 py-0.2 rounded text-xs font-semibold ${
+                            ord.orderType === 'renewal' ? 'bg-ground text-ink' : 'bg-ground text-ink'
                           }`}>
                             {ord.orderType === 'renewal' ? 'Repeat Renewal' : 'New Appoint'}
                           </span>
                         </td>
                         <td className="py-2.5 px-3">
-                          <div className="font-bold text-white">{ord.distributorName}</div>
-                          <div className="text-[10.5px] text-slate-400">
+                          <div className="font-semibold text-ink">{ord.distributorName}</div>
+                          <div className="text-xs text-muted">
                             {ord.zoneId} · {ord.districtName || cz?.zone.districtName}
                             {ord.panNumber ? ` · PAN: ${ord.panNumber}` : ''}
                           </div>
                         </td>
                         <td className="py-2.5 px-3">
-                          <div className="font-extrabold text-emerald-300">{formatIN(ord.packets)} pkts</div>
-                          <div className="text-[10.5px] text-slate-400">{ord.validityDays} days cycle</div>
+                          <div className="font-semibold text-brand">{formatIN(ord.packets)} pkts</div>
+                          <div className="text-xs text-muted">{ord.validityDays} days cycle</div>
                         </td>
-                        <td className="py-2.5 px-3 text-slate-200 font-semibold">
+                        <td className="py-2.5 px-3 text-ink font-semibold">
                           {ord.managedBy || cz?.zone.managedBy || 'Unassigned'}
                         </td>
                         <td className="py-2.5 px-3">
@@ -988,16 +988,16 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
                               type="button"
                               onClick={() => onUpdateOrderStatus(ord.id, NEXT_STATUS[st])}
                               title="Click to cycle Confirmed -> Dispatched -> Delivered"
-                              className={`px-2 py-0.5 rounded-full border text-[10px] font-extrabold uppercase cursor-pointer ${ORDER_STATUS_STYLE[st]}`}
+                              className={`px-2 py-0.5 rounded-md border text-xs font-semibold cursor-pointer ${ORDER_STATUS_STYLE[st]}`}
                             >
                               {st} ↻
                             </button>
                           ) : (
-                            <span className={`px-2 py-0.5 rounded-full border text-[10px] font-extrabold uppercase ${ORDER_STATUS_STYLE[st]}`}>
+                            <span className={`px-2 py-0.5 rounded-md border text-xs font-semibold ${ORDER_STATUS_STYLE[st]}`}>
                               {st}
                             </span>
                           )}
-                          {ord.dispatchRef && <div className="text-[10px] text-slate-300 mt-0.5 font-mono">{ord.dispatchRef}</div>}
+                          {ord.dispatchRef && <div className="text-xs text-muted mt-0.5 tabular-nums">{ord.dispatchRef}</div>}
                         </td>
                         {canEdit && (
                           <td className="py-2.5 px-3 text-right">
@@ -1005,7 +1005,7 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => openEditOrderForm(ord)}
-                                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-sky-300 cursor-pointer"
+                                className="p-1.5 rounded-md bg-white hover:bg-ground text-ink cursor-pointer border border-control"
                                 title="Edit Order"
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
@@ -1013,7 +1013,7 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => onDeleteOrder(ord.id)}
-                                className="p-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-400 cursor-pointer"
+                                className="p-1.5 rounded-md bg-expired-tint hover:bg-expired-tint text-expired cursor-pointer"
                                 title="Delete Order"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -1039,13 +1039,13 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
       <div className="space-y-4 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-extrabold text-white flex items-center gap-2">
-              <Award className="w-4 h-4 text-amber-400" />
+            <h2 className="text-base font-semibold text-ink flex items-center gap-2">
+              <Award className="w-4 h-4 text-ink" />
               {isTelecaller
                 ? `My Performance, Empty Zones & Monthly Targets (${currentUserName})`
                 : 'Telecaller Monthly Performance, Salary Calculator & Empty Zones'}
             </h2>
-            <p className="text-slate-400">
+            <p className="text-muted">
               {isTelecaller
                 ? 'Track your monthly orders, repeat renewals, active zones, and open/empty zones ready to pitch.'
                 : 'Filter any month or custom range to review appointments, repeat packets, empty territories, and calculate payroll.'}
@@ -1119,7 +1119,7 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
                   sumColumnIndices: [7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23],
                 });
               }}
-              className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold flex items-center gap-1.5 cursor-pointer"
+              className="px-3.5 py-2 rounded-md bg-brand hover:bg-brand-dark text-white font-semibold flex items-center gap-1.5 cursor-pointer"
             >
               <Download className="w-4 h-4" /> Export Employee Salary Excel (.xlsx)
             </button>
@@ -1180,9 +1180,9 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
                   `gazi-wellness-employee-salary-${periodMode === 'month' ? selectedMonth : today}.csv`
                 )
               }
-              className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-2 rounded-md bg-white hover:bg-ground text-ink font-semibold flex items-center gap-1.5 cursor-pointer border border-control"
             >
-              <Download className="w-4 h-4 text-slate-300" /> CSV
+              <Download className="w-4 h-4 text-muted" /> CSV
             </button>
           </div>
         </div>
@@ -1191,26 +1191,26 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
 
         {/* Salary / Commission Formula Config (visible to Admin/Super Admin, read-only summary or configurable) */}
         {canEdit && (
-          <div className="p-3.5 rounded-2xl bg-slate-900/90 border border-amber-400/25 space-y-2">
-            <div className="text-[11px] font-extrabold text-amber-300 uppercase tracking-wider flex items-center gap-1.5">
+          <div className="p-3.5 rounded-md bg-white border border-line space-y-2">
+            <div className="text-xs font-semibold text-ink flex items-center gap-1.5">
               <TrendingUp className="w-3.5 h-3.5" /> Monthly Salary & Incentive Formula (Derived Live from Orders Data)
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <div>
-                <label className="block text-[10.5px] text-slate-400">Fixed Base Salary (₹)</label>
-                <input type="number" min={0} step={500} value={baseSalary} onChange={(e) => setBaseSalary(Number(e.target.value))} className="w-full rounded-xl bg-slate-950 border border-white/15 px-2.5 py-1.5 text-white font-bold" />
+                <label className="block text-xs text-muted">Fixed Base Salary (₹)</label>
+                <input type="number" min={0} step={500} value={baseSalary} onChange={(e) => setBaseSalary(Number(e.target.value))} className="w-full rounded-md bg-white border border-control px-2.5 py-1.5 text-ink font-semibold" />
               </div>
               <div>
-                <label className="block text-[10.5px] text-slate-400">Bonus / New Zone (₹)</label>
-                <input type="number" min={0} step={100} value={ratePerNewZone} onChange={(e) => setRatePerNewZone(Number(e.target.value))} className="w-full rounded-xl bg-slate-950 border border-white/15 px-2.5 py-1.5 text-white font-bold" />
+                <label className="block text-xs text-muted">Bonus / New Zone (₹)</label>
+                <input type="number" min={0} step={100} value={ratePerNewZone} onChange={(e) => setRatePerNewZone(Number(e.target.value))} className="w-full rounded-md bg-white border border-control px-2.5 py-1.5 text-ink font-semibold" />
               </div>
               <div>
-                <label className="block text-[10.5px] text-slate-400">Bonus / Repeat Order (₹)</label>
-                <input type="number" min={0} step={100} value={ratePerRenewal} onChange={(e) => setRatePerRenewal(Number(e.target.value))} className="w-full rounded-xl bg-slate-950 border border-white/15 px-2.5 py-1.5 text-white font-bold" />
+                <label className="block text-xs text-muted">Bonus / Repeat Order (₹)</label>
+                <input type="number" min={0} step={100} value={ratePerRenewal} onChange={(e) => setRatePerRenewal(Number(e.target.value))} className="w-full rounded-md bg-white border border-control px-2.5 py-1.5 text-ink font-semibold" />
               </div>
               <div>
-                <label className="block text-[10.5px] text-slate-400">Per 1,000 Packets (₹)</label>
-                <input type="number" min={0} step={50} value={ratePer1kPkts} onChange={(e) => setRatePer1kPkts(Number(e.target.value))} className="w-full rounded-xl bg-slate-950 border border-white/15 px-2.5 py-1.5 text-white font-bold" />
+                <label className="block text-xs text-muted">Per 1,000 Packets (₹)</label>
+                <input type="number" min={0} step={50} value={ratePer1kPkts} onChange={(e) => setRatePer1kPkts(Number(e.target.value))} className="w-full rounded-md bg-white border border-control px-2.5 py-1.5 text-ink font-semibold" />
               </div>
             </div>
           </div>
@@ -1221,25 +1221,25 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
           {telecallerScorecards.map((card) => {
             const isOpenEmpty = expandedOpenZonesTc === card.telecaller.name;
             return (
-              <div key={card.telecaller.id} className="p-4 rounded-2xl bg-slate-900/85 border border-white/15 space-y-3">
+              <div key={card.telecaller.id} className="p-4 rounded-md bg-white border border-line space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-2">
-                      <UserCheck className="w-4 h-4 text-emerald-400" />
-                      <span className="text-base font-extrabold text-white">{card.telecaller.name}</span>
-                      <span className="px-2 py-0.5 rounded-full bg-white/10 text-slate-200 text-[10px] font-bold">
+                      <UserCheck className="w-4 h-4 text-brand" />
+                      <span className="text-base font-semibold text-ink">{card.telecaller.name}</span>
+                      <span className="px-2 py-0.5 rounded-md bg-ground text-ink text-xs font-semibold">
                         {card.districts.length} Districts · {card.totalZones} Zones
                       </span>
                     </div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">
+                    <div className="text-xs text-muted mt-0.5">
                       Districts: {card.districts.map((d) => d.districtName).join(', ') || 'None assigned'}
                     </div>
                   </div>
                   <div className="text-right">
-                    <div className="text-[10.5px] text-slate-400">Est. Monthly Payout (Salary + Incentive)</div>
-                    <div className="text-lg font-black text-amber-300">
+                    <div className="text-xs text-muted">Est. Monthly Payout (Salary + Incentive)</div>
+                    <div className="text-lg font-semibold text-ink">
                       ₹{formatIN(card.estimatedPayout)}{' '}
-                      <span className="text-[11px] font-semibold text-emerald-300">
+                      <span className="text-xs font-semibold text-brand">
                         (+₹{formatIN(card.incentiveEarned)} bonus)
                       </span>
                     </div>
@@ -1247,59 +1247,59 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
-                  <div className="p-2.5 rounded-xl bg-slate-950 border border-white/10">
-                    <div className="text-[10px] text-slate-400">Orders (Period)</div>
-                    <div className="text-base font-black text-white">{card.totalOrders}</div>
-                    <div className="text-[10px] text-sky-300">{card.newAppointments} New · {card.renewals} Repeat</div>
+                  <div className="p-2.5 rounded-md bg-white border border-line">
+                    <div className="text-xs text-muted">Orders (Period)</div>
+                    <div className="text-base font-semibold text-ink">{card.totalOrders}</div>
+                    <div className="text-xs text-ink">{card.newAppointments} New · {card.renewals} Repeat</div>
                   </div>
-                  <div className="p-2.5 rounded-xl bg-slate-950 border border-emerald-500/25">
-                    <div className="text-[10px] text-slate-400">Packets Sold</div>
-                    <div className="text-base font-black text-emerald-300">{formatIN(card.packetsSold)}</div>
-                    <div className="text-[10px] text-slate-400">Target Period</div>
+                  <div className="p-2.5 rounded-md bg-white border border-tint-line">
+                    <div className="text-xs text-muted">Packets Sold</div>
+                    <div className="text-base font-semibold text-brand">{formatIN(card.packetsSold)}</div>
+                    <div className="text-xs text-muted">Target Period</div>
                   </div>
-                  <div className="p-2.5 rounded-xl bg-slate-950 border border-white/10">
-                    <div className="text-[10px] text-slate-400">Active Zones</div>
-                    <div className="text-base font-black text-emerald-400">{card.activeCount}</div>
-                    <div className="text-[10px] text-slate-400">{card.greenCount}G / {card.orangeCount}O</div>
+                  <div className="p-2.5 rounded-md bg-white border border-line">
+                    <div className="text-xs text-muted">Active Zones</div>
+                    <div className="text-base font-semibold text-brand">{card.activeCount}</div>
+                    <div className="text-xs text-muted">{card.greenCount}G / {card.orangeCount}O</div>
                   </div>
-                  <div className="p-2.5 rounded-xl bg-slate-950 border border-red-500/25">
-                    <div className="text-[10px] text-slate-400">Red Alert (≤15d)</div>
-                    <div className="text-base font-black text-red-400">{card.redCount}</div>
-                    <div className="text-[10px] text-slate-400">Needs follow-up</div>
+                  <div className="p-2.5 rounded-md bg-white border border-expired-line">
+                    <div className="text-xs text-muted">Red Alert (≤15d)</div>
+                    <div className="text-base font-semibold text-expired">{card.redCount}</div>
+                    <div className="text-xs text-muted">Needs follow-up</div>
                   </div>
-                  <div className="p-2.5 rounded-xl bg-slate-950 border border-white/10">
-                    <div className="text-[10px] text-slate-400">Expired / Lapsed</div>
-                    <div className="text-base font-black text-slate-300">{card.lapsedOrExpiredCount}</div>
-                    <div className="text-[10px] text-slate-400">Historical churn</div>
+                  <div className="p-2.5 rounded-md bg-white border border-line">
+                    <div className="text-xs text-muted">Expired / Lapsed</div>
+                    <div className="text-base font-semibold text-muted">{card.lapsedOrExpiredCount}</div>
+                    <div className="text-xs text-muted">Historical churn</div>
                   </div>
                   <button
                     type="button"
                     onClick={() => setExpandedOpenZonesTc(isOpenEmpty ? null : card.telecaller.name)}
-                    className="p-2.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-left cursor-pointer transition"
+                    className="p-2.5 rounded-md bg-white hover:bg-ground border border-control text-left cursor-pointer transition"
                   >
-                    <div className="text-[10px] text-sky-200 font-bold">Empty / Open Zones ▾</div>
-                    <div className="text-base font-black text-sky-300">{card.emptyZones.length}</div>
-                    <div className="text-[10px] text-sky-200/80">Tap to view & pitch</div>
+                    <div className="text-xs text-ink font-semibold">Empty / Open Zones ▾</div>
+                    <div className="text-base font-semibold text-ink">{card.emptyZones.length}</div>
+                    <div className="text-xs text-ink">Tap to view & pitch</div>
                   </button>
                 </div>
 
                 {/* Expandable Empty Zones List */}
                 {isOpenEmpty && (
-                  <div className="p-3 rounded-xl bg-slate-950 border border-sky-400/30 space-y-2">
-                    <div className="font-bold text-sky-300">
+                  <div className="p-3 rounded-md bg-white border border-line space-y-2">
+                    <div className="font-semibold text-ink">
                       Vacant / Empty Zones Assigned to {card.telecaller.name} ({card.emptyZones.length}):
                     </div>
                     {card.emptyZones.length === 0 ? (
-                      <div className="text-emerald-300">All zones assigned to {card.telecaller.name} currently have active distributors!</div>
+                      <div className="text-brand">All zones assigned to {card.telecaller.name} currently have active distributors!</div>
                     ) : (
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                         {card.emptyZones.map((ez) => (
-                          <div key={ez.zone.id} className="p-2.5 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between gap-2">
+                          <div key={ez.zone.id} className="p-2.5 rounded-md bg-white border border-line flex items-center justify-between gap-2">
                             <div className="min-w-0">
-                              <div className="font-bold text-white truncate">
-                                <span className="font-mono text-sky-300 mr-1">{ez.zone.id}</span> · {ez.zone.name}
+                              <div className="font-semibold text-ink truncate">
+                                <span className="tabular-nums text-ink mr-1">{ez.zone.id}</span> · {ez.zone.name}
                               </div>
-                              <div className="text-[10.5px] text-slate-400 truncate">
+                              <div className="text-xs text-muted truncate">
                                 {ez.zone.districtName} · {formatLakhs(ez.zone.population)} · MOQ {formatIN(ez.zone.targetPackets)} pkts
                               </div>
                             </div>
@@ -1307,15 +1307,15 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => onJumpToZoneOnMap(ez)}
-                                className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold cursor-pointer flex items-center gap-1"
+                                className="px-2 py-1 rounded-md bg-white hover:bg-ground text-ink font-semibold cursor-pointer flex items-center gap-1 border border-control"
                               >
-                                <MapPin className="w-3 h-3 text-emerald-400" /> Map
+                                <MapPin className="w-3 h-3 text-brand" /> Map
                               </button>
                               <a
                                 href={buildWhatsAppPitchUrl(ez.zone)}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="px-2 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 font-bold flex items-center gap-1"
+                                className="px-2 py-1 rounded-md bg-tint text-brand font-semibold flex items-center gap-1"
                               >
                                 <MessageCircle className="w-3 h-3" /> Pitch
                               </a>
@@ -1339,8 +1339,8 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
     <div className="space-y-4 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-base font-extrabold text-white">Current vs Expired / Lapsed Distributors Report</h2>
-          <p className="text-slate-400">
+          <h2 className="text-base font-semibold text-ink">Current vs Expired / Lapsed Distributors Report</h2>
+          <p className="text-muted">
             Track active ongoing partnerships separately from expired, lapsed, or removed distributors across India.
           </p>
         </div>
@@ -1394,9 +1394,9 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
                 sumColumnIndices: [10],
               });
             }}
-            className="px-3.5 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 font-bold flex items-center gap-1.5 cursor-pointer"
+            className="px-3.5 py-2 rounded-md bg-white hover:bg-ground border border-control text-ink font-semibold flex items-center gap-1.5 cursor-pointer"
           >
-            <Download className="w-4 h-4 text-sky-300" /> Export {expiryTab.toUpperCase()} Excel (.xlsx)
+            <Download className="w-4 h-4 text-ink" /> Export {expiryTab.toUpperCase()} Excel (.xlsx)
           </button>
           <button
             type="button"
@@ -1441,9 +1441,9 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
                 `gazi-wellness-distributors-${expiryTab}-${today}.csv`
               )
             }
-            className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold flex items-center gap-1.5 cursor-pointer"
+            className="px-3 py-2 rounded-md bg-white hover:bg-ground text-ink font-semibold flex items-center gap-1.5 cursor-pointer border border-control"
           >
-            <Download className="w-4 h-4 text-slate-300" /> CSV
+            <Download className="w-4 h-4 text-muted" /> CSV
           </button>
         </div>
       </div>
@@ -1451,16 +1451,16 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
       {/* Current vs Expired Pills */}
       <div className="flex flex-wrap gap-2">
         {[
-          { key: 'all' as const, label: `All Records (${currentDistCount + expiredDistCount})`, cls: 'bg-white/15 text-white' },
-          { key: 'current' as const, label: `Current Active (${currentDistCount})`, cls: 'bg-emerald-500 text-slate-950' },
-          { key: 'expired' as const, label: `Expired / Lapsed (${expiredDistCount})`, cls: 'bg-red-500 text-white' },
+          { key: 'all' as const, label: `All Records (${currentDistCount + expiredDistCount})`, cls: 'bg-brand text-white' },
+          { key: 'current' as const, label: `Current Active (${currentDistCount})`, cls: 'bg-brand text-white' },
+          { key: 'expired' as const, label: `Expired / Lapsed (${expiredDistCount})`, cls: 'bg-brand text-white' },
         ].map((t) => (
           <button
             key={t.key}
             type="button"
             onClick={() => setExpiryTab(t.key)}
-            className={`px-3.5 py-2 rounded-xl font-extrabold cursor-pointer transition ${
-              expiryTab === t.key ? t.cls : 'bg-white/5 text-slate-300 hover:bg-white/10'
+            className={`px-3.5 py-2 rounded-md font-semibold cursor-pointer transition ${
+              expiryTab === t.key ? t.cls : 'bg-white text-muted hover:bg-ground'
             }`}
           >
             {t.label}
@@ -1470,11 +1470,11 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
 
       {renderFilterBar(true)}
 
-      <div className="rounded-2xl bg-slate-900/80 border border-white/10 overflow-hidden">
+      <div className="rounded-md bg-white border border-line overflow-hidden">
         <div className="overflow-x-auto thin-scroll">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-white/10 bg-slate-950/60 text-[10.5px] text-slate-400 uppercase">
+              <tr className="border-b border-line bg-white text-xs text-muted">
                 <th className="py-2.5 px-3">Type / Status</th>
                 <th className="py-2.5 px-3">Distributor Firm & ID</th>
                 <th className="py-2.5 px-3">Zone & District</th>
@@ -1483,18 +1483,18 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
                 <th className="py-2.5 px-3 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-white/5">
+            <tbody className="divide-y divide-line">
               {distributorRows.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-8 text-center text-slate-400">
+                  <td colSpan={6} className="py-8 text-center text-muted">
                     No distributors matched your filter.
                   </td>
                 </tr>
               ) : (
                 distributorRows.map((row) => (
-                  <tr key={row.key} className="hover:bg-white/5">
+                  <tr key={row.key} className="hover:bg-ground">
                     <td className="py-2.5 px-3">
-                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold ${row.badgeClass}`}>
+                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold ${row.badgeClass}`}>
                         {row.recordType === 'current' ? (
                           <CheckCircle2 className="w-3 h-3" />
                         ) : (
@@ -1502,35 +1502,35 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
                         )}
                         {row.statusBadge}
                       </span>
-                      <div className="text-[10px] text-slate-400 mt-0.5">{row.reasonNote}</div>
+                      <div className="text-xs text-muted mt-0.5">{row.reasonNote}</div>
                     </td>
                     <td className="py-2.5 px-3">
-                      <div className="font-bold text-white">{row.firmName}</div>
-                      <div className="text-[10.5px] text-slate-400">
+                      <div className="font-semibold text-ink">{row.firmName}</div>
+                      <div className="text-xs text-muted">
                         {row.ownerName ? `${row.ownerName} · ` : ''}
                         {row.panNumber ? `PAN: ${row.panNumber} ` : ''}
                         {row.gstNumber ? `GST: ${row.gstNumber}` : ''}
                       </div>
                     </td>
                     <td className="py-2.5 px-3">
-                      <div className="font-semibold text-sky-300">{row.zoneId}</div>
-                      <div className="text-[10.5px] text-slate-300">{row.zoneName}</div>
-                      <div className="text-[10px] text-slate-400">{row.districtName}, {row.stateName}</div>
+                      <div className="font-semibold text-ink">{row.zoneId}</div>
+                      <div className="text-xs text-muted">{row.zoneName}</div>
+                      <div className="text-xs text-muted">{row.districtName}, {row.stateName}</div>
                     </td>
                     <td className="py-2.5 px-3">
-                      <div className="font-bold text-emerald-300 flex items-center gap-1">
+                      <div className="font-semibold text-brand flex items-center gap-1">
                         <Package className="w-3 h-3" /> {formatIN(row.packets)} pkts
                       </div>
-                      <div className="text-[10.5px] text-slate-300">{row.startDate} → {row.endDate}</div>
+                      <div className="text-xs text-muted">{row.startDate} → {row.endDate}</div>
                     </td>
-                    <td className="py-2.5 px-3 text-slate-200 font-semibold">{row.managedBy}</td>
+                    <td className="py-2.5 px-3 text-ink font-semibold">{row.managedBy}</td>
                     <td className="py-2.5 px-3 text-right">
                       <div className="inline-flex items-center gap-1">
                         {row.zoneComputed && (
                           <button
                             type="button"
                             onClick={() => onJumpToZoneOnMap(row.zoneComputed!)}
-                            className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold cursor-pointer"
+                            className="px-2 py-1 rounded-md bg-white hover:bg-ground text-ink font-semibold cursor-pointer border border-control"
                           >
                             Map
                           </button>
@@ -1544,10 +1544,10 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
                                 row.recordType === 'current' ? 'reorder' : 'appoint'
                               )
                             }
-                            className={`px-2.5 py-1 rounded-lg font-extrabold cursor-pointer ${
+                            className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer ${
                               row.recordType === 'current'
-                                ? 'bg-emerald-500 text-slate-950'
-                                : 'bg-amber-400 text-slate-950'
+                                ? 'bg-brand text-white'
+                                : 'bg-brand text-white'
                             }`}
                           >
                             {row.recordType === 'current' ? 'Renew' : 'Re-Appoint'}

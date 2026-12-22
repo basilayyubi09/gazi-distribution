@@ -11,18 +11,18 @@ import {
   addDaysISO,
   buildWhatsAppAllotmentUrl,
   buildZoneTerritoryReportText,
-  computeDistrictVoronoiPolygons,
+  buildCityGroupedZoneEdges,
   computePolygonCentroid,
   formatIN,
   formatLakhs,
   getExcludedDistrictTalukas,
   getZoneTerritoryCounts,
   isCityDuplicateOrCovered,
-  partitionPolygonVoronoi,
   STATUS_COLORS,
   todayISO,
   ZONE_VISUAL_PALETTE,
 } from '../utils/zoneLogic';
+import { shapeTalukas, useTalukaFeatures, zoneLabelPoint } from '../utils/talukaShapes';
 import { getSheetsApiUrl, getSuperAdminRecoveryKey, pushToGoogleSheets } from '../services/sheetsApi';
 import { SEED_USERS } from '../data/seedData';
 import { InstallAppButton } from './InstallAppWidget';
@@ -94,34 +94,22 @@ export const LoginGate: React.FC<LoginGateProps> = ({
         setError(`This device (${deviceId}) was revoked by Super Admin.`);
         return;
       }
-      if (res.error) {
-        const pool = [...users, ...SEED_USERS];
-        const localMatch = pool.find(
-          (u) =>
-            u.username.toLowerCase() === username.trim().toLowerCase() &&
-            u.active &&
-            Boolean(u.password) &&
-            u.password === password
-        );
-        // If Google Sheet still holds old unmigrated users, fall back to clean production credentials
-        if (!localMatch) {
-          setError(res.error);
-          return;
-        }
+      // The Sheet's answer is final. Only an unreachable Sheet falls back to the accounts on this device.
+      if (!res.unreachable) {
+        setError(res.error || 'Could not sign in.');
+        return;
       }
     }
 
     setLoading(false);
-    const pool = [...users, ...SEED_USERS];
-    const user = pool.find(
-      (u) => u.username.toLowerCase() === username.trim().toLowerCase() && u.active
-    );
-    if (!user) {
+    const user = users.find((u) => u.username.toLowerCase() === username.trim().toLowerCase());
+    if (!user || !user.active) {
       setError('Invalid username or account disabled.');
       return;
     }
 
-    const expectedPass = user.password || '';
+    // Synced accounts carry no password, so an offline sign-in uses the starting one
+    const expectedPass = user.password || SEED_USERS.find((u) => u.id === user.id)?.password || '';
     if (!expectedPass || password !== expectedPass) {
       setError('Incorrect password.');
       return;
@@ -213,48 +201,47 @@ export const LoginGate: React.FC<LoginGateProps> = ({
 
   if (forgotMode) {
     return (
-      <div className="fixed inset-0 z-50 bg-slate-950 flex items-center justify-center p-4">
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(245,158,11,0.18),transparent_55%)]" />
+      <div className="fixed inset-0 z-50 bg-white flex items-center justify-center p-4">
         <form
           onSubmit={handleResetSuperAdminSubmit}
-          className="relative w-full max-w-md hud-glass rounded-3xl p-6 space-y-4 border border-amber-400/25"
+          className="relative w-full max-w-md panel rounded-md p-6 space-y-4 border border-line"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-full bg-amber-500/20 border border-amber-400/40 flex items-center justify-center">
-                <KeyRound className="w-5 h-5 text-amber-300" />
+              <div className="w-10 h-10 rounded-full bg-ground border border-line flex items-center justify-center">
+                <KeyRound className="w-5 h-5 text-ink" />
               </div>
               <div>
-                <h2 className="text-base font-extrabold text-white">SuperAdmin Password Reset</h2>
-                <p className="text-[11px] text-amber-300 font-semibold">Restricted to SuperAdmin Only</p>
+                <h2 className="text-base font-semibold text-ink">SuperAdmin Password Reset</h2>
+                <p className="text-xs text-ink font-semibold">Restricted to SuperAdmin Only</p>
               </div>
             </div>
             <button
               type="button"
               onClick={() => { setForgotMode(false); setError(''); }}
-              className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+              className="p-1.5 rounded-md hover:bg-ground text-muted hover:text-ink cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
-          <div className="p-2.5 rounded-xl bg-white/5 border border-white/10 text-[11px] text-slate-300">
+          <div className="p-2.5 rounded-md bg-white border border-line text-xs text-muted">
             Enter your SuperAdmin username and Master Recovery Key to set a new password. Admins &amp; Telecallers cannot reset passwords here.
           </div>
 
           <div className="space-y-3">
             <div>
-              <label className="block text-xs text-slate-300 mb-1">SuperAdmin Username</label>
+              <label className="block text-xs text-muted mb-1">SuperAdmin Username</label>
               <input
                 value={saUser}
                 onChange={(e) => setSaUser(e.target.value)}
                 required
                 placeholder="Osama"
-                className="w-full rounded-xl bg-slate-900/80 border border-white/15 px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-amber-400"
+                className="w-full rounded-md bg-white border border-control px-3.5 py-2.5 text-sm text-ink focus:outline-none focus:border-brand"
               />
             </div>
             <div>
-              <label className="block text-xs text-slate-300 mb-1">Master Recovery Key</label>
+              <label className="block text-xs text-muted mb-1">Master Recovery Key</label>
               <div className="relative">
                 <input
                   type={showRecoveryKey ? 'text' : 'password'}
@@ -262,19 +249,19 @@ export const LoginGate: React.FC<LoginGateProps> = ({
                   onChange={(e) => setRecoveryKey(e.target.value)}
                   required
                   placeholder="Enter Master Recovery Key"
-                  className="w-full rounded-xl bg-slate-900/80 border border-white/15 pl-3.5 pr-10 py-2.5 text-sm text-white font-mono focus:outline-none focus:border-amber-400"
+                  className="w-full rounded-md bg-white border border-control pl-3.5 pr-10 py-2.5 text-sm text-ink tabular-nums focus:outline-none focus:border-brand"
                 />
                 <button
                   type="button"
                   onClick={() => setShowRecoveryKey((v) => !v)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-400 hover:text-white cursor-pointer"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-muted hover:text-ink cursor-pointer"
                 >
                   {showRecoveryKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
             </div>
             <div>
-              <label className="block text-xs text-slate-300 mb-1">New Password</label>
+              <label className="block text-xs text-muted mb-1">New Password</label>
               <div className="relative">
                 <input
                   type={showSaResetPass ? 'text' : 'password'}
@@ -282,32 +269,32 @@ export const LoginGate: React.FC<LoginGateProps> = ({
                   onChange={(e) => setNewSaPass(e.target.value)}
                   required
                   placeholder="Minimum 6 characters"
-                  className="w-full rounded-xl bg-slate-900/80 border border-white/15 pl-3.5 pr-10 py-2.5 text-sm text-white focus:outline-none focus:border-amber-400"
+                  className="w-full rounded-md bg-white border border-control pl-3.5 pr-10 py-2.5 text-sm text-ink focus:outline-none focus:border-brand"
                 />
                 <button
                   type="button"
                   onClick={() => setShowSaResetPass((v) => !v)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-400 hover:text-white cursor-pointer"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-muted hover:text-ink cursor-pointer"
                 >
                   {showSaResetPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
             </div>
             <div>
-              <label className="block text-xs text-slate-300 mb-1">Confirm New Password</label>
+              <label className="block text-xs text-muted mb-1">Confirm New Password</label>
               <input
                 type={showSaResetPass ? 'text' : 'password'}
                 value={confirmSaPass}
                 onChange={(e) => setConfirmSaPass(e.target.value)}
                 required
                 placeholder="Re-enter new password"
-                className="w-full rounded-xl bg-slate-900/80 border border-white/15 px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-amber-400"
+                className="w-full rounded-md bg-white border border-control px-3.5 py-2.5 text-sm text-ink focus:outline-none focus:border-brand"
               />
             </div>
           </div>
 
           {error && (
-            <div className="p-2.5 rounded-xl bg-red-500/15 border border-red-500/40 text-red-300 text-xs flex items-center gap-2">
+            <div className="p-2.5 rounded-md bg-expired-tint border border-expired-line text-expired text-xs flex items-center gap-2">
               <ShieldAlert className="w-4 h-4 shrink-0" /> {error}
             </div>
           )}
@@ -315,14 +302,14 @@ export const LoginGate: React.FC<LoginGateProps> = ({
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-3 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-60 text-slate-950 font-extrabold text-sm transition cursor-pointer"
+            className="w-full py-3 rounded-md bg-white hover:bg-ground disabled:opacity-60 text-ink font-semibold text-sm transition cursor-pointer border border-control"
           >
             {loading ? 'Resetting Password...' : 'Reset SuperAdmin Password'}
           </button>
           <button
             type="button"
             onClick={() => { setForgotMode(false); setError(''); }}
-            className="w-full py-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 font-semibold text-xs cursor-pointer"
+            className="w-full py-2 rounded-md bg-white hover:bg-ground text-muted font-semibold text-xs cursor-pointer border border-control"
           >
             Back to Sign In
           </button>
@@ -332,54 +319,53 @@ export const LoginGate: React.FC<LoginGateProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(16,185,129,0.22),transparent_55%)]" />
+    <div className="fixed inset-0 z-50 bg-white flex items-center justify-center p-4">
       <form
         onSubmit={handleSubmit}
-        className="relative w-full max-w-md hud-glass rounded-3xl p-6 space-y-5 border border-white/15"
+        className="relative w-full max-w-md panel rounded-md p-6 space-y-5 border border-line"
       >
         <div className="flex items-center gap-3.5">
-          <img src="./gazi-logo.jpg" alt="Gazi Logo" className="w-14 h-14 rounded-full object-cover border-2 border-emerald-500/40" />
+          <img src="./gazi-logo.jpg" alt="Gazi Logo" className="w-14 h-14 rounded-full object-cover border-2 border-tint-line" />
           <div>
-            <h1 className="text-lg font-extrabold text-white tracking-tight">GAZI WELLNESS PVT LTD</h1>
-            <p className="text-xs text-emerald-400 font-medium">3D All-India Distribution Command Center</p>
+            <h1 className="text-lg font-semibold text-ink">GAZI WELLNESS PVT LTD</h1>
+            <p className="text-xs text-brand font-medium">All-India distribution</p>
           </div>
         </div>
 
-        <div className="p-3 rounded-xl bg-white/5 border border-white/10 text-xs flex items-center justify-between gap-2">
+        <div className="p-3 rounded-md bg-white border border-line text-xs flex items-center justify-between gap-2">
           <div>
-            <div className="text-slate-400">This Device ID (Super Admin Whitelist)</div>
-            <div className="font-mono font-bold text-white mt-0.5">{deviceId}</div>
-            <div className="text-[11px] text-slate-400">{deviceLabel}</div>
+            <div className="text-muted">This Device ID (Super Admin Whitelist)</div>
+            <div className="tabular-nums font-semibold text-ink mt-0.5">{deviceId}</div>
+            <div className="text-xs text-muted">{deviceLabel}</div>
           </div>
-          <Lock className="w-5 h-5 text-emerald-400 shrink-0" />
+          <Lock className="w-5 h-5 text-brand shrink-0" />
         </div>
 
         <div className="space-y-3 text-xs">
           <div>
-            <label className="block text-slate-300 font-semibold mb-1">Username</label>
+            <label className="block text-muted font-semibold mb-1">Username</label>
             <input
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              className="w-full rounded-xl bg-slate-900 border border-white/15 px-3.5 py-2.5 text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              className="w-full rounded-md bg-white border border-control px-3.5 py-2.5 text-ink focus:outline-none focus:ring-2 focus:ring-brand"
               required
             />
           </div>
           <div>
-            <label className="block text-slate-300 font-semibold mb-1">Password</label>
+            <label className="block text-muted font-semibold mb-1">Password</label>
             <div className="relative">
               <input
                 type={showPassword ? 'text' : 'password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="w-full rounded-xl bg-slate-900 border border-white/15 pl-3.5 pr-10 py-2.5 text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="w-full rounded-md bg-white border border-control pl-3.5 pr-10 py-2.5 text-ink focus:outline-none focus:ring-2 focus:ring-brand"
                 required
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((v) => !v)}
                 aria-label={showPassword ? 'Hide password' : 'Show password'}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-muted hover:text-ink hover:bg-ground cursor-pointer"
               >
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
@@ -388,7 +374,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({
               <button
                 type="button"
                 onClick={() => { setForgotMode(true); setError(''); setSuccessMsg(''); }}
-                className="text-[11px] font-semibold text-amber-300 hover:text-amber-200 underline underline-offset-2 cursor-pointer"
+                className="text-xs font-semibold text-ink hover:text-ink underline underline-offset-2 cursor-pointer"
               >
                 SuperAdmin Forgot Password?
               </button>
@@ -397,17 +383,17 @@ export const LoginGate: React.FC<LoginGateProps> = ({
         </div>
 
         {successMsg && (
-          <div className="p-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs flex items-center gap-2">
+          <div className="p-2.5 rounded-md bg-tint border border-tint-line text-brand text-xs flex items-center gap-2">
             <Check className="w-4 h-4 shrink-0" /> {successMsg}
           </div>
         )}
         {error && (
-          <div className="p-2.5 rounded-xl bg-red-500/15 border border-red-500/40 text-red-300 text-xs flex items-center gap-2">
+          <div className="p-2.5 rounded-md bg-expired-tint border border-expired-line text-expired text-xs flex items-center gap-2">
             <ShieldAlert className="w-4 h-4 shrink-0" /> {error}
           </div>
         )}
         {pendingMsg && (
-          <div className="p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs">
+          <div className="p-2.5 rounded-md bg-soon-tint border border-soon-line text-soon text-xs">
             {pendingMsg}
           </div>
         )}
@@ -415,14 +401,14 @@ export const LoginGate: React.FC<LoginGateProps> = ({
         <button
           type="submit"
           disabled={loading}
-          className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-extrabold text-sm transition cursor-pointer"
+          className="w-full py-3 rounded-md bg-brand hover:bg-brand-dark disabled:opacity-60 text-white font-semibold text-sm transition cursor-pointer"
         >
           {loading ? 'Verifying Device & Sheet...' : 'Verify Device & Sign In'}
         </button>
 
         <InstallAppButton fullWidth />
 
-        <div className="text-[11px] text-slate-400 text-center">
+        <div className="text-xs text-muted text-center">
           Authorized GAZI WELLNESS PVT LTD Staff Only · Device-Verified Access
         </div>
       </form>
@@ -469,6 +455,7 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
   const [editTab, setEditTab] = useState<'order' | 'profile'>(mode === 'profile' ? 'profile' : 'order');
   const [firmName, setFirmName] = useState(zone.zone.distributor?.firmName || '');
   const [ownerName, setOwnerName] = useState(zone.zone.distributor?.ownerName || '');
+  const [phone, setPhone] = useState(zone.zone.distributor?.phone || '');
   const [panNumber, setPanNumber] = useState(zone.zone.distributor?.panNumber || '');
   const [city, setCity] = useState(zone.zone.distributor?.city || zone.zone.cities[0]?.name || '');
   const [gstNumber, setGstNumber] = useState(zone.zone.distributor?.gstNumber || '');
@@ -509,7 +496,7 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
   const endDate = addDaysISO(baseDate, validityDays);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+    <div className="fixed inset-0 z-50 bg-ink/50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -518,7 +505,7 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
             extraZoneIds: editTab === 'order' && extraZoneIds.length > 0 ? extraZoneIds : undefined,
             firmName,
             ownerName,
-            phone: zone.zone.distributor?.phone || '',
+            phone,
             panNumber: panNumber.trim().toUpperCase(),
             city,
             gstNumber,
@@ -531,12 +518,12 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
             profileOnly: mode !== 'appoint' && editTab === 'profile',
           });
         }}
-        className="w-full max-w-lg hud-glass rounded-2xl p-4 sm:p-5 space-y-4 border border-white/15 text-xs my-auto max-h-[92vh] overflow-y-auto thin-scroll"
+        className="w-full max-w-lg panel rounded-md p-4 sm:p-5 space-y-4 border border-line text-xs my-auto max-h-[92vh] overflow-y-auto thin-scroll"
       >
         <div className="flex items-center justify-between">
           <div>
-            <div className="font-mono text-emerald-400 font-bold">{zone.zone.id} · {zone.zone.name}</div>
-            <h3 className="text-base font-bold text-white">
+            <div className="tabular-nums text-brand font-semibold">{zone.zone.id} · {zone.zone.name}</div>
+            <h3 className="text-base font-semibold text-ink">
               {mode === 'appoint'
                 ? 'Appoint New Distributor'
                 : editTab === 'profile'
@@ -544,18 +531,18 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
                   : 'Log Repeat Order / Renewal'}
             </h3>
           </div>
-          <button type="button" onClick={onClose} className="p-2 rounded-xl hover:bg-white/10 text-slate-300 cursor-pointer">
+          <button type="button" onClick={onClose} className="p-2 rounded-md hover:bg-ground text-muted cursor-pointer">
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {mode !== 'appoint' && zone.zone.distributor && (
-          <div className="flex gap-1.5 bg-slate-950 p-1 rounded-xl border border-white/10">
+          <div className="flex gap-1.5 bg-white p-1 rounded-md border border-line">
             <button
               type="button"
               onClick={() => setEditTab('order')}
-              className={`flex-1 py-1.5 rounded-lg font-bold cursor-pointer ${
-                editTab === 'order' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300'
+              className={`flex-1 py-1.5 rounded-md font-semibold cursor-pointer ${
+                editTab === 'order' ? 'bg-brand text-white' : 'text-muted'
               }`}
             >
               Log New / Repeat Order
@@ -563,8 +550,8 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
             <button
               type="button"
               onClick={() => setEditTab('profile')}
-              className={`flex-1 py-1.5 rounded-lg font-bold cursor-pointer ${
-                editTab === 'profile' ? 'bg-sky-400 text-slate-950' : 'text-slate-300'
+              className={`flex-1 py-1.5 rounded-md font-semibold cursor-pointer ${
+                editTab === 'profile' ? 'bg-brand text-white' : 'text-muted'
               }`}
             >
               Edit Profile Only (Keep Dates)
@@ -574,42 +561,55 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="block text-slate-300 mb-1">Firm / Agency Name *</label>
-            <input value={firmName} onChange={(e) => setFirmName(e.target.value)} required className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white" />
+            <label className="block text-muted mb-1">Firm / Agency Name *</label>
+            <input value={firmName} onChange={(e) => setFirmName(e.target.value)} required className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink" />
           </div>
           <div>
-            <label className="block text-slate-300 mb-1">Owner / Contact Name *</label>
-            <input value={ownerName} onChange={(e) => setOwnerName(e.target.value)} required className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white" />
+            <label className="block text-muted mb-1">Owner / Contact Name *</label>
+            <input value={ownerName} onChange={(e) => setOwnerName(e.target.value)} required className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink" />
           </div>
           <div>
-            <label className="block text-slate-300 mb-1">PAN Card (Optional)</label>
+            <label className="block text-muted mb-1">Mobile Number (WhatsApp)</label>
+            <input
+              type="tel"
+              inputMode="tel"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              pattern="(\+?91[ \-]?|0)?[6-9][0-9]{4}[ \-]?[0-9]{5}"
+              title="Enter a 10-digit mobile number"
+              placeholder="e.g. 98765 43210"
+              className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink"
+            />
+          </div>
+          <div>
+            <label className="block text-muted mb-1">PAN Card (Optional)</label>
             <input
               value={panNumber}
               onChange={(e) => setPanNumber(e.target.value.toUpperCase())}
               maxLength={10}
               placeholder="e.g. ABCDE1234F"
-              className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white font-mono uppercase"
+              className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink tabular-nums uppercase placeholder:normal-case"
             />
           </div>
           <div>
-            <label className="block text-slate-300 mb-1">City</label>
-            <input value={city} onChange={(e) => setCity(e.target.value)} className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white" />
+            <label className="block text-muted mb-1">City</label>
+            <input value={city} onChange={(e) => setCity(e.target.value)} className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink" />
           </div>
           {editTab === 'order' && (
             <>
               <div>
-                <label className="block text-slate-300 mb-1">Total Talbina Packets *</label>
-                <input type="number" min={100} value={packets} onChange={(e) => setPackets(Number(e.target.value))} required className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white font-bold" />
+                <label className="block text-muted mb-1">Total Talbina Packets *</label>
+                <input type="number" min={100} value={packets} onChange={(e) => setPackets(Number(e.target.value))} required className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink font-semibold" />
               </div>
               <div>
-                <label className="block text-slate-300 mb-1">Validity Duration (Days) *</label>
-                <input type="number" min={7} value={validityDays} onChange={(e) => setValidityDays(Number(e.target.value))} required className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white font-bold" />
+                <label className="block text-muted mb-1">Validity Duration (Days) *</label>
+                <input type="number" min={7} value={validityDays} onChange={(e) => setValidityDays(Number(e.target.value))} required className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink font-semibold" />
               </div>
             </>
           )}
           <div>
-            <label className="block text-slate-300 mb-1">Managed By (Telecaller)</label>
-            <select value={managedBy} onChange={(e) => setManagedBy(e.target.value)} className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white">
+            <label className="block text-muted mb-1">Managed By (Telecaller)</label>
+            <select value={managedBy} onChange={(e) => setManagedBy(e.target.value)} className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink">
               {telecallers.map((t) => (
                 <option key={t.id} value={t.name}>{t.name}</option>
               ))}
@@ -617,19 +617,19 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
             </select>
           </div>
           <div>
-            <label className="block text-slate-300 mb-1">GST Number (Optional)</label>
-            <input value={gstNumber} onChange={(e) => setGstNumber(e.target.value)} className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white" />
+            <label className="block text-muted mb-1">GST Number (Optional)</label>
+            <input value={gstNumber} onChange={(e) => setGstNumber(e.target.value)} className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink" />
           </div>
         </div>
 
         {editTab === 'order' && candidateExtraZones.length > 0 && (
-          <div className="p-3 rounded-xl bg-slate-950/90 border border-sky-400/25 space-y-2">
+          <div className="p-3 rounded-md bg-white border border-line space-y-2">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <div className="text-[11px] font-extrabold text-sky-300 uppercase tracking-wider">
+                <div className="text-xs font-semibold text-ink">
                   Assign Multiple Zones Together (Optional)
                 </div>
-                <div className="text-[10px] text-slate-400">
+                <div className="text-xs text-muted">
                   Tick extra zones to appoint this distributor on multiple zones in 1 click.
                 </div>
               </div>
@@ -637,7 +637,7 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowOtherDistrictZones((v) => !v)}
-                  className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] text-slate-200 font-bold cursor-pointer shrink-0"
+                  className="px-2 py-1 rounded-md bg-white hover:bg-ground text-xs text-ink font-semibold cursor-pointer shrink-0 border border-control"
                 >
                   {showOtherDistrictZones ? 'Same District Only' : '+ Nearby Districts'}
                 </button>
@@ -651,12 +651,12 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
                 return (
                   <label
                     key={cz.zone.id}
-                    className={`flex items-start gap-2 p-2 rounded-lg border cursor-pointer transition ${
+                    className={`flex items-start gap-2 p-2 rounded-md border cursor-pointer transition ${
                       checked
-                        ? 'bg-emerald-500/15 border-emerald-400/50 text-white'
+                        ? 'bg-tint border-tint-line text-ink'
                         : occupied
-                          ? 'bg-amber-500/5 border-amber-500/20 text-slate-300'
-                          : 'bg-white/5 border-white/10 text-slate-200 hover:bg-white/10'
+                          ? 'bg-ground border-line text-muted'
+                          : 'bg-white border-control text-ink hover:bg-ground'
                     }`}
                   >
                     <input
@@ -667,18 +667,18 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
                           prev.includes(cz.zone.id) ? prev.filter((id) => id !== cz.zone.id) : [...prev, cz.zone.id]
                         )
                       }
-                      className="mt-0.5 accent-emerald-500"
+                      className="mt-0.5 accent-brand"
                     />
                     <div className="min-w-0 flex-1">
-                      <div className="font-bold text-[11px] truncate">
+                      <div className="font-semibold text-xs truncate">
                         {cz.zone.id.split('-').pop()} · {cz.zone.name}
                       </div>
-                      <div className="text-[9.5px] text-slate-400 truncate">
+                      <div className="text-xs text-muted truncate">
                         {cz.zone.districtName} · {formatLakhs(cz.zone.population)} ·{' '}
                         {occupied ? (
-                          <span className="text-amber-300">Has: {cz.zone.distributor?.firmName}</span>
+                          <span className="text-ink">Has: {cz.zone.distributor?.firmName}</span>
                         ) : (
-                          <span className="text-emerald-300">Available</span>
+                          <span className="text-brand">Available</span>
                         )}
                       </div>
                     </div>
@@ -688,7 +688,7 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
             </div>
 
             {extraZoneIds.length > 0 && (
-              <div className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-400/35 text-[11px] text-emerald-200 font-semibold flex flex-wrap items-center justify-between gap-2">
+              <div className="px-2.5 py-1.5 rounded-md bg-tint border border-tint-line text-xs text-brand font-semibold flex flex-wrap items-center justify-between gap-2">
                 <span>
                   Combined: <b>{totalSelectedZones} Zones</b> · {formatLakhs(zone.zone.population + selectedExtraPop)} Pop
                 </span>
@@ -701,24 +701,24 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
         )}
 
         {editTab === 'order' && mode === 'reorder' && zone.daysLeft > 0 && (
-          <label className="flex items-center gap-2 p-2.5 rounded-xl bg-white/5 border border-white/10 cursor-pointer">
-            <input type="checkbox" checked={extendExisting} onChange={(e) => setExtendExisting(e.target.checked)} className="accent-emerald-500" />
-            <span className="text-slate-200">
+          <label className="flex items-center gap-2 p-2.5 rounded-md bg-white border border-line cursor-pointer">
+            <input type="checkbox" checked={extendExisting} onChange={(e) => setExtendExisting(e.target.checked)} className="accent-brand" />
+            <span className="text-ink">
               Extend from existing End Date ({zone.zone.activeOrder?.endDate}) instead of resetting from today
             </span>
           </label>
         )}
 
         {editTab === 'order' && (
-          <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between text-emerald-300">
+          <div className="p-3 rounded-md bg-tint border border-tint-line flex items-center justify-between text-brand">
             <span>Validity Window: <b>{startDate}</b> → <b>{endDate}</b></span>
-            <span className="font-bold">
+            <span className="font-semibold">
               {totalSelectedZones > 1 ? `${totalSelectedZones} Zones turn GREEN` : 'Zone turns GREEN'}
             </span>
           </div>
         )}
 
-        <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm cursor-pointer">
+        <button type="submit" className="w-full py-2.5 rounded-md bg-brand hover:bg-brand-dark text-white font-semibold text-sm cursor-pointer">
           {editTab === 'profile'
             ? 'Update Distributor Profile'
             : totalSelectedZones > 1
@@ -737,10 +737,17 @@ interface PosterModalProps {
   onClose: () => void;
 }
 
+/** Every zone colour is light enough for dark text, except red */
+const textOn = (hex: string) => (hex === STATUS_COLORS.red.hex ? '#ffffff' : '#22303A');
+
+// Canvas text falls back to another font until these are loaded
+const fontsReady = Promise.all(['400', '600'].map((w) => document.fonts.load(`${w} 16px "Anek Latin"`))).catch(() => undefined);
+
 export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, zones, onClose }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [districtRing, setDistrictRing] = useState<[number, number][] | undefined>(undefined);
   const [colorMode, setColorMode] = useState<'poster' | 'status'>('poster');
+  const talukaFeatures = useTalukaFeatures(stateSlug);
 
   useEffect(() => {
     let cancelled = false;
@@ -792,23 +799,13 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, z
     const avgPop = zones.length ? Math.round(district.population / zones.length) : district.population;
 
     // 1. Sky-tinted crisp light poster background
-    const bgGrad = ctx.createLinearGradient(0, 0, 0, H);
-    bgGrad.addColorStop(0, '#eaf4fb');
-    bgGrad.addColorStop(0.55, '#f8fafc');
-    bgGrad.addColorStop(1, '#e2eef8');
+    const bgGrad = '#ffffff';
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, W, H);
 
-    // Subtle soft sun halo behind map
-    const mapGlow = ctx.createRadialGradient(410, 490, 40, 410, 490, 440);
-    mapGlow.addColorStop(0, 'rgba(255,255,255,0.92)');
-    mapGlow.addColorStop(1, 'rgba(234,244,251,0)');
-    ctx.fillStyle = mapGlow;
-    ctx.fillRect(0, 120, 820, H - 170);
-
     // 2. Top Rounded Banner (<DISTRICT> DISTRICT – <N> DISTRIBUTOR ZONES)
-    ctx.fillStyle = '#062c22';
-    ctx.strokeStyle = '#eab308';
+    ctx.fillStyle = '#00774B';
+    ctx.strokeStyle = '#DCE2E5';
     ctx.lineWidth = 4;
     ctx.beginPath();
     ctx.roundRect(48, 22, W - 96, 84, 42);
@@ -816,14 +813,14 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, z
     ctx.stroke();
 
     ctx.fillStyle = '#ffffff';
-    ctx.font = '900 40px sans-serif';
+    ctx.font = '600 40px "Anek Latin", sans-serif';
     ctx.textAlign = 'center';
     const titlePrefix = `${district.name.toUpperCase()} DISTRICT `;
     const titleRest = `– ${zones.length} DISTRIBUTOR ZONES`;
     const fullW = ctx.measureText(titlePrefix + titleRest).width;
     const startX = W / 2 - fullW / 2;
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#facc15';
+    ctx.fillStyle = '#ffffff';
     ctx.fillText(titlePrefix, startX, 78);
     const prefixW = ctx.measureText(titlePrefix).width;
     ctx.fillStyle = '#ffffff';
@@ -832,20 +829,20 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, z
     // 3. Sub-header KPIs (Population, Area + Cities/Villages, Avg/Distributor)
     const drawKpi = (x: number, y: number, w: number, label: string, val: string) => {
       ctx.fillStyle = '#ffffff';
-      ctx.strokeStyle = '#062c22';
+      ctx.strokeStyle = '#00774B';
       ctx.lineWidth = 2.5;
       ctx.beginPath();
       ctx.roundRect(x, y, w, 68, 18);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = '#334155';
-      ctx.font = 'bold 14px sans-serif';
+      ctx.fillStyle = '#57666E';
+      ctx.font = '600 14px "Anek Latin", sans-serif';
       ctx.textAlign = 'left';
       ctx.fillText(label, x + 16, y + 24);
 
-      ctx.fillStyle = '#020617';
-      ctx.font = val.length > 15 ? '900 16px sans-serif' : '900 22px sans-serif';
+      ctx.fillStyle = '#22303A';
+      ctx.font = val.length > 15 ? '600 16px "Anek Latin", sans-serif' : '600 22px "Anek Latin", sans-serif';
       ctx.fillText(val, x + 16, y + 54);
     };
 
@@ -853,23 +850,25 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, z
     drawKpi(300, 124, 240, `Total Area (${formatIN(district.areaKm2)} km²)`, `${district.citiesCount || district.cities.length} Cities · ~${formatIN(totalDistVillages)} Villages`);
     drawKpi(552, 124, 240, 'Avg Pop / Zone', formatIN(avgPop));
 
-    // 4. LEFT HALF: REAL ORGANIC VORONOI MAP INSIDE DISTRICT GEOJSON
+    // 4. LEFT HALF: zones made of real Taluka boundaries, the same shapes as on the main map
     const mapBox = { x: 48, y: 214, w: 740, h: H - 290 };
-    const voronoiPolys =
-      districtRing && districtRing.length >= 4 && zones.length > 0
-        ? computeDistrictVoronoiPolygons(
-            zones.map((cz) => cz.zone),
-            districtRing
-          )
-        : zones.map((cz) => cz.zone.polygon || []);
+    const posterCities = zones.flatMap((cz) => cz.zone.cities);
+    const zonedCities = [...posterCities];
+    district.cities.forEach((c) => {
+      if (!isCityDuplicateOrCovered(c, zonedCities)) posterCities.push(c);
+    });
+    const { ringById } = shapeTalukas(posterCities, talukaFeatures || [], district.name, districtRing || []);
+    const zoneRings = zones.map((cz) => {
+      const rings = cz.zone.cities.map((c) => ringById.get(c.id)).filter((r): r is [number, number][] => Boolean(r));
+      return rings.length > 0 ? rings : cz.zone.polygon ? [cz.zone.polygon] : [];
+    });
 
     // Calculate bounding box across polygons (fallback to district.bbox)
     let minLng = Infinity;
     let minLat = Infinity;
     let maxLng = -Infinity;
     let maxLat = -Infinity;
-    const allPolys = voronoiPolys.filter((p) => p && p.length >= 3);
-    allPolys.forEach((poly) =>
+    [...ringById.values(), ...zoneRings.flat()].forEach((poly) =>
       poly.forEach(([lng, lat]) => {
         if (lng < minLng) minLng = lng;
         if (lat < minLat) minLat = lat;
@@ -902,51 +901,68 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, z
 
     // Drop shadow under whole district map
     ctx.save();
-    ctx.shadowColor = 'rgba(15, 23, 42, 0.25)';
-    ctx.shadowBlur = 22;
-    ctx.shadowOffsetY = 10;
-
+    
+    const tracePath = (ring: [number, number][]) => {
+      ctx.beginPath();
+      ring.forEach((pt, pIdx) => {
+        const [px, py] = project(pt);
+        if (pIdx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.closePath();
+    };
+    // Talukas that are in no zone yet
+    posterCities.slice(zonedCities.length).forEach((c) => {
+      const ring = ringById.get(c.id);
+      if (!ring) return;
+      tracePath(ring);
+      ctx.fillStyle = '#DCE2E5';
+      ctx.fill();
+    });
     zones.forEach((cz, idx) => {
-      const poly = voronoiPolys[idx] || cz.zone.polygon;
-      if (!poly || poly.length < 3) return;
-      const fillHex =
+      ctx.fillStyle =
         colorMode === 'status'
           ? STATUS_COLORS[cz.status].hex
           : ZONE_VISUAL_PALETTE[idx % ZONE_VISUAL_PALETTE.length];
-
-      ctx.beginPath();
-      poly.forEach((pt, pIdx) => {
-        const [px, py] = project(pt);
-        if (pIdx === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
+      zoneRings[idx].forEach((ring) => {
+        tracePath(ring);
+        ctx.fill();
       });
-      ctx.closePath();
-      ctx.fillStyle = fillHex;
-      ctx.fill();
     });
     ctx.restore();
 
-    // Crisp pure white borders separating every Zone polygon
-    zones.forEach((cz, idx) => {
-      const poly = voronoiPolys[idx] || cz.zone.polygon;
-      if (!poly || poly.length < 3) return;
+    // Thick white borders between Zones, thin ones between Talukas of the same Zone
+    const zoneOfCity = new Map<string, string>();
+    zones.forEach((cz) => cz.zone.cities.forEach((c) => zoneOfCity.set(c.id, cz.zone.id)));
+    const edges = buildCityGroupedZoneEdges(posterCities, ringById, zoneOfCity);
+    const drawEdges = (segments: [number, number][][], color: string, width: number) => {
       ctx.beginPath();
-      poly.forEach((pt, pIdx) => {
-        const [px, py] = project(pt);
-        if (pIdx === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
+      segments.forEach(([a, b]) => {
+        const [ax, ay] = project(a);
+        const [bx, by] = project(b);
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
       });
-      ctx.closePath();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 4.5;
-      ctx.lineJoin = 'round';
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.lineCap = 'round';
       ctx.stroke();
-    });
+    };
+    drawEdges(edges.internalCityEdges, 'rgba(255,255,255,0.45)', 1);
+    drawEdges(edges.zoneOuterEdges, '#ffffff', 4);
+
+    const haloText = (text: string, x: number, y: number) => {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+      ctx.lineWidth = 4;
+      ctx.lineJoin = 'round';
+      ctx.strokeText(text, x, y);
+      ctx.fillStyle = '#22303A';
+      ctx.fillText(text, x, y);
+    };
 
     // Zone Pill + City / Population / Area / Villages labels directly INSIDE each Zone polygon!
     zones.forEach((cz, idx) => {
-      const poly = voronoiPolys[idx] || cz.zone.polygon;
-      const centroid = poly && poly.length >= 3 ? computePolygonCentroid(poly) : cz.zone.center;
+      const centroid = zoneLabelPoint(cz.zone.cities, ringById) || cz.zone.center;
       const [cx, cy] = project(centroid);
       const zVillages = cz.zone.cities.reduce(
         (sum, ct) => sum + ct.pincodes.reduce((ps, p) => ps + (p.villageCount || p.villages.length || 0), 0),
@@ -954,7 +970,7 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, z
       );
 
       // ZONE X Pill
-      ctx.fillStyle = 'rgba(2, 6, 23, 0.88)';
+      ctx.fillStyle = '#22303A';
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -963,39 +979,30 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, z
       ctx.stroke();
 
       ctx.fillStyle = '#ffffff';
-      ctx.font = '900 13.5px sans-serif';
+      ctx.font = '600 13.5px "Anek Latin", sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(`ZONE ${idx + 1}`, cx, cy - 25);
 
       // Cities label + Population + Area + City/Village Count inside polygon
       const citySummary = cz.zone.cities.map((c) => c.name).slice(0, 2).join(' & ');
-      ctx.fillStyle = '#020617';
-      ctx.font = 'bold 15.5px sans-serif';
-      ctx.fillText(citySummary.slice(0, 24), cx + 1, cy + 1);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText(citySummary.slice(0, 24), cx, cy);
+      ctx.font = '600 15.5px "Anek Latin", sans-serif';
+      haloText(citySummary.slice(0, 24), cx, cy);
 
       const popLine = cz.zone.distributor
         ? `${formatIN(cz.zone.population)} · ${cz.zone.distributor.firmName.slice(0, 12)}`
         : formatIN(cz.zone.population);
-      ctx.fillStyle = '#020617';
-      ctx.font = '900 15.5px sans-serif';
-      ctx.fillText(popLine, cx + 1, cy + 21);
-      ctx.fillStyle = '#fef08a';
-      ctx.fillText(popLine, cx, cy + 20);
+      ctx.font = '600 15.5px "Anek Latin", sans-serif';
+      haloText(popLine, cx, cy + 20);
 
       const metaLine = `${formatIN(cz.zone.areaKm2)} km² · ${cz.zone.cities.length}C · ~${formatIN(zVillages)}V`;
-      ctx.fillStyle = '#020617';
-      ctx.font = 'bold 13px sans-serif';
-      ctx.fillText(metaLine, cx + 1, cy + 39);
-      ctx.fillStyle = '#e0f2fe';
-      ctx.fillText(metaLine, cx, cy + 38);
+      ctx.font = '600 13px "Anek Latin", sans-serif';
+      haloText(metaLine, cx, cy + 38);
     });
 
     // District title watermark under left map
     ctx.textAlign = 'right';
-    ctx.fillStyle = '#062c22';
-    ctx.font = 'italic 900 30px serif';
+    ctx.fillStyle = '#00774B';
+    ctx.font = '600 30px "Anek Latin", sans-serif';
     ctx.fillText(`${district.name} District`, mapBox.x + mapBox.w - 18, mapBox.y + mapBox.h - 14);
     ctx.textAlign = 'left';
 
@@ -1005,12 +1012,12 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, z
     const ty = 124;
 
     // Table Header
-    ctx.fillStyle = '#062c22';
+    ctx.fillStyle = '#00774B';
     ctx.beginPath();
     ctx.roundRect(tx, ty, tw, 48, 12);
     ctx.fill();
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 17px sans-serif';
+    ctx.font = '600 17px "Anek Latin", sans-serif';
     ctx.fillText('Zone / Area', tx + 24, ty + 31);
     ctx.fillText('Taluka / City', tx + 160, ty + 31);
     ctx.fillText('Pop & Villages', tx + 408, ty + 31);
@@ -1028,7 +1035,7 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, z
       );
 
       ctx.fillStyle = '#ffffff';
-      ctx.strokeStyle = '#cbd5e1';
+      ctx.strokeStyle = '#DCE2E5';
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.roundRect(tx, cursorY, tw, dynamicRowH, 16);
@@ -1040,11 +1047,11 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, z
       ctx.beginPath();
       ctx.roundRect(tx + 12, cursorY + 10, 134, dynamicRowH - 20, 12);
       ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.font = '900 18px sans-serif';
+      ctx.fillStyle = textOn(hex);
+      ctx.font = '600 18px "Anek Latin", sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(`ZONE ${idx + 1}`, tx + 79, cursorY + dynamicRowH / 2 - 4);
-      ctx.font = 'bold 11.5px sans-serif';
+      ctx.font = '600 11.5px "Anek Latin", sans-serif';
       ctx.fillText(`${formatIN(cz.zone.areaKm2)} km²`, tx + 79, cursorY + dynamicRowH / 2 + 13);
       ctx.fillText(
         `${cz.zone.cities.length}C · ~${formatIN(zVillages)}V`,
@@ -1059,12 +1066,12 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, z
       const textTop = cursorY + (dynamicRowH - cityList.length * lineStep) / 2 + 14;
       cityList.forEach((ct, cIdx) => {
         const ctVillages = ct.pincodes.reduce((ps, p) => ps + (p.villageCount || p.villages.length || 0), 0);
-        ctx.fillStyle = '#0f172a';
-        ctx.font = 'bold 15px sans-serif';
+        ctx.fillStyle = '#22303A';
+        ctx.font = '600 15px "Anek Latin", sans-serif';
         ctx.fillText(ct.name.slice(0, 21), tx + 158, textTop + cIdx * lineStep);
 
-        ctx.fillStyle = '#1e293b';
-        ctx.font = 'bold 14.5px sans-serif';
+        ctx.fillStyle = '#22303A';
+        ctx.font = '600 14.5px "Anek Latin", sans-serif';
         ctx.fillText(`${formatIN(ct.population)} (${ctVillages}V)`, tx + 392, textTop + cIdx * lineStep);
       });
 
@@ -1078,18 +1085,18 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, z
       ctx.stroke();
 
       ctx.textAlign = 'center';
-      ctx.fillStyle = '#0f172a';
-      ctx.font = '900 19px sans-serif';
+      ctx.fillStyle = '#22303A';
+      ctx.font = '600 19px "Anek Latin", sans-serif';
       ctx.fillText(formatIN(cz.zone.population), tx + 566 + (tw - 578) / 2, cursorY + dynamicRowH / 2 - 4);
-      ctx.fillStyle = '#065f46';
-      ctx.font = 'bold 11.5px sans-serif';
+      ctx.fillStyle = '#00774B';
+      ctx.font = '600 11.5px "Anek Latin", sans-serif';
       ctx.fillText(
         `${formatIN(cz.zone.areaKm2)} km² · ${cz.zone.cities.length}C / ~${formatIN(zVillages)}V`,
         tx + 566 + (tw - 578) / 2,
         cursorY + dynamicRowH / 2 + 14
       );
-      ctx.fillStyle = '#334155';
-      ctx.font = 'bold 11px sans-serif';
+      ctx.fillStyle = '#57666E';
+      ctx.font = '600 11px "Anek Latin", sans-serif';
       ctx.fillText(
         cz.zone.distributor ? `${cz.zone.distributor.firmName.slice(0, 15)} (${cz.daysLeft}d)` : 'AVAILABLE',
         tx + 566 + (tw - 578) / 2,
@@ -1103,19 +1110,19 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, z
     // Zone-wise Population Share Bottom Box
     const shareY = cursorY + 8;
     ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = '#062c22';
+    ctx.strokeStyle = '#00774B';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.roundRect(tx, shareY, tw, 114, 16);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = '#062c22';
+    ctx.fillStyle = '#00774B';
     ctx.beginPath();
     ctx.roundRect(tx + 10, shareY + 8, tw - 20, 34, 10);
     ctx.fill();
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 17px sans-serif';
+    ctx.font = '600 17px "Anek Latin", sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('Zone-wise Population Share', tx + tw / 2, shareY + 31);
 
@@ -1130,32 +1137,33 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, z
       ctx.beginPath();
       ctx.roundRect(px, shareY + 50, pillW - 6, 26, 8);
       ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 13px sans-serif';
+      ctx.fillStyle = textOn(hex);
+      ctx.font = '600 13px "Anek Latin", sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(`Zone ${idx + 1}`, px + (pillW - 6) / 2, shareY + 68);
 
-      ctx.fillStyle = '#020617';
-      ctx.font = '900 18px sans-serif';
+      ctx.fillStyle = '#22303A';
+      ctx.font = '600 18px "Anek Latin", sans-serif';
       ctx.fillText(`${cz.populationSharePct}%`, px + (pillW - 6) / 2, shareY + 100);
     });
     ctx.textAlign = 'left';
 
     // 6. Footer Banner
     const fy = H - 44;
-    ctx.fillStyle = '#062c22';
+    ctx.fillStyle = '#00774B';
     ctx.fillRect(0, fy, W, 44);
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = '15px sans-serif';
+    ctx.fillStyle = '#E9EDEF';
+    ctx.font = '15px "Anek Latin", sans-serif';
     ctx.fillText(
       `ⓘ GAZI WELLNESS PVT LTD · 2026 Commercial Distributor Planning (${district.name}, ${district.stateName}) · Managed By: ${zones[0]?.zone.managedBy || district.managedBy || 'Team'}`,
       48,
       fy + 28
     );
-  }, [district, districtRing, zones, colorMode]);
+  }, [district, districtRing, talukaFeatures, zones, colorMode]);
 
   useEffect(() => {
     drawPoster();
+    fontsReady.then(drawPoster);
   }, [drawPoster]);
 
   if (!district) return null;
@@ -1186,24 +1194,24 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, z
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto">
-      <div className="w-full max-w-5xl bg-slate-900 border border-white/15 rounded-3xl p-3.5 sm:p-5 space-y-3 text-xs my-auto">
+    <div className="fixed inset-0 z-50 bg-ink/50 flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto">
+      <div className="w-full max-w-5xl bg-white border border-line rounded-md p-3.5 sm:p-5 space-y-3 text-xs my-auto">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm sm:text-base font-extrabold text-white">
+            <h3 className="text-sm sm:text-base font-semibold text-ink">
               {district.name} District — Distributor Zones Infographic
             </h3>
-            <p className="text-[11px] text-slate-400">
+            <p className="text-xs text-muted">
               High-Res PNG matching Mysuru / Hyderabad commercial pitch layout
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex bg-slate-950 rounded-xl p-0.5 border border-white/15">
+            <div className="flex bg-white rounded-md p-0.5 border border-line">
               <button
                 type="button"
                 onClick={() => setColorMode('poster')}
-                className={`px-2.5 py-1.5 rounded-lg font-bold cursor-pointer ${
-                  colorMode === 'poster' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300'
+                className={`px-2.5 py-1.5 rounded-md font-semibold cursor-pointer ${
+                  colorMode === 'poster' ? 'bg-brand text-white' : 'text-muted'
                 }`}
               >
                 Zone Colors
@@ -1211,8 +1219,8 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, z
               <button
                 type="button"
                 onClick={() => setColorMode('status')}
-                className={`px-2.5 py-1.5 rounded-lg font-bold cursor-pointer ${
-                  colorMode === 'status' ? 'bg-sky-400 text-slate-950' : 'text-slate-300'
+                className={`px-2.5 py-1.5 rounded-md font-semibold cursor-pointer ${
+                  colorMode === 'status' ? 'bg-brand text-white' : 'text-muted'
                 }`}
               >
                 Live Status Colors
@@ -1220,24 +1228,24 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, z
             </div>
             <button
               onClick={downloadPng}
-              className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold flex items-center gap-1.5 cursor-pointer"
+              className="px-3.5 py-2 rounded-md bg-brand hover:bg-brand-dark text-white font-semibold flex items-center gap-1.5 cursor-pointer"
             >
               <Download className="w-4 h-4" /> Download PNG
             </button>
             <button
               onClick={() => window.print()}
-              className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-bold flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-2 rounded-md bg-white hover:bg-ground text-ink font-semibold flex items-center gap-1.5 cursor-pointer border border-control"
             >
               <Printer className="w-4 h-4" /> Print
             </button>
-            <button onClick={onClose} className="p-2 rounded-xl hover:bg-white/10 text-slate-300 cursor-pointer">
+            <button onClick={onClose} className="p-2 rounded-md hover:bg-ground text-muted cursor-pointer">
               <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
         {/* Live High-Res Canvas Poster Preview */}
-        <div className="rounded-2xl overflow-hidden border border-white/20 bg-slate-100 shadow-2xl">
+        <div className="rounded-md overflow-hidden border border-line bg-ground">
           <canvas ref={canvasRef} className="w-full h-auto block" />
         </div>
       </div>
@@ -1265,6 +1273,7 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const logoImgRef = useRef<HTMLImageElement | null>(null);
   const [logoLoaded, setLogoLoaded] = useState(false);
+  const talukaFeatures = useTalukaFeatures(stateSlug);
   const [districtRing, setDistrictRing] = useState<[number, number][] | undefined>(undefined);
   const [viewTab, setViewTab] = useState<'details' | 'certificate'>('details');
   const [scopeMode, setScopeMode] = useState<'all' | 'single'>('all');
@@ -1402,13 +1411,13 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
     // Measure schedule rows dynamically so nothing ever clips
     const tmpCtx = canvas.getContext('2d');
     if (!tmpCtx) return;
-    tmpCtx.font = '13.5px sans-serif';
+    tmpCtx.font = '13.5px "Anek Latin", sans-serif';
     const rowLayouts = zone.cities.map((ct) => {
       const pinText = ct.pincodes.map((p) => p.code).join(', ') || 'District HQ mapped';
       const villagesList = ct.pincodes.flatMap((p) => p.villages).slice(0, 12).join(', ') || ct.name;
       tmpCtx.font = 'bold 14px monospace';
       const pinLines = wrapLines(tmpCtx, `PIN: ${pinText}`, 340).slice(0, 3);
-      tmpCtx.font = '13px sans-serif';
+      tmpCtx.font = '13px "Anek Latin", sans-serif';
       const vilLines = wrapLines(tmpCtx, villagesList, 340).slice(0, 3);
       const cardH = Math.max(96, 36 + pinLines.length * 18 + vilLines.length * 17 + 16);
       return { ct, pinLines, vilLines, cardH };
@@ -1422,18 +1431,15 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
     if (!ctx) return;
 
     // 1. Warm Ivory Parchment Background + Diagonal Brand Watermark
-    const bgGrad = ctx.createLinearGradient(0, 0, W, H);
-    bgGrad.addColorStop(0, '#fcfdf9');
-    bgGrad.addColorStop(0.5, '#ffffff');
-    bgGrad.addColorStop(1, '#f1f7f4');
+    const bgGrad = '#ffffff';
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, W, H);
 
     ctx.save();
     ctx.translate(W / 2, H / 2);
     ctx.rotate(-0.28);
-    ctx.fillStyle = 'rgba(6, 78, 59, 0.028)';
-    ctx.font = '900 54px Georgia, serif';
+    ctx.fillStyle = 'rgba(0, 119, 75, 0.03)';
+    ctx.font = '600 54px "Anek Latin", sans-serif';
     ctx.textAlign = 'center';
     for (let wy = -700; wy <= 700; wy += 210) {
       for (let wx = -1100; wx <= 1100; wx += 740) {
@@ -1443,24 +1449,24 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
     ctx.restore();
 
     // 2. Luxury Double Ornamental Border (Forest Emerald + Metallic Gold + Corner Flourishes)
-    ctx.strokeStyle = '#064e3b';
+    ctx.strokeStyle = '#00774B';
     ctx.lineWidth = 8;
     ctx.strokeRect(18, 18, W - 36, H - 36);
 
-    ctx.strokeStyle = '#d97706';
+    ctx.strokeStyle = '#DCE2E5';
     ctx.lineWidth = 2;
     ctx.strokeRect(30, 30, W - 60, H - 60);
 
     const drawCornerOrnament = (cx: number, cy: number, sx: number, sy: number) => {
       ctx.save();
-      ctx.strokeStyle = '#b45309';
+      ctx.strokeStyle = '#DCE2E5';
       ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.moveTo(cx, cy + sy * 28);
       ctx.lineTo(cx, cy);
       ctx.lineTo(cx + sx * 28, cy);
       ctx.stroke();
-      ctx.fillStyle = '#d97706';
+      ctx.fillStyle = '#ffffff';
       ctx.beginPath();
       ctx.arc(cx + sx * 8, cy + sy * 8, 4, 0, Math.PI * 2);
       ctx.fill();
@@ -1472,15 +1478,12 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
     drawCornerOrnament(W - 40, H - 40, -1, -1);
 
     // 3. Top Executive Emerald & Gold Crest Header
-    const headerGrad = ctx.createLinearGradient(54, 48, W - 54, 174);
-    headerGrad.addColorStop(0, '#04261d');
-    headerGrad.addColorStop(0.6, '#064e3b');
-    headerGrad.addColorStop(1, '#083a2d');
+    const headerGrad = '#00774B';
     ctx.fillStyle = headerGrad;
     ctx.beginPath();
     ctx.roundRect(54, 48, W - 108, 126, 20);
     ctx.fill();
-    ctx.strokeStyle = '#f59e0b';
+    ctx.strokeStyle = '#DCE2E5';
     ctx.lineWidth = 2;
     ctx.stroke();
 
@@ -1493,7 +1496,7 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
     ctx.fillStyle = '#ffffff';
     ctx.fill();
     ctx.lineWidth = 3.5;
-    ctx.strokeStyle = '#fbbf24';
+    ctx.strokeStyle = '#DCE2E5';
     ctx.stroke();
     ctx.beginPath();
     ctx.arc(crestX, crestY, 40, 0, Math.PI * 2);
@@ -1501,8 +1504,8 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
     if (logoImgRef.current) {
       ctx.drawImage(logoImgRef.current, crestX - 40, crestY - 40, 80, 80);
     } else {
-      ctx.fillStyle = '#064e3b';
-      ctx.font = '900 36px Georgia, serif';
+      ctx.fillStyle = '#00774B';
+      ctx.font = '600 36px "Anek Latin", sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText('G', crestX, crestY + 13);
     }
@@ -1510,12 +1513,12 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
 
     // Title & Certificate Metadata
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#fcd34d';
-    ctx.font = 'bold 15px sans-serif';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '600 15px "Anek Latin", sans-serif';
     ctx.fillText('GAZI WELLNESS PVT LTD  •  B2B AUTHORIZED DISTRIBUTION NETWORK', 186, 82);
 
     ctx.fillStyle = '#ffffff';
-    ctx.font = '900 31px Georgia, serif';
+    ctx.font = '600 31px "Anek Latin", sans-serif';
     ctx.fillText(
       isAppointed
         ? 'OFFICIAL DISTRIBUTOR TERRITORY ALLOTMENT CERTIFICATE'
@@ -1524,8 +1527,8 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
       121
     );
 
-    ctx.fillStyle = '#a7f3d0';
-    ctx.font = '600 15px sans-serif';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '600 15px "Anek Latin", sans-serif';
     ctx.fillText(
       `Certificate Ref: CERT-${zone.id}   |   Zone: ${zone.name}   |   ${zone.districtName} District, ${zone.stateName}`,
       186,
@@ -1533,7 +1536,7 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
     );
 
     // Top-Right Status Seal Ribbon
-    const ribbonColor = isAppointed ? STATUS_COLORS[status].hex : '#0284c7';
+    const ribbonColor = isAppointed ? STATUS_COLORS[status].hex : '#8CC7AA';
     const ribbonLabel = isAppointed
       ? status === 'red'
         ? `RENEWAL DUE • ${daysLeft}D LEFT`
@@ -1543,19 +1546,19 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
     ctx.beginPath();
     ctx.roundRect(W - 356, 74, 276, 40, 20);
     ctx.fill();
-    ctx.fillStyle = status === 'red' ? '#ffffff' : '#022c22';
-    ctx.font = '900 14px sans-serif';
+    ctx.fillStyle = status === 'red' ? '#ffffff' : '#22303A';
+    ctx.font = '600 14px "Anek Latin", sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(ribbonLabel, W - 218, 99);
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = '13px sans-serif';
+    ctx.fillStyle = '#E9EDEF';
+    ctx.font = '13px "Anek Latin", sans-serif';
     ctx.fillText(`Issued: ${todayISO()}  •  Desk: ${zone.managedBy}`, W - 218, 146);
     ctx.textAlign = 'left';
 
     // 4. Four Executive KPI Cards with Left Jewel Accent Bars
     const infoCards = [
       {
-        accent: '#059669',
+        accent: '#00774B',
         label: isAppointed ? 'APPOINTED DISTRIBUTOR' : 'ZONE ALLOCATION STATUS',
         val: isAppointed ? zone.distributor!.firmName.slice(0, 28) : 'OPEN / VACANT TERRITORY',
         sub: isAppointed
@@ -1572,19 +1575,19 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
           : `Target MOQ: ${formatIN(zone.targetPackets)} Packets / ${zone.defaultValidityDays} Days`,
       },
       {
-        accent: '#0284c7',
+        accent: '#00774B',
         label: 'EXCLUSIVE CONSUMER BASE',
         val: `${formatIN(zone.population)} (${formatLakhs(zone.population)})`,
         sub: `${populationSharePct}% population share of ${zone.districtName} District`,
       },
       {
-        accent: '#d97706',
+        accent: '#ffffff',
         label: 'ALLOTTED FOOTPRINT & PINCODES',
         val: `${formatIN(zone.areaKm2)} km²  •  ${counts.citiesCount} Talukas`,
         sub: `${counts.pincodesCount} Master Pincodes  •  ~${formatIN(counts.villagesCount)} Villages / Towns`,
       },
       {
-        accent: isAppointed ? STATUS_COLORS[status].hex : '#475569',
+        accent: isAppointed ? STATUS_COLORS[status].hex : '#57666E',
         label: isAppointed ? 'ORDER COMMITMENT & VALIDITY' : 'TERRITORY COORDINATOR',
         val: isAppointed ? `${formatIN(zone.activeOrder!.packets)} Packets` : zone.managedBy,
         sub: isAppointed
@@ -1598,7 +1601,7 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
       const cx = 54 + idx * (cardW + 14);
       const cy = 192;
       ctx.fillStyle = '#ffffff';
-      ctx.strokeStyle = '#d1d5db';
+      ctx.strokeStyle = '#DCE2E5';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.roundRect(cx, cy, cardW, 102, 14);
@@ -1611,20 +1614,20 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
       ctx.roundRect(cx, cy, 7, 102, [14, 0, 0, 14]);
       ctx.fill();
 
-      ctx.fillStyle = '#065f46';
-      ctx.font = 'bold 12px sans-serif';
+      ctx.fillStyle = '#00774B';
+      ctx.font = '600 12px "Anek Latin", sans-serif';
       ctx.fillText(c.label, cx + 20, cy + 26);
 
-      ctx.fillStyle = '#0f172a';
-      ctx.font = '900 19px sans-serif';
+      ctx.fillStyle = '#22303A';
+      ctx.font = '600 19px "Anek Latin", sans-serif';
       ctx.fillText(c.val, cx + 20, cy + 54);
 
-      ctx.fillStyle = '#475569';
-      ctx.font = '12.5px sans-serif';
+      ctx.fillStyle = '#57666E';
+      ctx.font = '12.5px "Anek Latin", sans-serif';
       ctx.fillText(c.sub.slice(0, 44), cx + 20, cy + 78);
 
       if (c.progressPct !== undefined) {
-        ctx.fillStyle = '#e2e8f0';
+        ctx.fillStyle = '#E9EDEF';
         ctx.beginPath();
         ctx.roundRect(cx + 20, cy + 87, cardW - 36, 6, 3);
         ctx.fill();
@@ -1637,8 +1640,8 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
 
     // 5. LEFT COLUMN: Geographic Territory Map + Master Pincodes Strip + Excluded Talukas Box
     const mapBox = { x: 54, y: 312, w: 742, h: H - 565 };
-    ctx.fillStyle = '#f8fafc';
-    ctx.strokeStyle = '#94a3b8';
+    ctx.fillStyle = '#F6F8F8';
+    ctx.strokeStyle = '#DCE2E5';
     ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.roundRect(mapBox.x, mapBox.y, mapBox.w, mapBox.h, 18);
@@ -1646,12 +1649,12 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
     ctx.stroke();
 
     // Map Panel Header Bar
-    ctx.fillStyle = '#064e3b';
+    ctx.fillStyle = '#00774B';
     ctx.beginPath();
     ctx.roundRect(mapBox.x, mapBox.y, mapBox.w, 46, [18, 18, 0, 0]);
     ctx.fill();
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 15.5px sans-serif';
+    ctx.font = '600 15.5px "Anek Latin", sans-serif';
     ctx.fillText(`GEOGRAPHIC TERRITORY MAP  •  ${zone.districtName.toUpperCase()} DISTRICT`, mapBox.x + 20, mapBox.y + 29);
 
     const fallbackBox = district?.bbox || [
@@ -1693,22 +1696,14 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
     const allCities = Array.from(allDistrictCitiesMap.values());
     const ownedCityIds = new Set(zone.cities.map((c) => c.id));
 
-    const cityPolys =
-      allCities.length > 0
-        ? partitionPolygonVoronoi(
-            parentRing,
-            allCities.map((c) => [c.lng, c.lat])
-          )
-        : computeDistrictVoronoiPolygons(
-            districtZones.map((dz) => dz.zone),
-            parentRing
-          );
+    const { ringById } = shapeTalukas(allCities, talukaFeatures || [], district?.name || zone.districtName, parentRing);
+    const cityPolys = allCities.map((c) => ringById.get(c.id));
 
     let minLng = Infinity;
     let minLat = Infinity;
     let maxLng = -Infinity;
     let maxLat = -Infinity;
-    parentRing.forEach(([lng, lat]) => {
+    (ringById.size > 0 ? [...ringById.values()].flat() : parentRing).forEach(([lng, lat]) => {
       if (lng < minLng) minLng = lng;
       if (lat < minLat) minLat = lat;
       if (lng > maxLng) maxLng = lng;
@@ -1750,14 +1745,14 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
         });
         ctx.closePath();
         if (isOwned) {
-          ctx.shadowColor = 'rgba(4, 120, 87, 0.35)';
+          ctx.shadowColor = 'transparent';
           ctx.shadowBlur = 12;
-          ctx.fillStyle = isAppointed ? STATUS_COLORS[status].hex : '#0284c7';
+          ctx.fillStyle = isAppointed ? STATUS_COLORS[status].hex : '#8CC7AA';
         } else {
-          ctx.fillStyle = '#e2e8f0';
+          ctx.fillStyle = '#E9EDEF';
         }
         ctx.fill();
-        ctx.strokeStyle = isOwned ? '#ffffff' : '#cbd5e1';
+        ctx.strokeStyle = isOwned ? '#ffffff' : '#DCE2E5';
         ctx.lineWidth = isOwned ? 3.2 : 1.3;
         ctx.stroke();
         ctx.restore();
@@ -1770,23 +1765,23 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
         const [cx, cy] = project(computePolygonCentroid(poly));
         ctx.textAlign = 'center';
         if (isOwned) {
-          ctx.fillStyle = 'rgba(2, 6, 23, 0.88)';
+          ctx.fillStyle = '#22303A';
           ctx.beginPath();
           ctx.roundRect(cx - 70, cy - 21, 140, 42, 9);
           ctx.fill();
-          ctx.strokeStyle = '#fcd34d';
+          ctx.strokeStyle = '#DCE2E5';
           ctx.lineWidth = 1.5;
           ctx.stroke();
 
           ctx.fillStyle = '#ffffff';
-          ctx.font = 'bold 13.5px sans-serif';
+          ctx.font = '600 13.5px "Anek Latin", sans-serif';
           ctx.fillText(city.name.slice(0, 18), cx, cy - 2);
-          ctx.fillStyle = '#fde68a';
-          ctx.font = 'bold 12px sans-serif';
+          ctx.fillStyle = '#ffffff';
+          ctx.font = '600 12px "Anek Latin", sans-serif';
           ctx.fillText(`${formatLakhs(city.population)}`, cx, cy + 14);
         } else {
-          ctx.fillStyle = '#64748b';
-          ctx.font = '600 11px sans-serif';
+          ctx.fillStyle = '#57666E';
+          ctx.font = '600 11px "Anek Latin", sans-serif';
           ctx.fillText(city.name.slice(0, 14), cx, cy + 4);
         }
       });
@@ -1794,37 +1789,37 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
     }
 
     // Map Legend Bar
-    ctx.fillStyle = isAppointed ? STATUS_COLORS[status].hex : '#0284c7';
+    ctx.fillStyle = isAppointed ? STATUS_COLORS[status].hex : '#8CC7AA';
     ctx.beginPath();
     ctx.roundRect(mapBox.x + 20, mapBox.y + mapBox.h - 36, 16, 16, 4);
     ctx.fill();
-    ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 13px sans-serif';
+    ctx.fillStyle = '#22303A';
+    ctx.font = '600 13px "Anek Latin", sans-serif';
     ctx.fillText(`Allotted Zone (${zone.cities.length} Talukas)`, mapBox.x + 44, mapBox.y + mapBox.h - 23);
 
-    ctx.fillStyle = '#e2e8f0';
-    ctx.strokeStyle = '#94a3b8';
+    ctx.fillStyle = '#E9EDEF';
+    ctx.strokeStyle = '#DCE2E5';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.roundRect(mapBox.x + 280, mapBox.y + mapBox.h - 36, 16, 16, 4);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#475569';
-    ctx.font = '13px sans-serif';
+    ctx.fillStyle = '#57666E';
+    ctx.font = '13px "Anek Latin", sans-serif';
     ctx.fillText(`Excluded Areas in ${zone.districtName}`, mapBox.x + 304, mapBox.y + mapBox.h - 23);
 
     // Master Pincodes Pill Strip + Excluded Boundary Box under Map
     const subBoxY = mapBox.y + mapBox.h + 14;
-    ctx.fillStyle = '#f0f9ff';
-    ctx.strokeStyle = '#7dd3fc';
+    ctx.fillStyle = '#EEF5F1';
+    ctx.strokeStyle = '#CFE2D8';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.roundRect(54, subBoxY, 742, 86, 14);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = '#0369a1';
-    ctx.font = 'bold 12.5px sans-serif';
+    ctx.fillStyle = '#00774B';
+    ctx.font = '600 12.5px "Anek Latin", sans-serif';
     ctx.fillText(`MASTER ALLOTTED PINCODES (${counts.pincodesCount} TOTAL):`, 70, subBoxY + 23);
 
     let pxCursor = 70;
@@ -1836,7 +1831,7 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
         pyCursor += 25;
       }
       if (pyCursor <= subBoxY + 62) {
-        ctx.fillStyle = '#0284c7';
+        ctx.fillStyle = '#00774B';
         ctx.beginPath();
         ctx.roundRect(pxCursor, pyCursor, pw - 6, 21, 6);
         ctx.fill();
@@ -1850,29 +1845,29 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
     });
 
     const exBoxY = subBoxY + 98;
-    ctx.fillStyle = '#fff1f2';
-    ctx.strokeStyle = '#fda4af';
+    ctx.fillStyle = '#FBEEED';
+    ctx.strokeStyle = '#ECC5C2';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.roundRect(54, exBoxY, 742, 68, 14);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#be123c';
-    ctx.font = 'bold 12.5px sans-serif';
+    ctx.fillStyle = '#B3261E';
+    ctx.font = '600 12.5px "Anek Latin", sans-serif';
     ctx.fillText(`EXCLUDED TALUKAS (NOT PART OF ${zone.id}):`, 70, exBoxY + 23);
-    ctx.fillStyle = '#475569';
-    ctx.font = '12.5px sans-serif';
+    ctx.fillStyle = '#57666E';
+    ctx.font = '12.5px "Anek Latin", sans-serif';
     const exStr = excludedTalukas.length > 0 ? excludedTalukas.map((e) => e.name).join(', ') : 'None (Entire district covered)';
     const exLines = wrapLines(ctx, exStr, 710).slice(0, 2);
     exLines.forEach((ln, li) => ctx.fillText(ln, 70, exBoxY + 43 + li * 17));
 
     // 6. RIGHT COLUMN: Complete Allotted Area Schedule + Total Strip + Official Vector Seal
-    ctx.fillStyle = '#064e3b';
+    ctx.fillStyle = '#00774B';
     ctx.beginPath();
     ctx.roundRect(rx, ry, rw, 46, 12);
     ctx.fill();
-    ctx.fillStyle = '#fde68a';
-    ctx.font = 'bold 14.5px sans-serif';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '600 14.5px "Anek Latin", sans-serif';
     ctx.fillText('ALLOTTED TALUKA / CITY', rx + 18, ry + 29);
     ctx.fillText('PINCODES & LOCALITIES', rx + 275, ry + 29);
     ctx.fillText('POPULATION & AREA', rx + 655, ry + 29);
@@ -1880,8 +1875,8 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
     let cursorY = ry + 56;
     rowLayouts.forEach(({ ct, pinLines, vilLines, cardH }, idx) => {
       const hex = ZONE_VISUAL_PALETTE[idx % ZONE_VISUAL_PALETTE.length];
-      ctx.fillStyle = idx % 2 === 0 ? '#ffffff' : '#f8fafc';
-      ctx.strokeStyle = '#cbd5e1';
+      ctx.fillStyle = idx % 2 === 0 ? '#ffffff' : '#F6F8F8';
+      ctx.strokeStyle = '#DCE2E5';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.roundRect(rx, cursorY, rw, cardH, 12);
@@ -1893,31 +1888,31 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
       ctx.beginPath();
       ctx.roundRect(rx + 14, cursorY + 14, 240, 32, 8);
       ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 14.5px sans-serif';
+      ctx.fillStyle = textOn(hex);
+      ctx.font = '600 14.5px "Anek Latin", sans-serif';
       ctx.fillText(`${idx + 1}. ${ct.name.slice(0, 22)}`, rx + 24, cursorY + 35);
 
       const cityVillages = ct.pincodes.reduce((s, p) => s + (p.villageCount || p.villages.length), 0);
-      ctx.fillStyle = '#475569';
-      ctx.font = '12.5px sans-serif';
+      ctx.fillStyle = '#57666E';
+      ctx.font = '12.5px "Anek Latin", sans-serif';
       ctx.fillText(`${ct.pincodes.length} Pincodes  •  ~${cityVillages} Villages`, rx + 16, cursorY + 66);
 
       // Wrapped Pincodes & Villages
-      ctx.fillStyle = '#0369a1';
+      ctx.fillStyle = '#00774B';
       ctx.font = 'bold 13.5px monospace';
       pinLines.forEach((ln, li) => ctx.fillText(ln, rx + 275, cursorY + 30 + li * 18));
 
       const vilStartY = cursorY + 30 + pinLines.length * 18 + 4;
-      ctx.fillStyle = '#334155';
-      ctx.font = '12.5px sans-serif';
+      ctx.fillStyle = '#57666E';
+      ctx.font = '12.5px "Anek Latin", sans-serif';
       vilLines.forEach((ln, li) => ctx.fillText(ln, rx + 275, vilStartY + li * 17));
 
       // Population & Area
-      ctx.fillStyle = '#0f172a';
-      ctx.font = '900 18.5px sans-serif';
+      ctx.fillStyle = '#22303A';
+      ctx.font = '600 18.5px "Anek Latin", sans-serif';
       ctx.fillText(formatIN(ct.population), rx + 655, cursorY + 35);
-      ctx.fillStyle = '#059669';
-      ctx.font = 'bold 13px sans-serif';
+      ctx.fillStyle = '#00774B';
+      ctx.font = '600 13px "Anek Latin", sans-serif';
       ctx.fillText(`${formatIN(ct.areaKm2)} km²  (${formatLakhs(ct.population)})`, rx + 655, cursorY + 60);
 
       cursorY += cardH + 10;
@@ -1925,30 +1920,30 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
 
     // Bottom Official Total + Vector Gold/Emerald Stamp Block
     const footerBoxY = Math.max(cursorY + 6, H - 170);
-    ctx.fillStyle = '#ecfdf5';
-    ctx.strokeStyle = '#059669';
+    ctx.fillStyle = '#EEF5F1';
+    ctx.strokeStyle = '#00774B';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.roundRect(rx, footerBoxY, rw, 108, 14);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = '#064e3b';
-    ctx.font = '900 17px sans-serif';
+    ctx.fillStyle = '#00774B';
+    ctx.font = '600 17px "Anek Latin", sans-serif';
     ctx.fillText(
       `TOTAL ALLOTTED: ${counts.citiesCount} Talukas  •  ${counts.pincodesCount} Pincodes  •  ~${formatIN(counts.villagesCount)} Villages`,
       rx + 20,
       footerBoxY + 32
     );
-    ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 15.5px sans-serif';
+    ctx.fillStyle = '#22303A';
+    ctx.font = '600 15.5px "Anek Latin", sans-serif';
     ctx.fillText(
       `Population: ${formatIN(zone.population)} (${formatLakhs(zone.population)})  •  Area: ${formatIN(zone.areaKm2)} km²`,
       rx + 20,
       footerBoxY + 58
     );
-    ctx.fillStyle = '#475569';
-    ctx.font = '12.5px sans-serif';
+    ctx.fillStyle = '#57666E';
+    ctx.font = '12.5px "Anek Latin", sans-serif';
     ctx.fillText(
       `Exclusive B2B distributorship valid subject to MOQ of ${formatIN(zone.targetPackets)} pkts / ${zone.defaultValidityDays} days.`,
       rx + 20,
@@ -1963,43 +1958,44 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
     ctx.rotate(-0.14);
     ctx.beginPath();
     ctx.arc(0, 0, 44, 0, Math.PI * 2);
-    ctx.strokeStyle = '#b45309';
+    ctx.strokeStyle = '#DCE2E5';
     ctx.lineWidth = 3;
     ctx.stroke();
     ctx.beginPath();
     ctx.arc(0, 0, 38, 0, Math.PI * 2);
     ctx.setLineDash([4, 3]);
-    ctx.strokeStyle = '#065f46';
+    ctx.strokeStyle = '#00774B';
     ctx.lineWidth = 1.8;
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#064e3b';
-    ctx.font = '900 9.5px sans-serif';
+    ctx.fillStyle = '#00774B';
+    ctx.font = '600 9.5px "Anek Latin", sans-serif';
     ctx.fillText('GAZI WELLNESS', 0, -14);
-    ctx.fillStyle = '#b45309';
-    ctx.font = '900 11px sans-serif';
+    ctx.fillStyle = '#57666E';
+    ctx.font = '600 11px "Anek Latin", sans-serif';
     ctx.fillText('AUTHORIZED', 0, 2);
-    ctx.fillStyle = '#065f46';
+    ctx.fillStyle = '#00774B';
     ctx.font = 'bold 9.5px monospace';
     ctx.fillText(zone.id, 0, 17);
     ctx.restore();
     ctx.textAlign = 'left';
 
     // 7. Bottom Dark Emerald Legal Footer Strip
-    ctx.fillStyle = '#04261d';
+    ctx.fillStyle = '#00774B';
     ctx.fillRect(34, H - 52, W - 68, 22);
-    ctx.fillStyle = '#a7f3d0';
-    ctx.font = '12px sans-serif';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '12px "Anek Latin", sans-serif';
     ctx.fillText(
       `GAZI WELLNESS PVT LTD  •  Official Territory Certificate (${zone.id})  •  Generated ${todayISO()}  •  Managed By ${zone.managedBy}`,
       54,
       H - 36
     );
-  }, [effectiveComputed, district, districtRing, districtZones, logoLoaded]);
+  }, [effectiveComputed, district, districtRing, talukaFeatures, districtZones, logoLoaded]);
 
   useEffect(() => {
     drawCertificate();
+    fontsReady.then(drawCertificate);
   }, [viewTab, drawCertificate]);
 
   if (!effectiveComputed) return null;
@@ -2095,8 +2091,8 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto">
-      <div className="w-full max-w-5xl bg-slate-900 border border-white/15 rounded-3xl p-4 sm:p-6 space-y-4 text-xs my-auto max-h-[94vh] overflow-y-auto thin-scroll">
+    <div className="fixed inset-0 z-50 bg-ink/50 flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto">
+      <div className="w-full max-w-5xl bg-white border border-line rounded-md p-4 sm:p-6 space-y-4 text-xs my-auto max-h-[94vh] overflow-y-auto thin-scroll">
         {/* Top Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-start gap-2.5 min-w-0">
@@ -2107,19 +2103,19 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
                 else onClose();
               }}
               aria-label="Back"
-              className="mt-0.5 px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold flex items-center gap-1 cursor-pointer shrink-0"
+              className="mt-0.5 px-2.5 py-1.5 rounded-md bg-white hover:bg-ground text-ink font-semibold flex items-center gap-1 cursor-pointer shrink-0 border border-control"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>{viewTab === 'certificate' ? 'Back' : 'Close'}</span>
             </button>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="font-mono font-black text-emerald-400">{zone.id}</span>
-                <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${STATUS_COLORS[status].badgeClass}`}>
+                <span className="tabular-nums font-semibold text-brand">{zone.id}</span>
+                <span className={`px-2 py-0.5 rounded-md text-xs font-semibold ${STATUS_COLORS[status].badgeClass}`}>
                   {zone.distributor ? `ACTIVE · ${daysLeft}d left` : 'AVAILABLE ZONE'}
                 </span>
               </div>
-              <h3 className="text-sm sm:text-lg font-extrabold text-white mt-0.5 truncate">
+              <h3 className="text-sm sm:text-lg font-semibold text-ink mt-0.5 truncate">
                 {zone.name} — Complete Allotted Area & Population
               </h3>
             </div>
@@ -2128,16 +2124,16 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
             <button
               type="button"
               onClick={handleCopy}
-              className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-2 rounded-md bg-white hover:bg-ground text-ink font-semibold flex items-center gap-1.5 cursor-pointer border border-control"
             >
-              {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+              {copied ? <Check className="w-4 h-4 text-brand" /> : <Copy className="w-4 h-4" />}
               <span>{copied ? 'Copied!' : 'Copy Full List'}</span>
             </button>
             <a
               href={buildWhatsAppAllotmentUrl(effectiveComputed, district?.cities)}
               target="_blank"
               rel="noreferrer"
-              className="px-3 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 font-bold flex items-center gap-1.5"
+              className="px-3 py-2 rounded-md bg-tint hover:bg-tint-line border border-tint-line text-brand font-semibold flex items-center gap-1.5"
             >
               <MessageCircle className="w-4 h-4" /> Send on WhatsApp
             </a>
@@ -2147,11 +2143,11 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
                 setViewTab('certificate');
                 requestAnimationFrame(() => downloadPng());
               }}
-              className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold flex items-center gap-1.5 cursor-pointer"
+              className="px-3.5 py-2 rounded-md bg-brand hover:bg-brand-dark text-white font-semibold flex items-center gap-1.5 cursor-pointer"
             >
               <Download className="w-4 h-4" /> Download PNG
             </button>
-            <button onClick={onClose} aria-label="Close modal" className="p-2 rounded-xl hover:bg-white/10 text-slate-300 cursor-pointer">
+            <button onClick={onClose} aria-label="Close modal" className="p-2 rounded-md hover:bg-ground text-muted cursor-pointer">
               <X className="w-4 h-4" />
             </button>
           </div>
@@ -2159,16 +2155,16 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
 
         {/* Multi-Zone Scope Switcher when Distributor holds 2+ Zones */}
         {allottedZones.length > 1 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-2xl bg-purple-950/50 border border-purple-400/35">
-            <span className="text-[11px] font-extrabold text-purple-200">
+          <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-md bg-ground border border-line">
+            <span className="text-xs font-semibold text-ink">
               Multi-Zone Distributor ({allottedZones.length} Allotted Zones):
             </span>
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => setScopeMode('all')}
-                className={`px-3 py-1 rounded-xl font-extrabold cursor-pointer transition ${
-                  scopeMode === 'all' ? 'bg-purple-400 text-slate-950' : 'bg-white/10 text-slate-200 hover:bg-white/15'
+                className={`px-3 py-1 rounded-md font-semibold cursor-pointer transition ${
+                  scopeMode === 'all' ? 'bg-brand text-white' : 'bg-white text-ink hover:bg-ground'
                 }`}
               >
                 All {allottedZones.length} Zones Combined
@@ -2176,8 +2172,8 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
               <button
                 type="button"
                 onClick={() => setScopeMode('single')}
-                className={`px-3 py-1 rounded-xl font-bold cursor-pointer transition ${
-                  scopeMode === 'single' ? 'bg-emerald-500 text-slate-950' : 'bg-white/10 text-slate-200 hover:bg-white/15'
+                className={`px-3 py-1 rounded-md font-semibold cursor-pointer transition ${
+                  scopeMode === 'single' ? 'bg-brand text-white' : 'bg-white text-ink hover:bg-ground'
                 }`}
               >
                 Only {computedZone?.zone.id}
@@ -2187,12 +2183,12 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
         )}
 
         {/* View Toggle: Complete Area Breakdown vs Certificate Visual */}
-        <div className="flex items-center gap-2 border-b border-white/10 pb-2.5">
+        <div className="flex items-center gap-2 border-b border-line pb-2.5">
           <button
             type="button"
             onClick={() => setViewTab('details')}
-            className={`px-3.5 py-1.5 rounded-xl font-bold cursor-pointer ${
-              viewTab === 'details' ? 'bg-emerald-500 text-slate-950' : 'bg-white/5 text-slate-300'
+            className={`px-3.5 py-1.5 rounded-md font-semibold cursor-pointer ${
+              viewTab === 'details' ? 'bg-brand text-white' : 'bg-ground text-muted'
             }`}
           >
             1. Complete Area, Pincodes & Villages ({counts.citiesCount} Cities)
@@ -2200,8 +2196,8 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
           <button
             type="button"
             onClick={() => setViewTab('certificate')}
-            className={`px-3.5 py-1.5 rounded-xl font-bold cursor-pointer ${
-              viewTab === 'certificate' ? 'bg-emerald-500 text-slate-950' : 'bg-white/5 text-slate-300'
+            className={`px-3.5 py-1.5 rounded-md font-semibold cursor-pointer ${
+              viewTab === 'certificate' ? 'bg-brand text-white' : 'bg-ground text-muted'
             }`}
           >
             2. Territory Certificate Map (PNG Preview)
@@ -2212,21 +2208,21 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
           <div className="space-y-4">
             {/* Multi-Zone Breakdown Strip */}
             {scopeMode === 'all' && allottedZones.length > 1 && (
-              <div className="p-3 rounded-2xl bg-slate-950/80 border border-purple-400/30 space-y-2">
-                <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-purple-300">
+              <div className="p-3 rounded-md bg-white border border-line space-y-2">
+                <div className="text-xs font-semibold text-ink">
                   Included Zones in This Combined Certificate ({allottedZones.length} Zones)
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                   {allottedZones.map((az) => (
-                    <div key={az.zone.id} className="p-2.5 rounded-xl bg-white/5 border border-white/10">
+                    <div key={az.zone.id} className="p-2.5 rounded-md bg-white border border-line">
                       <div className="flex items-center justify-between gap-1">
-                        <span className="font-mono font-bold text-emerald-300">{az.zone.id}</span>
-                        <span className="text-[10px] font-bold text-amber-300">
+                        <span className="tabular-nums font-semibold text-brand">{az.zone.id}</span>
+                        <span className="text-xs font-semibold text-ink">
                           {formatIN(az.zone.activeOrder?.packets || az.zone.targetPackets)} pkts
                         </span>
                       </div>
-                      <div className="font-bold text-white truncate mt-0.5">{az.zone.name}</div>
-                      <div className="text-[10px] text-slate-400">
+                      <div className="font-semibold text-ink truncate mt-0.5">{az.zone.name}</div>
+                      <div className="text-xs text-muted">
                         {formatLakhs(az.zone.population)} · {formatIN(az.zone.areaKm2)} km² · {az.zone.cities.length} Cities
                       </div>
                     </div>
@@ -2236,24 +2232,24 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
             )}
 
             {/* Call-Desk Spoken Script Box */}
-            <div className="p-3.5 rounded-2xl bg-emerald-950/60 border border-emerald-400/40 space-y-2">
-              <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-emerald-300">
+            <div className="p-3.5 rounded-md bg-tint border border-tint-line space-y-2">
+              <div className="text-xs font-semibold text-brand">
                 What to Tell {zone.distributor ? zone.distributor.firmName : 'Customer / Distributor'} on Call
               </div>
-              <p className="text-slate-100 leading-relaxed">
-                &ldquo;Under <b className="text-white">{zone.name}</b> ({zone.id}, {zone.districtName}), your exclusive allotted area covers{' '}
-                <b className="text-emerald-300">{counts.citiesCount} Talukas/Cities ({zone.cities.map((c) => c.name).join(', ')})</b>,{' '}
-                <b className="text-sky-300">{counts.pincodesCount} Pincodes ({counts.allPincodes.join(', ')})</b>, ~<b className="text-amber-300">{formatIN(counts.villagesCount)} Villages</b>,{' '}
-                covering <b className="text-white">{formatIN(zone.areaKm2)} km²</b> with a total population of{' '}
-                <b className="text-emerald-300">{formatIN(zone.population)} ({formatLakhs(zone.population)})</b>.&rdquo;
+              <p className="text-ink leading-relaxed">
+                &ldquo;Under <b className="text-ink">{zone.name}</b> ({zone.id}, {zone.districtName}), your exclusive allotted area covers{' '}
+                <b className="text-brand">{counts.citiesCount} Talukas/Cities ({zone.cities.map((c) => c.name).join(', ')})</b>,{' '}
+                <b className="text-ink">{counts.pincodesCount} Pincodes ({counts.allPincodes.join(', ')})</b>, ~<b className="text-ink">{formatIN(counts.villagesCount)} Villages</b>,{' '}
+                covering <b className="text-ink">{formatIN(zone.areaKm2)} km²</b> with a total population of{' '}
+                <b className="text-brand">{formatIN(zone.population)} ({formatLakhs(zone.population)})</b>.&rdquo;
               </p>
 
               {/* Master Pincode Copy Bar + Quick Area Inclusion Checker */}
-              <div className="pt-2 border-t border-emerald-400/20 flex flex-wrap items-center justify-between gap-2">
+              <div className="pt-2 border-t border-tint-line flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1">
-                  <span className="text-[10.5px] font-bold text-sky-300 mr-1">Master Pincodes:</span>
+                  <span className="text-xs font-semibold text-ink mr-1">Master Pincodes:</span>
                   {counts.allPincodes.map((pc) => (
-                    <span key={pc} className="px-2 py-0.5 rounded bg-sky-500/20 border border-sky-400/30 font-mono font-bold text-sky-200 text-[10.5px]">
+                    <span key={pc} className="px-2 py-0.5 rounded bg-ground border border-line tabular-nums font-semibold text-ink text-xs">
                       {pc}
                     </span>
                   ))}
@@ -2261,7 +2257,7 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
                 <button
                   type="button"
                   onClick={handleCopyPins}
-                  className="px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 font-bold text-[10.5px] cursor-pointer shrink-0"
+                  className="px-2.5 py-1 rounded-md bg-white hover:bg-ground border border-control text-ink font-semibold text-xs cursor-pointer shrink-0"
                 >
                   {copiedPins ? '✓ Pincodes Copied' : 'Copy Only Pincodes'}
                 </button>
@@ -2269,23 +2265,23 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
             </div>
 
             {/* Instant Verification: Check if a Village / Pincode / Town falls inside this Zone */}
-            <div className="p-3 rounded-2xl bg-slate-950/80 border border-white/15 space-y-2">
+            <div className="p-3 rounded-md bg-white border border-line space-y-2">
               <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                 <div className="relative flex-1">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                  <Search className="w-3.5 h-3.5 text-muted absolute left-3 top-2.5" />
                   <input
                     value={areaCheckQuery}
                     onChange={(e) => setAreaCheckQuery(e.target.value)}
                     placeholder="Verify if a Village, Town, or Pincode falls in this Zone (e.g. Dabhadi, 423201, Deola)..."
-                    className="w-full pl-8 pr-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white text-xs"
+                    className="w-full pl-8 pr-3 py-2 rounded-md bg-white border border-control text-ink text-xs"
                   />
                 </div>
                 {areaCheckResult && (
                   <div
-                    className={`px-3 py-1.5 rounded-xl border text-[11px] font-bold ${
+                    className={`px-3 py-1.5 rounded-md border text-xs font-semibold ${
                       areaCheckResult.included
-                        ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
-                        : 'bg-red-500/20 border-red-400/50 text-red-300'
+                        ? 'bg-tint border-tint-line text-brand'
+                        : 'bg-expired-tint border-expired-line text-expired'
                     }`}
                   >
                     {areaCheckResult.included
@@ -2298,14 +2294,14 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
               </div>
 
               {excludedTalukas.length > 0 && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-                  <div className="p-2 rounded-xl bg-emerald-950/35 border border-emerald-500/25">
-                    <span className="font-extrabold text-emerald-300">✓ INCLUDED TALUKAS ({zone.cities.length}): </span>
-                    <span className="text-slate-200">{zone.cities.map((c) => c.name).join(', ')}</span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                  <div className="p-2 rounded-md bg-tint border border-tint-line">
+                    <span className="font-semibold text-brand">✓ INCLUDED TALUKAS ({zone.cities.length}): </span>
+                    <span className="text-ink">{zone.cities.map((c) => c.name).join(', ')}</span>
                   </div>
-                  <div className="p-2 rounded-xl bg-red-950/25 border border-red-500/25">
-                    <span className="font-extrabold text-red-300">✗ EXCLUDED / NOT YOUR AREA ({excludedTalukas.length}): </span>
-                    <span className="text-slate-300">{excludedTalukas.map((c) => c.name).join(', ')}</span>
+                  <div className="p-2 rounded-md bg-expired-tint border border-expired-line">
+                    <span className="font-semibold text-expired">✗ EXCLUDED / NOT YOUR AREA ({excludedTalukas.length}): </span>
+                    <span className="text-muted">{excludedTalukas.map((c) => c.name).join(', ')}</span>
                   </div>
                 </div>
               )}
@@ -2313,29 +2309,29 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
 
             {/* Summary KPIs */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              <div className="p-3 rounded-xl bg-white/5 border border-white/10">
-                <div className="text-slate-400">{zone.distributor ? 'Allotted Distributor' : 'Status'}</div>
-                <div className="font-bold text-white mt-0.5 truncate">
+              <div className="p-3 rounded-md bg-white border border-line">
+                <div className="text-muted">{zone.distributor ? 'Allotted Distributor' : 'Status'}</div>
+                <div className="font-semibold text-ink mt-0.5 truncate">
                   {zone.distributor ? zone.distributor.firmName : 'AVAILABLE (Open)'}
                 </div>
-                <div className="text-[11px] text-slate-400 truncate">
-                  {zone.distributor ? `${zone.distributor.ownerName} · ${zone.distributor.phone}` : `Target ${formatIN(zone.targetPackets)} pkts`}
+                <div className="text-xs text-muted truncate">
+                  {zone.distributor ? [zone.distributor.ownerName, zone.distributor.phone].filter(Boolean).join(' · ') : `Target ${formatIN(zone.targetPackets)} pkts`}
                 </div>
               </div>
-              <div className="p-3 rounded-xl bg-white/5 border border-white/10">
-                <div className="text-slate-400">Zone Population</div>
-                <div className="font-black text-emerald-300 text-sm mt-0.5">{formatIN(zone.population)}</div>
-                <div className="text-[11px] text-slate-400">{populationSharePct}% of {zone.districtName}</div>
+              <div className="p-3 rounded-md bg-white border border-line">
+                <div className="text-muted">Zone Population</div>
+                <div className="font-semibold text-brand text-sm mt-0.5">{formatIN(zone.population)}</div>
+                <div className="text-xs text-muted">{populationSharePct}% of {zone.districtName}</div>
               </div>
-              <div className="p-3 rounded-xl bg-white/5 border border-white/10">
-                <div className="text-slate-400">Total Territory Size</div>
-                <div className="font-black text-white text-sm mt-0.5">{formatIN(zone.areaKm2)} km²</div>
-                <div className="text-[11px] text-sky-300">{counts.citiesCount} Cities · {counts.pincodesCount} Pins</div>
+              <div className="p-3 rounded-md bg-white border border-line">
+                <div className="text-muted">Total Territory Size</div>
+                <div className="font-semibold text-ink text-sm mt-0.5">{formatIN(zone.areaKm2)} km²</div>
+                <div className="text-xs text-ink">{counts.citiesCount} Cities · {counts.pincodesCount} Pins</div>
               </div>
-              <div className="p-3 rounded-xl bg-white/5 border border-white/10">
-                <div className="text-slate-400">Managed By</div>
-                <div className="font-bold text-white mt-0.5">{zone.managedBy}</div>
-                <div className="text-[11px] text-slate-400">
+              <div className="p-3 rounded-md bg-white border border-line">
+                <div className="text-muted">Managed By</div>
+                <div className="font-semibold text-ink mt-0.5">{zone.managedBy}</div>
+                <div className="text-xs text-muted">
                   {zone.activeOrder ? `${zone.activeOrder.startDate} → ${zone.activeOrder.endDate}` : `${zone.defaultValidityDays}d cycle`}
                 </div>
               </div>
@@ -2343,38 +2339,38 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
 
             {/* City -> Pincode -> Villages Complete Tree */}
             <div className="space-y-2.5">
-              <div className="font-bold text-slate-200">
+              <div className="font-semibold text-ink">
                 Complete Breakdown of All {counts.citiesCount} Cities, {counts.pincodesCount} Pincodes & ~{formatIN(counts.villagesCount)} Villages:
               </div>
               {zone.cities.map((ct, idx) => (
-                <div key={ct.id} className="p-3.5 rounded-2xl bg-slate-950/80 border border-white/10 space-y-2">
+                <div key={ct.id} className="p-3.5 rounded-md bg-white border border-line space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <span
-                        className="px-2 py-0.5 rounded-md text-white font-black text-[11px]"
+                        className="px-2 py-0.5 rounded-md text-ink font-semibold text-xs"
                         style={{ background: ZONE_VISUAL_PALETTE[idx % ZONE_VISUAL_PALETTE.length] }}
                       >
                         #{idx + 1}
                       </span>
-                      <span className="text-sm font-extrabold text-white">{ct.name}</span>
+                      <span className="text-sm font-semibold text-ink">{ct.name}</span>
                     </div>
-                    <div className="flex items-center gap-3 text-[11px]">
-                      <span className="text-emerald-300 font-bold">Pop: {formatIN(ct.population)} ({formatLakhs(ct.population)})</span>
-                      <span className="text-slate-300 font-semibold">{formatIN(ct.areaKm2)} km²</span>
+                    <div className="flex items-center gap-3 text-xs">
+                      <span className="text-brand font-semibold">Pop: {formatIN(ct.population)} ({formatLakhs(ct.population)})</span>
+                      <span className="text-muted font-semibold">{formatIN(ct.areaKm2)} km²</span>
                     </div>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {ct.pincodes.map((pin) => (
-                      <div key={pin.code} className="p-2.5 rounded-xl bg-white/5 border border-sky-400/25 space-y-1">
+                      <div key={pin.code} className="p-2.5 rounded-md bg-white border border-line space-y-1">
                         <div className="flex items-center justify-between">
-                          <span className="font-mono font-black text-sky-300">PIN {pin.code}</span>
-                          <span className="text-[10.5px] text-amber-300 font-semibold">
+                          <span className="tabular-nums font-semibold text-ink">PIN {pin.code}</span>
+                          <span className="text-xs text-ink font-semibold">
                             ~{pin.villageCount || pin.villages.length} Villages
                           </span>
                         </div>
                         <div className="flex flex-wrap gap-1">
                           {pin.villages.map((v) => (
-                            <span key={v} className="px-1.5 py-0.5 rounded bg-white/10 text-slate-200 text-[10.5px]">
+                            <span key={v} className="px-1.5 py-0.5 rounded bg-ground text-ink text-xs">
                               {v}
                             </span>
                           ))}
@@ -2390,22 +2386,22 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
 
         {/* Always-mounted Certificate Canvas + Mobile/Desktop Sticky Action Bar */}
         <div className={viewTab === 'certificate' ? 'space-y-3' : 'hidden'}>
-          <div className="rounded-2xl overflow-hidden border border-white/20 bg-slate-100 shadow-2xl">
+          <div className="rounded-md overflow-hidden border border-line bg-ground">
             <canvas ref={canvasRef} className="w-full h-auto block" />
           </div>
-          <div className="sticky bottom-0 z-10 bg-slate-900/95 backdrop-blur py-2.5 px-2 -mx-2 border-t border-white/15 flex flex-wrap items-center justify-between gap-2">
+          <div className="sticky bottom-0 z-10 bg-white py-2.5 px-2 -mx-2 border-t border-line flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => setViewTab('details')}
-                className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold flex items-center gap-1 cursor-pointer"
+                className="px-3 py-2 rounded-md bg-white hover:bg-ground text-ink font-semibold flex items-center gap-1 cursor-pointer border border-control"
               >
                 <ArrowLeft className="w-4 h-4" /> Back to Details
               </button>
               <button
                 type="button"
                 onClick={onClose}
-                className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/15 text-slate-300 font-bold cursor-pointer"
+                className="px-3 py-2 rounded-md bg-white hover:bg-ground text-muted font-semibold cursor-pointer border border-control"
               >
                 Close
               </button>
@@ -2414,14 +2410,14 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
               <button
                 type="button"
                 onClick={downloadPng}
-                className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold flex items-center gap-1.5 cursor-pointer"
+                className="px-4 py-2 rounded-md bg-brand hover:bg-brand-dark text-white font-semibold flex items-center gap-1.5 cursor-pointer"
               >
                 <Download className="w-4 h-4" /> Save High-Res Certificate PNG
               </button>
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-bold flex items-center gap-1.5 cursor-pointer"
+                className="px-3 py-2 rounded-md bg-white hover:bg-ground text-ink font-semibold flex items-center gap-1.5 cursor-pointer border border-control"
               >
                 <Printer className="w-4 h-4" /> Print
               </button>
@@ -2480,6 +2476,7 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
 
   const [firmName, setFirmName] = useState('');
   const [ownerName, setOwnerName] = useState('');
+  const [phone, setPhone] = useState('');
   const [panNumber, setPanNumber] = useState('');
   const [gstNumber, setGstNumber] = useState('');
   const [city, setCity] = useState('');
@@ -2516,7 +2513,7 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
   const endDate = addDaysISO(today, validityDays);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+    <div className="fixed inset-0 z-50 bg-ink/50 flex items-center justify-center p-4 overflow-y-auto">
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -2526,7 +2523,7 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
             extraZoneIds: validExtraZoneIds.length > 0 ? validExtraZoneIds : undefined,
             firmName,
             ownerName,
-            phone: '',
+            phone,
             panNumber: panNumber.trim().toUpperCase(),
             city: city || selectedZone.zone.cities[0]?.name || activeDistrict?.name || '',
             gstNumber: gstNumber.trim().toUpperCase(),
@@ -2538,14 +2535,14 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
             extendExisting: false,
           });
         }}
-        className="w-full max-w-lg hud-glass rounded-2xl p-5 space-y-3.5 border border-white/15 text-xs my-auto"
+        className="w-full max-w-lg panel rounded-md p-5 space-y-3.5 border border-line text-xs my-auto"
       >
         <div className="flex items-center justify-between">
           <div>
-            <div className="text-emerald-400 font-bold uppercase text-[11px]">City-First Fast Entry</div>
-            <h3 className="text-base font-bold text-white">Appoint Distributor / Log Order</h3>
+            <div className="text-brand font-semibold text-xs">City-First Fast Entry</div>
+            <h3 className="text-base font-semibold text-ink">Appoint Distributor / Log Order</h3>
           </div>
-          <button type="button" onClick={onClose} className="p-2 rounded-xl hover:bg-white/10 text-slate-300 cursor-pointer">
+          <button type="button" onClick={onClose} className="p-2 rounded-md hover:bg-ground text-muted cursor-pointer">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -2556,10 +2553,10 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
             value={citySearch}
             onChange={(e) => setCitySearch(e.target.value)}
             placeholder="Quick find by City or Pincode (e.g. Malegaon, 423203, Hunsur)..."
-            className="w-full rounded-xl bg-slate-950 border border-emerald-500/40 px-3 py-2 text-white placeholder:text-slate-400"
+            className="w-full rounded-md bg-white border border-tint-line px-3 py-2 text-ink placeholder:text-muted"
           />
           {quickCityHits.length > 0 && (
-            <div className="absolute left-0 right-0 top-10 bg-slate-950 border border-white/20 rounded-xl shadow-2xl z-20 max-h-44 overflow-y-auto">
+            <div className="absolute left-0 right-0 top-10 bg-white border border-line rounded-md z-20 max-h-44 overflow-y-auto">
               {quickCityHits.map((h, i) => (
                 <button
                   type="button"
@@ -2571,15 +2568,15 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
                     setCity(h.cityName);
                     setCitySearch('');
                   }}
-                  className="w-full text-left px-3 py-2 hover:bg-white/10 border-b border-white/5 flex items-center justify-between gap-2 cursor-pointer"
+                  className="w-full text-left px-3 py-2 hover:bg-ground border-b border-line flex items-center justify-between gap-2 cursor-pointer"
                 >
                   <div>
-                    <div className="font-bold text-white">
+                    <div className="font-semibold text-ink">
                       {h.cityName} {h.pincode ? `(${h.pincode})` : ''}
                     </div>
-                    <div className="text-[10.5px] text-slate-400">{h.district.name}, {h.district.stateName}</div>
+                    <div className="text-xs text-muted">{h.district.name}, {h.district.stateName}</div>
                   </div>
-                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${h.zone ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`}>
+                  <span className={`text-xs font-semibold px-2 py-0.5 rounded-md ${h.zone ? 'bg-tint text-brand' : 'bg-soon-tint text-soon'}`}>
                     {h.zone ? h.zone.zone.id : 'No Zone Yet'}
                   </span>
                 </button>
@@ -2591,7 +2588,7 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
         {/* Step 1: Pick State -> District -> Zone */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div>
-            <label className="block text-slate-300 mb-1">State</label>
+            <label className="block text-muted mb-1">State</label>
             <select
               value={stateId}
               onChange={(e) => {
@@ -2600,7 +2597,7 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
                 const firstD = districts.find((d) => d.stateId === sid);
                 if (firstD) setDistrictId(firstD.id);
               }}
-              className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white"
+              className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink"
             >
               {states.map((s) => (
                 <option key={s.id} value={s.id}>{s.name}</option>
@@ -2608,11 +2605,11 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
             </select>
           </div>
           <div>
-            <label className="block text-slate-300 mb-1">District</label>
+            <label className="block text-muted mb-1">District</label>
             <select
               value={activeDistrict?.id || ''}
               onChange={(e) => setDistrictId(e.target.value)}
-              className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white"
+              className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink"
             >
               {stateDistricts.map((d) => (
                 <option key={d.id} value={d.id}>{d.name}</option>
@@ -2622,25 +2619,25 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
         </div>
 
         {distZones.length === 0 && activeDistrict ? (
-          <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-2">
-            <span className="text-amber-200">
+          <div className="p-3 rounded-md bg-soon-tint border border-soon-line flex items-center justify-between gap-2">
+            <span className="text-soon">
               <b>{activeDistrict.name}</b> has no zones yet. Create 5–7L zones in 1 click:
             </span>
             <button
               type="button"
               onClick={() => onAutoCreateDistrictZones(activeDistrict)}
-              className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-bold shrink-0 cursor-pointer"
+              className="px-3 py-1.5 rounded-md bg-brand text-white font-semibold shrink-0 cursor-pointer"
             >
               Create Zones
             </button>
           </div>
         ) : (
           <div>
-            <label className="block text-slate-300 mb-1">Select Zone</label>
+            <label className="block text-muted mb-1">Select Zone</label>
             <select
               value={selectedZone?.zone.id || ''}
               onChange={(e) => setZoneId(e.target.value)}
-              className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white"
+              className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink"
             >
               {distZones.map((z) => (
                 <option key={z.zone.id} value={z.zone.id}>
@@ -2649,8 +2646,8 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
               ))}
             </select>
             {otherDistZones.length > 0 && (
-              <div className="mt-2 p-2.5 rounded-xl bg-slate-950/80 border border-white/10 space-y-1.5">
-                <div className="text-[10.5px] font-bold text-sky-300">
+              <div className="mt-2 p-2.5 rounded-md bg-white border border-line space-y-1.5">
+                <div className="text-xs font-semibold text-ink">
                   + Also Assign Extra Zones in {activeDistrict?.name} (Multi-Zone Distributor):
                 </div>
                 <div className="flex flex-wrap gap-1.5">
@@ -2665,10 +2662,10 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
                             prev.includes(oz.zone.id) ? prev.filter((id) => id !== oz.zone.id) : [...prev, oz.zone.id]
                           )
                         }
-                        className={`px-2 py-1 rounded-lg border text-[10px] font-bold cursor-pointer transition ${
+                        className={`px-2 py-1 rounded-md border text-xs font-semibold cursor-pointer transition ${
                           checked
-                            ? 'bg-emerald-500 text-slate-950 border-emerald-400'
-                            : 'bg-white/5 text-slate-200 border-white/10 hover:bg-white/10'
+                            ? 'bg-brand text-white border-brand'
+                            : 'bg-white text-ink border-control hover:bg-ground'
                         }`}
                       >
                         {checked ? '✓ ' : '+ '}
@@ -2678,7 +2675,7 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
                   })}
                 </div>
                 {validExtraZoneIds.length > 0 && (
-                  <div className="text-[10px] text-emerald-300 font-semibold">
+                  <div className="text-xs text-brand font-semibold">
                     Selected {totalSelectedZones} Zones · {formatIN(packets)} pkts/zone ={' '}
                     <b>{formatIN(packets * totalSelectedZones)} Total Packets</b>
                   </div>
@@ -2691,49 +2688,62 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
         {/* Step 2: Distributor & Order */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div>
-            <label className="block text-slate-300 mb-1">Firm Name *</label>
-            <input value={firmName} onChange={(e) => setFirmName(e.target.value)} required placeholder="e.g. Al-Madina Traders" className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white" />
+            <label className="block text-muted mb-1">Firm Name *</label>
+            <input value={firmName} onChange={(e) => setFirmName(e.target.value)} required placeholder="e.g. Al-Madina Traders" className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink" />
           </div>
           <div>
-            <label className="block text-slate-300 mb-1">Owner Name *</label>
-            <input value={ownerName} onChange={(e) => setOwnerName(e.target.value)} required placeholder="Contact person" className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white" />
+            <label className="block text-muted mb-1">Owner Name *</label>
+            <input value={ownerName} onChange={(e) => setOwnerName(e.target.value)} required placeholder="Contact person" className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink" />
           </div>
           <div>
-            <label className="block text-slate-300 mb-1">PAN Card (Optional)</label>
+            <label className="block text-muted mb-1">Mobile Number (WhatsApp)</label>
+            <input
+              type="tel"
+              inputMode="tel"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              pattern="(\+?91[ \-]?|0)?[6-9][0-9]{4}[ \-]?[0-9]{5}"
+              title="Enter a 10-digit mobile number"
+              placeholder="e.g. 98765 43210"
+              className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink"
+            />
+          </div>
+          <div>
+            <label className="block text-muted mb-1">PAN Card (Optional)</label>
             <input
               value={panNumber}
               onChange={(e) => setPanNumber(e.target.value.toUpperCase())}
               maxLength={10}
               placeholder="e.g. ABCDE1234F"
-              className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white font-mono uppercase"
+              className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink tabular-nums uppercase placeholder:normal-case"
             />
           </div>
           <div>
-            <label className="block text-slate-300 mb-1">City / Taluka</label>
-            <input value={city} onChange={(e) => setCity(e.target.value)} placeholder="e.g. Malegaon" className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white" />
+            <label className="block text-muted mb-1">City / Taluka</label>
+            <input value={city} onChange={(e) => setCity(e.target.value)} placeholder="e.g. Malegaon" className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink" />
           </div>
           <div>
-            <label className="block text-slate-300 mb-1">GST Number (Optional)</label>
+            <label className="block text-muted mb-1">GST Number (Optional)</label>
             <input
               value={gstNumber}
               onChange={(e) => setGstNumber(e.target.value.toUpperCase())}
               placeholder="e.g. 27ABCDE1234F1Z5"
-              className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white font-mono uppercase"
+              className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink tabular-nums uppercase placeholder:normal-case"
             />
           </div>
           <div>
-            <label className="block text-slate-300 mb-1">Total Packets *</label>
-            <input type="number" min={100} value={packets} onChange={(e) => setPackets(Number(e.target.value))} required className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white font-bold" />
+            <label className="block text-muted mb-1">Total Packets *</label>
+            <input type="number" min={100} value={packets} onChange={(e) => setPackets(Number(e.target.value))} required className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink font-semibold" />
           </div>
           <div>
-            <label className="block text-slate-300 mb-1">Validity (Days) *</label>
-            <input type="number" min={7} value={validityDays} onChange={(e) => setValidityDays(Number(e.target.value))} required className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white font-bold" />
+            <label className="block text-muted mb-1">Validity (Days) *</label>
+            <input type="number" min={7} value={validityDays} onChange={(e) => setValidityDays(Number(e.target.value))} required className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink font-semibold" />
           </div>
         </div>
 
         <div>
-          <label className="block text-slate-300 mb-1">Managed By (Telecaller)</label>
-          <select value={managedBy} onChange={(e) => setManagedBy(e.target.value)} className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-white">
+          <label className="block text-muted mb-1">Managed By (Telecaller)</label>
+          <select value={managedBy} onChange={(e) => setManagedBy(e.target.value)} className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink">
             {telecallers.map((t) => (
               <option key={t.id} value={t.name}>{t.name}</option>
             ))}
@@ -2744,7 +2754,7 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
         <button
           type="submit"
           disabled={!selectedZone}
-          className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-extrabold text-sm cursor-pointer"
+          className="w-full py-2.5 rounded-md bg-brand hover:bg-brand-dark disabled:opacity-40 text-white font-semibold text-sm cursor-pointer"
         >
           Save Distributor & Activate {totalSelectedZones > 1 ? `${totalSelectedZones} Zones` : 'Zone'} ({today} → {endDate})
         </button>

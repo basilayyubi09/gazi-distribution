@@ -1,10 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import {
   ArrowLeft,
   ChevronRight,
   Compass,
   FileText,
-  Flame,
+  TrendingUp,
   Globe,
   Info,
   Layers,
@@ -12,7 +12,7 @@ import {
   LogOut,
   Plus,
   Search,
-  Sparkles,
+  Map as MapIcon,
   UserCheck,
 } from 'lucide-react';
 import { IndiaMap3D } from './components/IndiaMap3D';
@@ -28,14 +28,25 @@ import {
   ZoneTerritoryModal,
 } from './components/Modals';
 import {
+  discardPendingWrites,
+  flushPendingWrites,
+  getPendingWrites,
+  getUnsavedKeys,
+  saveToSheet,
+  subscribePendingWrites,
+} from './services/pendingWrites';
+import {
   getSavedSessionUser,
+  getSheetApiVersion,
   getSheetsApiUrl,
+  isSameSale,
   loadLocalDb,
+  mergeSyncedDb,
+  pickActiveOrder,
   pushToGoogleSheets,
   resetLocalToSeedDb,
   saveLocalDb,
   saveSessionUser,
-  syncDistrictZonesToSheets,
   syncFromGoogleSheets,
 } from './services/sheetsApi';
 import type { AppDbState } from './services/sheetsApi';
@@ -55,19 +66,33 @@ import type {
   ZoneStatus,
 } from './types';
 import {
+  applyDistrictOwners,
+  applySharedZones,
   autoSuggestZonesForDistrict,
+  autoSuggestZonesForGroup,
+  DEFAULT_ZONE_TARGET_POP,
+  districtPopLabel,
+  isJoinedDistrict,
+  homeDistrictId,
+  refreshZonePopulations,
   buildZoneFromCities,
   computeZoneMetrics,
+  findDroppedDistributors,
   detectDeviceLabel,
   formatIN,
   formatLakhs,
   getOrCreateDeviceId,
   getRecommendedZoneCount,
   isCityDuplicateOrCovered,
+  makeIdStamp,
+  normalizePhone,
   preserveDistributorsOnRegroup,
   rebalanceDistrictZonePolygons,
   recalcZoneTotals,
+  splitCityIntoZones,
+  thinRing,
   STATUS_COLORS,
+  todayISO,
 } from './utils/zoneLogic';
 
 interface CatalogData {
@@ -91,7 +116,7 @@ export function App() {
   const [deviceLabel] = useState(() => detectDeviceLabel());
 
   // Map & Navigation state
-  const [theme, setTheme] = useState<MapTheme>('satellite');
+  const [theme, setTheme] = useState<MapTheme>('plain');
   const [showPlaceLabels, setShowPlaceLabels] = useState(true);
   const [level, setLevel] = useState<MapLevel>('india');
   const [stateId, setStateId] = useState<string | null>(null);
@@ -129,6 +154,45 @@ export function App() {
     setTimeout(() => setToast(null), 3200);
   };
 
+  const pendingWrites = useSyncExternalStore(subscribePendingWrites, getPendingWrites);
+  const [retrying, setRetrying] = useState(false);
+
+  // Sends queued edits, then loads the Sheet. Edits the Sheet does not have yet stay as they are here.
+  const syncNow = async (url: string): Promise<{ ok: boolean; error?: string }> => {
+    await flushPendingWrites();
+    const startedAt = Date.now();
+    const res = await syncFromGoogleSheets(url);
+    if (!res.ok) return res;
+    // Ignore old unmigrated Google Sheet if it still holds old demo users (no 'Osama')
+    const sheetHasNewUsers = (res.users || []).some(
+      (u) => u.username.trim().toLowerCase() === 'osama' && u.role === 'super_admin'
+    );
+    if (!sheetHasNewUsers) return { ok: false, error: 'This Google Sheet has no Super Admin account.' };
+    setDb((prev) => {
+      const next = mergeSyncedDb(prev, res, getUnsavedKeys(startedAt));
+      saveLocalDb(next);
+      return next;
+    });
+    return { ok: true };
+  };
+
+  const handleRetryPending = async () => {
+    setRetrying(true);
+    await syncNow(getSheetsApiUrl());
+    setRetrying(false);
+    const left = getPendingWrites().length;
+    showToast(left === 0 ? 'All changes are saved in the Google Sheet.' : `${left} changes are still not saved.`);
+  };
+
+  const handleDiscardPending = async () => {
+    if (!window.confirm('Discard all unsaved changes and load the Google Sheet again? This cannot be undone.')) return;
+    setRetrying(true);
+    await discardPendingWrites();
+    const res = await syncNow(getSheetsApiUrl());
+    setRetrying(false);
+    showToast(res.ok ? 'Unsaved changes discarded.' : `Could not load the Google Sheet: ${res.error}`);
+  };
+
   // Load All-India Catalog JSON
   useEffect(() => {
     fetch('./data/india-catalog.json')
@@ -137,40 +201,30 @@ export function App() {
       .catch((err) => console.error('Failed to load india-catalog.json', err));
 
     const url = getSheetsApiUrl();
-    if (url) {
-      syncFromGoogleSheets(url).then((res) => {
-        if (res.ok) {
-          // Ignore old unmigrated Google Sheet if it still holds old demo users (no 'Osama')
-          const sheetHasNewUsers = (res.users || []).some(
-            (u) => u.username.trim().toLowerCase() === 'osama' && u.role === 'super_admin'
-          );
-          if (!sheetHasNewUsers) return;
+    if (url) void syncNow(url);
 
-          setDb((prev) => {
-            const next: AppDbState = {
-              users: res.users?.length ? res.users : prev.users,
-              devices: res.devices?.length ? res.devices : prev.devices,
-              assignments: res.assignments || prev.assignments,
-              zones: res.zones || prev.zones,
-              orders: res.orders || prev.orders,
-            };
-            saveLocalDb(next);
-            return next;
-          });
-        }
-      });
-    }
+    const retryWhenOnline = () => void flushPendingWrites();
+    window.addEventListener('online', retryWhenOnline);
+    return () => window.removeEventListener('online', retryWhenOnline);
   }, []);
 
   // Re-verify device approval continuously if devices list updates
   const isDeviceStillApproved = useMemo(() => {
     if (!currentUser) return false;
+    // A disabled account is signed out on every device, approved or not
+    if (db.users.some((u) => u.id === currentUser.id && !u.active)) return false;
     const match = db.devices.find((d) => d.deviceId === deviceId && d.userId === currentUser.id);
     return match?.status === 'approved';
-  }, [currentUser, db.devices, deviceId]);
+  }, [currentUser, db.devices, db.users, deviceId]);
 
-  const districts = catalog?.districts || [];
+  const districts = useMemo(() => applySharedZones(catalog?.districts || [], db.zones), [catalog, db.zones]);
   const states = catalog?.states || [];
+
+  // Zones saved with older population figures show the catalog's present ones
+  useEffect(() => {
+    if (!catalog || refreshZonePopulations(db.zones, catalog.districts) === db.zones) return;
+    updateDb((prev) => ({ ...prev, zones: refreshZonePopulations(prev.zones, catalog.districts) }));
+  }, [catalog, db.zones]);
 
   // Computed Zone Metrics across India
   const computedZones = useMemo(() => {
@@ -186,9 +240,9 @@ export function App() {
       orange: computedZones.filter((c) => c.status === 'orange').length,
       red: computedZones.filter((c) => c.status === 'red').length,
       available: computedZones.filter((c) => c.status === 'available').length,
-      plain: Math.max(0, districts.length - zonedDistrictIds.size),
+      plain: districts.filter((d) => d.cities.length > 0 && !zonedDistrictIds.has(d.id)).length,
     };
-  }, [computedZones, db.zones, districts.length]);
+  }, [computedZones, db.zones, districts]);
 
   const selectedState = useMemo(() => states.find((s) => s.id === stateId) || null, [states, stateId]);
   const selectedDistrict = useMemo(() => districts.find((d) => d.id === districtId) || null, [districts, districtId]);
@@ -315,7 +369,7 @@ export function App() {
         hits.push({
           type: 'district',
           title: `${d.name} District`,
-          subtitle: `${d.stateName} · Pop: ${formatLakhs(d.population)}`,
+          subtitle: `${d.stateName} · ${districtPopLabel(d)}`,
           stateId: d.stateId,
           districtId: d.id,
           center: d.center,
@@ -441,10 +495,46 @@ export function App() {
 
   const updateDb = (updater: (prev: AppDbState) => AppDbState) => {
     setDb((prev) => {
-      const next = updater(prev);
+      const updated = updater(prev);
+      const next = { ...updated, zones: applyDistrictOwners(updated.zones, updated.assignments) };
       saveLocalDb(next);
       return next;
     });
+  };
+
+  /** Saves one edit to the Google Sheet and tells the user what really happened. */
+  const save = async (action: string, payload: unknown, keys: string[], savedMessage: string): Promise<boolean> => {
+    const res = await saveToSheet({
+      action,
+      payload,
+      keys,
+      actorRole: currentUser?.role || '',
+      actorDeviceId: deviceId,
+    });
+    showToast(res.ok ? savedMessage : `Not saved in the Google Sheet: ${res.error}`);
+    return res.ok;
+  };
+
+  const districtKey = (zone: ZoneRecord | undefined) => (zone ? [`d:${zone.districtId}`] : []);
+
+  /** The Sheet row for a zone's distributor, linked to its current order. */
+  const distributorRow = (zone: ZoneRecord) =>
+    zone.distributor ? { ...zone.distributor, activeOrderId: zone.activeOrder?.id || '' } : undefined;
+
+  /** The first Sheet script has no columns for these, and drops them without an error. */
+  const oldScriptNote = (order: OrderRecord) =>
+    getSheetApiVersion() < 2 && (order.panNumber || order.dispatchRef || (order.status || 'confirmed') !== 'confirmed' || order.orderType === 'renewal')
+      ? ' PAN, order type, status and dispatch ref need the updated Sheet script.'
+      : '';
+
+  /** False (with a message) if the new zones would lose a distributor. */
+  const keepsAllDistributors = (oldZones: ZoneRecord[], nextZones: ZoneRecord[]): boolean => {
+    const dropped = findDroppedDistributors(oldZones, nextZones);
+    if (dropped.length === 0) return true;
+    showToast(
+      `Stopped: ${dropped.map((z) => z.distributor!.firmName).join(', ')} would lose their zone. Remove the distributor first, or choose more zones.`
+    );
+    return false;
   };
 
   // Helper: fetch District GeoJSON outer ring
@@ -474,23 +564,75 @@ export function App() {
   };
 
   // Business Actions
-  const handlePublishDistrictZones = async (district: DistrictRecord, nextZones: ZoneRecord[]) => {
-    if (!currentUser || currentUser.role === 'telecaller') return;
+  const handlePublishDistrictZones = async (
+    district: DistrictRecord,
+    nextZones: ZoneRecord[],
+    savedMessage = `Saved ${nextZones.length} zones in ${district.name}.`
+  ): Promise<boolean> => {
+    if (!currentUser || currentUser.role === 'telecaller') return false;
+    if (nextZones.length > 0 && district.cities.length === 0 && district.sharedWith) {
+      showToast(`${district.name} is already covered by the zones of ${district.sharedWith.join(', ')}. Change it there.`);
+      return false;
+    }
+    const oldZones = db.zones.filter((z) => z.districtId === district.id);
+    if (!keepsAllDistributors(oldZones, nextZones)) return false;
+    const nextIds = new Set(nextZones.map((z) => z.id));
+    const ownedZones = applyDistrictOwners(nextZones, db.assignments).map((z) => (z.polygon ? { ...z, polygon: thinRing(z.polygon) } : z));
     updateDb((prev) => ({
       ...prev,
-      zones: [...prev.zones.filter((z) => z.districtId !== district.id), ...nextZones],
+      zones: [...prev.zones.filter((z) => z.districtId !== district.id), ...ownedZones],
     }));
-    const res = await syncDistrictZonesToSheets(currentUser.role, deviceId, district.id, nextZones);
-    if (!res.ok) {
-      showToast(`Saved locally. Sheets sync warning: ${res.error}`);
-    } else {
-      showToast(`Saved & synced ${nextZones.length} Zones in ${district.name}!`);
+    await save(
+      'replaceDistrictZones',
+      {
+        districtId: district.id,
+        zones: ownedZones,
+        removedZoneIds: oldZones.map((z) => z.id).filter((id) => !nextIds.has(id)),
+      },
+      [`d:${district.id}`],
+      savedMessage
+    );
+    return true;
+  };
+
+  /** Divides a district with few people together with its neighbours. False: nothing to do, divide it alone. */
+  const divideDistrictGroup = async (district: DistrictRecord): Promise<boolean> => {
+    const group = (catalog?.districts || []).filter((d) => district.zoneGroup?.includes(d.id));
+    const isShared = (d: DistrictRecord) => Boolean(d.sharedWith) || d.cities.some((c) => homeDistrictId(c.id) !== d.id);
+    // Once the neighbours share zones, the normal regroup works on the combined area
+    if (group.length < 2 || (isShared(district) && district.cities.length > 0)) return false;
+    if (isShared(district)) {
+      showToast(`${district.name} is already covered by the zones of ${district.sharedWith?.join(', ')}.`);
+      return true;
     }
+    const oldZones = db.zones.filter((z) => district.zoneGroup?.includes(z.districtId));
+    const others = group.filter((d) => d.id !== district.id && oldZones.some((z) => z.districtId === d.id));
+    const names = group.map((d) => d.name).join(', ');
+    if (oldZones.some((z) => z.distributor)) {
+      showToast(`${names} must be divided together, but a zone there has a distributor. Divided ${district.name} alone.`);
+      return false;
+    }
+    if (
+      others.length > 0 &&
+      !window.confirm(`${district.name} is divided together with its neighbours (${names}). Their present zones will be replaced. Continue?`)
+    ) {
+      return true;
+    }
+    const owner = (id: string) => db.assignments.find((a) => a.districtId === id)?.telecallerName || 'Unassigned';
+    const next = autoSuggestZonesForGroup(group, owner);
+    for (const d of group) {
+      const own = next.filter((z) => z.districtId === d.id);
+      if (own.length === 0 && !oldZones.some((z) => z.districtId === d.id)) continue;
+      await handlePublishDistrictZones(d, own, `Saved ${next.length} zones for ${names}.`);
+    }
+    return true;
   };
 
   const handleAutoSuggestZones = async (district: DistrictRecord, targetPop: number, overrideCount?: number) => {
     if (!currentUser || currentUser.role === 'telecaller') return;
     const owner = db.assignments.find((a) => a.districtId === district.id)?.telecallerName || 'Unassigned';
+    const isDefault = targetPop === DEFAULT_ZONE_TARGET_POP && (!overrideCount || overrideCount === getRecommendedZoneCount(district));
+    if (isDefault && district.zoneGroup && (await divideDistrictGroup(district))) return;
     const districtRing = await fetchDistrictRing(district);
     const prevDistZones = db.zones.filter((z) => z.districtId === district.id);
 
@@ -523,6 +665,44 @@ export function App() {
     await handlePublishDistrictZones(district, rebalanced);
   };
 
+  const handleSplitCityIntoZones = async (district: DistrictRecord, city: CityGeo, parts: number) => {
+    if (!currentUser || currentUser.role === 'telecaller') return;
+    const existing = db.zones.filter((z) => z.districtId === district.id);
+    const protectedZone = existing.find(
+      (z) => z.distributor && z.cities.some((c) => c.id === city.id || c.name.toLowerCase() === city.name.toLowerCase())
+    );
+    if (protectedZone) {
+      showToast(`Remove active distributor (${protectedZone.distributor?.firmName}) before splitting ${city.name}.`);
+      return;
+    }
+
+    const owner = db.assignments.find((a) => a.districtId === district.id)?.telecallerName || 'Unassigned';
+    const districtRing = await fetchDistrictRing(district);
+
+    const cleanedExisting = existing
+      .map((z, idx) => {
+        const remaining = z.cities.filter((c) => c.id !== city.id);
+        if (remaining.length === z.cities.length) return z;
+        if (remaining.length === 0) return null;
+        return recalcZoneTotals({ ...z, cities: remaining }, idx);
+      })
+      .filter((z): z is ZoneRecord => Boolean(z));
+
+    const newSubZones = splitCityIntoZones(district, city, parts, cleanedExisting, owner, districtRing);
+    const rebalanced = rebalanceDistrictZonePolygons([...cleanedExisting, ...newSubZones], district, districtRing);
+
+    const published = await handlePublishDistrictZones(
+      district,
+      rebalanced,
+      `Split ${city.name} into ${newSubZones.length} zones! Tap any zone to appoint a distributor.`
+    );
+    if (!published) return;
+    setCityId(null);
+    setZoneId(null);
+    setPincodeCode(null);
+    setLevel('district');
+  };
+
   const handleSaveCitiesAsZone = async () => {
     if (!selectedDistrict || selectedBuilderCityIds.length === 0) return;
     const existing = db.zones.filter((z) => z.districtId === selectedDistrict.id);
@@ -546,13 +726,7 @@ export function App() {
         return recalcZoneTotals({ ...z, cities: [...z.cities, city] }, idx);
       });
     const rebalanced = rebalanceDistrictZonePolygons(distZones, selectedDistrict, districtRing);
-    updateDb((prev) => ({
-      ...prev,
-      zones: [...prev.zones.filter((z) => z.districtId !== selectedDistrict.id), ...rebalanced],
-    }));
-    const updated = rebalanced.find((z) => z.id === targetZoneId);
-    if (updated) await pushToGoogleSheets('saveZone', currentUser.role, deviceId, updated);
-    showToast(`Added ${city.name} to ${targetZoneId}!`);
+    await handlePublishDistrictZones(selectedDistrict, rebalanced, `Added ${city.name} to ${targetZoneId}!`);
   };
 
   const handleRemoveCityFromZone = async (targetZoneId: string, remCityId: string) => {
@@ -566,13 +740,7 @@ export function App() {
         return left.length > 0 ? recalcZoneTotals({ ...z, cities: left }, idx) : z;
       });
     const rebalanced = rebalanceDistrictZonePolygons(distZones, selectedDistrict, districtRing);
-    updateDb((prev) => ({
-      ...prev,
-      zones: [...prev.zones.filter((z) => z.districtId !== selectedDistrict.id), ...rebalanced],
-    }));
-    const updated = rebalanced.find((z) => z.id === targetZoneId);
-    if (updated) await pushToGoogleSheets('saveZone', currentUser.role, deviceId, updated);
-    showToast(`Updated ${targetZoneId}!`);
+    await handlePublishDistrictZones(selectedDistrict, rebalanced, `Updated ${targetZoneId}!`);
   };
 
   const handleMoveCityBetweenZones = async (city: CityGeo, fromZoneId: string, toZoneId: string) => {
@@ -599,15 +767,8 @@ export function App() {
         return z;
       });
     const rebalanced = rebalanceDistrictZonePolygons(distZones, selectedDistrict, districtRing);
-    updateDb((prev) => ({
-      ...prev,
-      zones: [...prev.zones.filter((z) => z.districtId !== selectedDistrict.id), ...rebalanced],
-    }));
-    const updatedSource = rebalanced.find((z) => z.id === fromZoneId);
     const updatedDest = rebalanced.find((z) => z.id === toZoneId);
-    if (updatedSource) await pushToGoogleSheets('saveZone', currentUser.role, deviceId, updatedSource);
-    if (updatedDest) await pushToGoogleSheets('saveZone', currentUser.role, deviceId, updatedDest);
-    showToast(`Moved ${city.name} → ${updatedDest?.name || toZoneId}!`);
+    await handlePublishDistrictZones(selectedDistrict, rebalanced, `Moved ${city.name} → ${updatedDest?.name || toZoneId}!`);
   };
 
   const handleDeleteZone = async (targetZoneId: string) => {
@@ -631,19 +792,14 @@ export function App() {
     if (!currentUser || currentUser.role === 'telecaller') return;
     const clean = nextName.trim();
     if (!clean) return;
-    let updatedZone: ZoneRecord | null = null;
+    const existing = db.zones.find((z) => z.id === targetZoneId);
+    if (!existing) return;
+    const updatedZone: ZoneRecord = { ...existing, name: clean };
     updateDb((prev) => ({
       ...prev,
-      zones: prev.zones.map((z) => {
-        if (z.id !== targetZoneId) return z;
-        updatedZone = { ...z, name: clean };
-        return updatedZone;
-      }),
+      zones: prev.zones.map((z) => (z.id === targetZoneId ? { ...z, name: clean } : z)),
     }));
-    if (updatedZone) {
-      await pushToGoogleSheets('saveZone', currentUser.role, deviceId, updatedZone);
-      showToast(`Zone renamed to "${clean}"!`);
-    }
+    await save('saveZone', updatedZone, districtKey(existing), `Zone renamed to "${clean}"!`);
   };
 
   const handleUpdateZoneConfig = async (
@@ -665,8 +821,7 @@ export function App() {
       ...prev,
       zones: prev.zones.map((z) => (z.id === targetZoneId ? updatedZone : z)),
     }));
-    await pushToGoogleSheets('saveZone', currentUser.role, deviceId, updatedZone);
-    showToast(`Updated rules for ${targetZoneId}!`);
+    await save('saveZone', updatedZone, districtKey(existing), `Updated rules for ${targetZoneId}!`);
   };
 
   const handleDeleteZoneById = async (targetZoneId: string) => {
@@ -681,19 +836,35 @@ export function App() {
     const districtRing = dist ? await fetchDistrictRing(dist) : undefined;
     const remaining = db.zones.filter((z) => z.districtId === targetZone.districtId && z.id !== targetZoneId);
     const rebalanced = dist ? rebalanceDistrictZonePolygons(remaining, dist, districtRing) : remaining;
-    updateDb((prev) => ({
-      ...prev,
-      zones: [...prev.zones.filter((z) => z.districtId !== targetZone.districtId), ...rebalanced],
-    }));
-    await pushToGoogleSheets('deleteZone', currentUser.role, deviceId, { zoneId: targetZoneId });
-    if (dist && rebalanced.length > 0) {
-      await syncDistrictZonesToSheets(currentUser.role, deviceId, dist.id, rebalanced);
+    if (!dist) {
+      showToast('The map data is still loading. Try again in a moment.');
+      return;
     }
+    await handlePublishDistrictZones(dist, rebalanced, `Deleted vacant zone ${targetZoneId}.`);
     if (zoneId === targetZoneId) {
       setZoneId(null);
       setLevel('district');
     }
-    showToast(`Deleted vacant zone ${targetZoneId}.`);
+  };
+
+  /** The first Sheet script does not copy the assignment to the zones, so send the zones too. */
+  const saveZoneOwnersOnOldScript = async (districtIds: string[], ownerName: string) => {
+    if (getSheetApiVersion() >= 2) return true;
+    let allSaved = true;
+    for (const dId of districtIds) {
+      const zones = db.zones.filter((z) => z.districtId === dId);
+      // Zones without a stored owner already follow the assignment
+      if (zones.every((z) => z.managedBy === ownerName || z.managedBy === 'Unassigned')) continue;
+      const res = await saveToSheet({
+        action: 'replaceDistrictZones',
+        payload: { districtId: dId, zones: zones.map((z) => ({ ...z, managedBy: ownerName })) },
+        keys: [`d:${dId}`],
+        actorRole: currentUser?.role || '',
+        actorDeviceId: deviceId,
+      });
+      allSaved = allSaved && res.ok;
+    }
+    return allSaved;
   };
 
   const handleUnassignDistrict = async (dId: string) => {
@@ -703,18 +874,31 @@ export function App() {
       assignments: prev.assignments.filter((a) => a.districtId !== dId),
       zones: prev.zones.map((z) => (z.districtId === dId ? { ...z, managedBy: 'Unassigned' } : z)),
     }));
-    await pushToGoogleSheets('unassignDistrict', currentUser.role, deviceId, { districtId: dId });
-    showToast(`Unassigned telecaller from district.`);
+    const saved = await save('unassignDistrict', { districtId: dId }, [`d:${dId}`], `Unassigned telecaller from district.`);
+    if (saved && !(await saveZoneOwnersOnOldScript([dId], 'Unassigned'))) {
+      showToast('The district is unassigned, but its zones are not saved in the Google Sheet yet.');
+    }
   };
 
   const handleUpdateUser = async (u: UserAccount) => {
     if (!currentUser || currentUser.role !== 'super_admin') return;
+    const password = u.password?.trim() || undefined;
+    // The first Sheet script would erase the password when none is sent
+    if (!password && getSheetApiVersion() < 2) {
+      showToast(`Not saved. Type a password for ${u.name} too: the current Sheet script would erase it otherwise.`);
+      return;
+    }
     updateDb((prev) => ({
       ...prev,
-      users: prev.users.map((old) => (old.id === u.id ? u : old)),
+      users: prev.users.map((old) => (old.id === u.id ? { ...u, password: password || old.password } : old)),
     }));
-    await pushToGoogleSheets('saveUser', currentUser.role, deviceId, u);
-    showToast(`Updated account ${u.name}.`);
+    await save('saveUser', { ...u, password }, [`u:${u.id}`], `Updated account ${u.name}.`);
+  };
+
+  /** A district without an assignment keeps its owner on the zone itself, so that has to be saved too. */
+  const saveZoneOwnerIfFree = async (zone: ZoneRecord, ownerName: string, savedMessage: string) => {
+    if (zone.managedBy === ownerName || db.assignments.some((a) => a.districtId === zone.districtId)) return true;
+    return save('saveZone', { ...zone, managedBy: ownerName }, districtKey(zone), savedMessage);
   };
 
   const handleSaveDistributor = async (form: {
@@ -736,9 +920,10 @@ export function App() {
   }) => {
     if (!currentUser || currentUser.role === 'telecaller') return;
     const existingZone = db.zones.find((z) => z.id === form.zoneId);
-    const baseDistId = existingZone?.distributor?.id || `DST-${Date.now().toString().slice(-5)}`;
-    const cleanPhone = form.phone?.trim() || existingZone?.distributor?.phone || '';
-    const cleanPan = form.panNumber?.trim().toUpperCase() || existingZone?.distributor?.panNumber || undefined;
+    const stamp = makeIdStamp();
+    const baseDistId = existingZone?.distributor?.id || `DST-${stamp}`;
+    const cleanPhone = normalizePhone(form.phone ?? existingZone?.distributor?.phone ?? '');
+    const cleanPan = (form.panNumber ?? existingZone?.distributor?.panNumber ?? '').trim().toUpperCase() || undefined;
     const distObj = {
       id: baseDistId,
       firmName: form.firmName,
@@ -750,43 +935,40 @@ export function App() {
     };
 
     if (form.profileOnly && existingZone?.distributor) {
+      const activeOrder: OrderRecord | null = existingZone.activeOrder
+        ? {
+            ...existingZone.activeOrder,
+            distributorName: form.firmName,
+            ownerName: form.ownerName,
+            panNumber: cleanPan,
+            gstNumber: form.gstNumber || undefined,
+            managedBy: form.managedBy,
+          }
+        : null;
+      const updatedZone: ZoneRecord = { ...existingZone, managedBy: form.managedBy, distributor: distObj, activeOrder };
       updateDb((prev) => ({
         ...prev,
-        zones: prev.zones.map((z) =>
-          z.id === form.zoneId
-            ? {
-                ...z,
-                managedBy: form.managedBy,
-                distributor: distObj,
-                activeOrder: z.activeOrder
-                  ? { ...z.activeOrder, distributorName: form.firmName, panNumber: cleanPan, managedBy: form.managedBy }
-                  : null,
-              }
-            : z
-        ),
-        orders: (prev.orders || []).map((o) =>
-          o.zoneId === form.zoneId && o.id === existingZone.activeOrder?.id
-            ? { ...o, distributorName: form.firmName, panNumber: cleanPan, managedBy: form.managedBy }
-            : o
-        ),
+        zones: prev.zones.map((z) => (z.id === form.zoneId ? updatedZone : z)),
+        orders: (prev.orders || []).map((o) => (o.id === activeOrder?.id ? { ...o, ...activeOrder } : o)),
       }));
       setDistModalState(null);
-      await pushToGoogleSheets('updateDistributorProfile', currentUser.role, deviceId, {
-        zoneId: form.zoneId,
-        distributor: distObj,
-        managedBy: form.managedBy,
-      });
-      showToast(`Updated ${form.firmName} profile (order dates preserved).`);
+      const savedMessage = `Updated ${form.firmName} profile (order dates preserved).`;
+      const saved = await save(
+        'saveDistributorAndOrder',
+        { zoneId: form.zoneId, distributor: distributorRow(updatedZone), order: activeOrder || undefined },
+        districtKey(existingZone),
+        savedMessage
+      );
+      if (saved) await saveZoneOwnerIfFree(existingZone, form.managedBy, savedMessage);
       return;
     }
 
     const targetZoneIds = Array.from(new Set([form.zoneId, ...(form.extraZoneIds || [])]));
-    const stamp = Date.now().toString().slice(-5);
     const updatedMap = new Map<string, ZoneRecord>();
     const newOrdersList: OrderRecord[] = [];
     const payloads: Array<{
       zoneId: string;
-      distributor: NonNullable<ZoneRecord['distributor']>;
+      distributor: ReturnType<typeof distributorRow>;
       order: NonNullable<ZoneRecord['activeOrder']>;
       historyEntry: ZoneRecord['history'][number];
     }> = [];
@@ -844,7 +1026,7 @@ export function App() {
       newOrdersList.push(orderObj);
       payloads.push({
         zoneId: zId,
-        distributor: zoneDistributor,
+        distributor: distributorRow(nextZone),
         order: orderObj,
         historyEntry: histEntry,
       });
@@ -857,17 +1039,27 @@ export function App() {
     }));
 
     setDistModalState(null);
+    const savedMessage =
+      (targetZoneIds.length > 1
+        ? `${form.firmName} activated across ${targetZoneIds.length} Zones (GREEN)!`
+        : `${form.firmName} activated on ${form.zoneId} (GREEN)!`) + oldScriptNote(newOrdersList[0]);
+    let firstError = '';
     for (const p of payloads) {
-      await pushToGoogleSheets('saveDistributorAndOrder', currentUser.role, deviceId, p);
+      const zRec = db.zones.find((z) => z.id === p.zoneId)!;
+      const res = await saveToSheet({
+        action: 'saveDistributorAndOrder',
+        payload: p,
+        keys: districtKey(zRec),
+        actorRole: currentUser.role,
+        actorDeviceId: deviceId,
+      });
+      if (!res.ok) firstError = firstError || res.error || 'Unknown error';
+      else await saveZoneOwnerIfFree(zRec, form.managedBy, savedMessage);
     }
 
     const wasNewAppoint = distModalState?.mode === 'appoint' || !existingZone?.distributor;
     const primarySaved = updatedMap.get(form.zoneId);
-    showToast(
-      targetZoneIds.length > 1
-        ? `${form.firmName} activated across ${targetZoneIds.length} Zones (GREEN)!`
-        : `${form.firmName} activated on ${form.zoneId} (GREEN)!`
-    );
+    showToast(firstError ? `Not saved in the Google Sheet: ${firstError}` : savedMessage);
     if (wasNewAppoint && primarySaved) {
       const savedList = Array.from(updatedMap.values()).map((zRec) => {
         const dPop = districts.find((d) => d.id === zRec.districtId)?.population || zRec.population;
@@ -880,38 +1072,49 @@ export function App() {
 
   const handleSaveOrder = async (order: OrderRecord, alsoUpdateZoneActive = true) => {
     if (!currentUser || currentUser.role === 'telecaller') return;
+    const zone = db.zones.find((z) => z.id === order.zoneId);
+    const cancelled = order.status === 'cancelled';
+    let nextZone: ZoneRecord | null = null;
+    // A cancelled order must not appoint anyone on a vacant zone
+    if (zone && alsoUpdateZoneActive && (zone.distributor || !cancelled)) {
+      const nextDist = zone.distributor || {
+        id: `DST-${makeIdStamp()}`,
+        firmName: order.distributorName,
+        ownerName: order.ownerName || order.distributorName,
+        panNumber: order.panNumber,
+        city: zone.cities[0]?.name || zone.districtName,
+        gstNumber: order.gstNumber,
+      };
+      nextZone = {
+        ...zone,
+        managedBy: order.managedBy || zone.managedBy,
+        distributor: { ...nextDist, firmName: order.distributorName, panNumber: order.panNumber || nextDist.panNumber },
+        activeOrder: cancelled && zone.activeOrder?.id !== order.id ? zone.activeOrder : order,
+      };
+    }
+
     updateDb((prev) => {
       const exists = (prev.orders || []).some((o) => o.id === order.id);
-      const nextOrders = exists
-        ? prev.orders.map((o) => (o.id === order.id ? order : o))
-        : [order, ...(prev.orders || [])];
-      const nextZones = alsoUpdateZoneActive
-        ? prev.zones.map((z) => {
-            if (z.id !== order.zoneId) return z;
-            const nextDist = z.distributor || {
-              id: `DST-${Date.now().toString().slice(-5)}`,
-              firmName: order.distributorName,
-              ownerName: order.ownerName || order.distributorName,
-              panNumber: order.panNumber,
-              city: z.cities[0]?.name || z.districtName,
-              gstNumber: order.gstNumber,
-            };
-            return {
-              ...z,
-              managedBy: order.managedBy || z.managedBy,
-              distributor: { ...nextDist, firmName: order.distributorName, panNumber: order.panNumber || nextDist.panNumber },
-              activeOrder: order.status === 'cancelled' ? z.activeOrder : order,
-            };
-          })
-        : prev.zones;
-      return { ...prev, orders: nextOrders, zones: nextZones };
+      return {
+        ...prev,
+        orders: exists ? prev.orders.map((o) => (o.id === order.id ? order : o)) : [order, ...(prev.orders || [])],
+        zones: nextZone ? prev.zones.map((z) => (z.id === order.zoneId ? nextZone! : z)) : prev.zones,
+      };
     });
-    await pushToGoogleSheets('saveOrder', currentUser.role, deviceId, order);
-    showToast(`Order ${order.id} saved (${formatIN(order.packets)} pkts)!`);
+    const savedMessage = `Order ${order.id} saved (${formatIN(order.packets)} pkts)!${oldScriptNote(order)}`;
+    const saved = await save(
+      'saveDistributorAndOrder',
+      { zoneId: order.zoneId, distributor: nextZone ? distributorRow(nextZone) : undefined, order },
+      districtKey(zone),
+      savedMessage
+    );
+    if (saved && zone && nextZone) await saveZoneOwnerIfFree(zone, nextZone.managedBy, savedMessage);
   };
 
   const handleUpdateOrderStatus = async (orderId: string, status: OrderDispatchStatus) => {
     if (!currentUser || currentUser.role === 'telecaller') return;
+    const order = db.orders.find((o) => o.id === orderId);
+    if (!order) return;
     updateDb((prev) => ({
       ...prev,
       orders: (prev.orders || []).map((o) => (o.id === orderId ? { ...o, status } : o)),
@@ -919,18 +1122,43 @@ export function App() {
         z.activeOrder?.id === orderId ? { ...z, activeOrder: { ...z.activeOrder, status } } : z
       ),
     }));
-    await pushToGoogleSheets('updateOrderStatus', currentUser.role, deviceId, { orderId, status });
-    showToast(`Order ${orderId} marked ${status.toUpperCase()}.`);
+    await save(
+      'updateOrderStatus',
+      { orderId, status, order: { ...order, status } },
+      districtKey(db.zones.find((z) => z.id === order.zoneId)),
+      `Order ${orderId} marked ${status.toUpperCase()}.`
+    );
   };
 
   const handleDeleteOrder = async (orderId: string) => {
     if (!currentUser || currentUser.role === 'telecaller') return;
-    updateDb((prev) => ({
-      ...prev,
-      orders: (prev.orders || []).filter((o) => o.id !== orderId),
-    }));
-    await pushToGoogleSheets('deleteOrder', currentUser.role, deviceId, { orderId });
-    showToast(`Deleted order ${orderId}.`);
+    const order = db.orders.find((o) => o.id === orderId);
+    if (!order) return;
+    updateDb((prev) => {
+      const orders = (prev.orders || []).filter((o) => o.id !== orderId);
+      return {
+        ...prev,
+        orders,
+        zones: prev.zones.map((z) => {
+          if (z.id !== order.zoneId) return z;
+          return {
+            ...z,
+            // Its history row would bring the order back on the next sync
+            history: z.history.filter((h) => h.id !== orderId && !isSameSale(order, h)),
+            activeOrder:
+              z.activeOrder?.id === orderId
+                ? pickActiveOrder(orders.filter((o) => o.zoneId === z.id).reverse(), z.distributor)
+                : z.activeOrder,
+          };
+        }),
+      };
+    });
+    await save(
+      'deleteOrder',
+      { orderId, zoneId: order.zoneId },
+      districtKey(db.zones.find((z) => z.id === order.zoneId)),
+      `Deleted order ${orderId}.`
+    );
   };
 
   const handleRemoveDistributor = async (zId: string) => {
@@ -939,10 +1167,11 @@ export function App() {
     if (!target || !target.distributor) return;
 
     const histEntry = {
-      id: `HIS-${Date.now().toString().slice(-5)}`,
+      id: `HIS-${makeIdStamp()}`,
       zoneId: zId,
       distributorName: target.distributor.firmName,
       phone: target.distributor.phone,
+      panNumber: target.distributor.panNumber,
       startDate: target.activeOrder?.startDate || '',
       endDate: target.activeOrder?.endDate || '',
       totalPackets: target.activeOrder?.packets || 0,
@@ -957,13 +1186,25 @@ export function App() {
       ),
     }));
 
-    await pushToGoogleSheets('removeDistributor', currentUser.role, deviceId, { zoneId: zId, historyEntry: histEntry });
-    showToast(`${zId} is now Available (Vacant).`);
+    await save(
+      'removeDistributor',
+      { zoneId: zId, historyEntry: histEntry },
+      districtKey(target),
+      `${zId} is now Available (Vacant).`
+    );
   };
 
-  const handleAssignDistricts = async (telecallerId: string, telecallerName: string, districtIds: string[]) => {
+  const handleAssignDistricts = async (telecallerId: string, telecallerName: string, pickedIds: string[]) => {
     if (!currentUser || currentUser.role === 'telecaller') return;
-    const now = new Date().toISOString().slice(0, 10);
+    // A district without own zones follows the telecaller of the neighbour that holds its Talukas
+    const joined = districts.filter((d) => pickedIds.includes(d.id) && d.cities.length === 0 && d.sharedWith);
+    const districtIds = pickedIds.filter((id) => !joined.some((d) => d.id === id));
+    const joinedNote = joined.map((d) => ` ${d.name} is in the zones of ${d.sharedWith!.join(', ')}: assign that district instead.`).join('');
+    if (districtIds.length === 0) {
+      if (joinedNote) showToast(`Not assigned.${joinedNote}`);
+      return;
+    }
+    const now = todayISO();
     const newAssignments = districtIds.map((dId) => {
       const d = districts.find((x) => x.id === dId);
       return {
@@ -987,8 +1228,15 @@ export function App() {
       };
     });
 
-    await pushToGoogleSheets('assignDistricts', currentUser.role, deviceId, { assignments: newAssignments });
-    showToast(`Assigned ${districtIds.length} districts to ${telecallerName}.`);
+    const saved = await save(
+      'assignDistricts',
+      { assignments: newAssignments },
+      districtIds.map((dId) => `d:${dId}`),
+      `Assigned ${districtIds.length} districts to ${telecallerName}.${joinedNote}`
+    );
+    if (saved && !(await saveZoneOwnersOnOldScript(districtIds, telecallerName))) {
+      showToast('The assignment is saved, but its zones are not saved in the Google Sheet yet.');
+    }
   };
 
   // Show Login Gate if not signed in or device revoked/pending
@@ -1015,8 +1263,8 @@ export function App() {
                   role: u.role,
                   deviceLabel,
                   status: 'approved',
-                  requestedAt: new Date().toISOString().slice(0, 10),
-                  approvedAt: new Date().toISOString().slice(0, 10),
+                  requestedAt: todayISO(),
+                  approvedAt: todayISO(),
                 },
               ],
             };
@@ -1038,7 +1286,7 @@ export function App() {
                   role: u.role,
                   deviceLabel,
                   status: 'pending',
-                  requestedAt: new Date().toISOString().slice(0, 10),
+                  requestedAt: todayISO(),
                 },
               ],
             };
@@ -1057,7 +1305,13 @@ export function App() {
             }),
           }));
           if (updatedUser) {
-            await pushToGoogleSheets('saveUser', 'super_admin', deviceId, updatedUser);
+            await saveToSheet({
+              action: 'saveUser',
+              payload: updatedUser,
+              keys: [`u:${userId}`],
+              actorRole: 'super_admin',
+              actorDeviceId: deviceId,
+            });
           }
         }}
       />
@@ -1065,7 +1319,7 @@ export function App() {
   }
 
   return (
-    <div className="relative w-screen h-[100dvh] overflow-hidden bg-slate-950 select-none">
+    <div className="relative w-screen h-[100dvh] overflow-hidden bg-white select-none">
       {/* MAIN WORKSPACE: EITHER 3D MAP OR EASY FULL-SCREEN DASHBOARD & DATA ENTRY */}
       {viewMode === 'map' ? (
         <IndiaMap3D
@@ -1138,19 +1392,11 @@ export function App() {
               ...prev,
               devices: prev.devices.map((d) =>
                 d.deviceId === devId && (!uId || d.userId === uId)
-                  ? { ...d, status: 'approved', approvedAt: new Date().toISOString().slice(0, 10) }
+                  ? { ...d, status: 'approved', approvedAt: todayISO() }
                   : d
               ),
             }));
-            const res = await pushToGoogleSheets('approveDevice', currentUser.role, deviceId, {
-              deviceId: devId,
-              userId: uId,
-            });
-            if (!res.ok) {
-              showToast(`Approved locally. Google Sheet warning: ${res.error}`);
-            } else {
-              showToast(`Device ${devId} approved!`);
-            }
+            await save('approveDevice', { deviceId: devId, userId: uId }, [`v:${devId}`], `Device ${devId} approved!`);
           }}
           onRevokeDevice={async (devId, uId) => {
             updateDb((prev) => ({
@@ -1159,54 +1405,50 @@ export function App() {
                 d.deviceId === devId && (!uId || d.userId === uId) ? { ...d, status: 'revoked' } : d
               ),
             }));
-            const res = await pushToGoogleSheets('revokeDevice', currentUser.role, deviceId, {
-              deviceId: devId,
-              userId: uId,
-            });
-            if (!res.ok) {
-              showToast(`Revoked locally. Google Sheet warning: ${res.error}`);
-            } else {
-              showToast(`Device ${devId} revoked.`);
-            }
+            await save('revokeDevice', { deviceId: devId, userId: uId }, [`v:${devId}`], `Device ${devId} revoked.`);
           }}
           onAddUser={async (u) => {
             updateDb((prev) => ({ ...prev, users: [...prev.users, u] }));
-            await pushToGoogleSheets('saveUser', currentUser.role, deviceId, u);
-            showToast(`Created user ${u.name} (${u.role}).`);
+            await save('saveUser', u, [`u:${u.id}`], `Created user ${u.name} (${u.role}).`);
           }}
           onUpdateUser={handleUpdateUser}
           onSyncSheets={async (url) => {
-            const res = await syncFromGoogleSheets(url);
-            if (res.ok) {
-              updateDb((prev) => ({
-                users: res.users?.length ? res.users : prev.users,
-                devices: res.devices?.length ? res.devices : prev.devices,
-                assignments: res.assignments?.length ? res.assignments : prev.assignments,
-                zones: res.zones?.length ? res.zones : prev.zones,
-                orders: res.orders?.length ? res.orders : prev.orders,
-              }));
-              showToast('Synced live with Google Sheets!');
-            } else {
-              showToast(`Sync error: ${res.error}`);
-            }
+            const res = await syncNow(url);
+            const left = getPendingWrites().length;
+            if (!res.ok) showToast(`Sync error: ${res.error}`);
+            else if (left > 0) showToast(`Synced, but ${left} of your changes are still not saved.`);
+            else showToast('Synced live with Google Sheets!');
           }}
           onSeedStarterZones={async () => {
             if (!currentUser || currentUser.role === 'telecaller') return;
+            const failed: string[] = [];
             for (const z of db.zones) {
-              await pushToGoogleSheets('saveZone', currentUser.role, deviceId, z);
-              if (z.distributor && z.activeOrder) {
-                await pushToGoogleSheets('saveDistributorAndOrder', currentUser.role, deviceId, {
-                  zoneId: z.id,
-                  distributor: z.distributor,
-                  order: z.activeOrder,
-                });
+              const zoneRes = await pushToGoogleSheets('saveZone', currentUser.role, deviceId, z);
+              const distRes =
+                zoneRes.ok && z.distributor && z.activeOrder
+                  ? await pushToGoogleSheets('saveDistributorAndOrder', currentUser.role, deviceId, {
+                      zoneId: z.id,
+                      distributor: distributorRow(z),
+                      order: z.activeOrder,
+                    })
+                  : zoneRes;
+              if (!distRes.ok) failed.push(z.id);
+              if (distRes.unreachable) {
+                showToast(`Upload stopped at ${z.id}: ${distRes.error}`);
+                return;
               }
             }
-            await pushToGoogleSheets('assignDistricts', currentUser.role, deviceId, { assignments: db.assignments });
-            showToast(`Uploaded ${db.zones.length} Zones & Assignments to Google Sheets!`);
+            const res = await pushToGoogleSheets('assignDistricts', currentUser.role, deviceId, { assignments: db.assignments });
+            showToast(
+              failed.length === 0 && res.ok
+                ? `Uploaded ${db.zones.length} Zones & Assignments to Google Sheets!`
+                : `Upload incomplete: ${failed.length} zones${res.ok ? '' : ' and the assignments'} were not saved.`
+            );
           }}
           onResetAllTestData={async () => {
             if (!currentUser || currentUser.role !== 'super_admin') return;
+            // Old edits must not come back after the reset
+            await discardPendingWrites();
             const freshDb = resetLocalToSeedDb(db.devices);
             setDb(freshDb);
             setStateId(null);
@@ -1231,30 +1473,29 @@ export function App() {
       )}
 
       {/* FLOATING HUD 1: TOP BAR (Slim 1-Row on Mobile + Search Toggle) */}
-      <header className="fixed top-2.5 left-2.5 right-2.5 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+      <header className="fixed top-0 left-0 right-0 z-20 flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-3 sm:px-5 py-2 bg-white border-b border-line">
         {/* Left: Brand & Mode Switcher */}
-        <div className="pointer-events-auto flex items-center gap-1.5 hud-glass rounded-2xl px-2 py-1 flex-1 sm:flex-initial justify-between sm:justify-start">
-          <button onClick={() => { setViewMode('map'); handleResetIndia(); }} className="flex items-center gap-2 pr-1 cursor-pointer">
-            <img src="./gazi-logo.jpg" alt="Gazi Wellness Pvt Ltd" className="w-7 h-7 rounded-full object-cover border border-emerald-500/40" />
-            <span className="text-xs font-extrabold text-white hidden md:inline">Gazi Wellness Pvt. Ltd.</span>
+        <div className="flex items-center gap-2 sm:gap-4 flex-1 sm:flex-initial justify-between sm:justify-start">
+          <button onClick={() => { setViewMode('map'); handleResetIndia(); }} className="flex items-center gap-2 pr-1 shrink-0 cursor-pointer">
+            <img src="./gazi-logo-wide.png" alt="Gazi Wellness Private Limited" className="h-9 w-auto max-w-none shrink-0" />
           </button>
-          <div className="flex items-center bg-slate-950/70 rounded-xl p-0.5 border border-white/10 text-[11px] sm:text-xs">
+          <div className="flex items-center bg-white rounded-md p-0.5 border border-line text-xs sm:text-xs">
             <button
               onClick={() => setViewMode('map')}
-              className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1 cursor-pointer transition ${
-                viewMode === 'map' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'
+              className={`px-3 py-1.5 rounded-md font-semibold flex items-center gap-1 cursor-pointer transition ${
+                viewMode === 'map' ? 'bg-brand text-white' : 'text-muted hover:text-ink'
               }`}
             >
-              <Globe className="w-3.5 h-3.5" />
+              <Globe className="w-3.5 h-3.5 hidden sm:block" />
               <span>Map</span>
             </button>
             <button
               onClick={() => setViewMode('dashboard')}
-              className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1 cursor-pointer transition ${
-                viewMode === 'dashboard' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'
+              className={`px-3 py-1.5 rounded-md font-semibold flex items-center gap-1 cursor-pointer transition ${
+                viewMode === 'dashboard' ? 'bg-brand text-white' : 'text-muted hover:text-ink'
               }`}
             >
-              <LayoutDashboard className="w-3.5 h-3.5" />
+              <LayoutDashboard className="w-3.5 h-3.5 hidden sm:block" />
               <span>Manage</span>
             </button>
           </div>
@@ -1264,7 +1505,7 @@ export function App() {
               <button
                 onClick={() => setMobileSearchOpen((v) => !v)}
                 aria-label="Toggle Search"
-                className={`p-2 rounded-xl transition cursor-pointer ${mobileSearchOpen ? 'bg-emerald-500 text-slate-950' : 'text-slate-200 hover:bg-white/10'}`}
+                className={`p-2 rounded-md transition cursor-pointer ${mobileSearchOpen ? 'bg-brand text-white' : 'text-ink hover:bg-ground'}`}
               >
                 <Search className="w-4 h-4" />
               </button>
@@ -1275,7 +1516,7 @@ export function App() {
                 saveSessionUser(null);
               }}
               aria-label="Sign out"
-              className="p-2 rounded-xl hover:bg-white/10 text-slate-300 cursor-pointer"
+              className="p-2 rounded-md hover:bg-ground text-muted cursor-pointer"
             >
               <LogOut className="w-4 h-4" />
             </button>
@@ -1284,18 +1525,18 @@ export function App() {
 
         {/* Center: Spotlight Search & Clickable Breadcrumb (Collapsible on mobile so full map shows!) */}
         {viewMode === 'map' && (
-          <div className={`pointer-events-auto w-full sm:flex-1 sm:max-w-xl sm:min-w-[230px] space-y-1.5 order-3 sm:order-2 ${mobileSearchOpen ? 'block' : 'hidden sm:block'}`}>
+          <div className={`pointer-events-auto w-full sm:flex-1 sm:max-w-3xl sm:min-w-[230px] space-y-1.5 order-3 sm:order-2 ${mobileSearchOpen ? 'block' : 'hidden sm:block'}`}>
           <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+            <Search className="w-4 h-4 text-muted absolute left-3.5 top-3" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search State, District, Zone ID (KA-MYS-Z01), City, Pincode..."
-              className="w-full hud-glass rounded-2xl pl-10 pr-4 py-2.5 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/60"
+              className="w-full panel rounded-md pl-10 pr-4 py-2.5 text-xs text-ink placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-brand"
             />
             {searchResults.length > 0 && (
-              <div className="absolute left-0 right-0 top-12 hud-glass rounded-2xl overflow-hidden max-h-72 overflow-y-auto thin-scroll z-40">
+              <div className="absolute left-0 right-0 top-12 panel rounded-md overflow-hidden max-h-72 overflow-y-auto thin-scroll z-40">
                 {searchResults.map((hit, i) => (
                   <button
                     key={`${hit.type}-${hit.title}-${i}`}
@@ -1323,14 +1564,14 @@ export function App() {
                         setInspectorOpen(true);
                       }
                     }}
-                    className="w-full text-left px-4 py-2.5 hover:bg-white/10 border-b border-white/10 last:border-0 flex items-center justify-between gap-2 text-xs cursor-pointer"
+                    className="w-full text-left px-4 py-2.5 hover:bg-ground border-b border-line last:border-0 flex items-center justify-between gap-2 text-xs cursor-pointer"
                   >
                     <div className="min-w-0">
-                      <div className="font-bold text-white truncate">{hit.title}</div>
-                      <div className="text-[11px] text-slate-400 truncate">{hit.subtitle}</div>
+                      <div className="font-semibold text-ink truncate">{hit.title}</div>
+                      <div className="text-xs text-muted truncate">{hit.subtitle}</div>
                     </div>
                     {hit.status && (
-                      <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold shrink-0 ${STATUS_COLORS[hit.status].badgeClass}`}>
+                      <span className={`text-xs px-2 py-0.5 rounded-md font-semibold shrink-0 ${STATUS_COLORS[hit.status].badgeClass}`}>
                         {STATUS_COLORS[hit.status].short}
                       </span>
                     )}
@@ -1345,56 +1586,56 @@ export function App() {
             {level !== 'india' && (
               <button
                 onClick={handleBack}
-                className="hud-glass rounded-full px-2.5 py-1 text-[11px] font-bold text-white hover:bg-white/10 flex items-center gap-1 cursor-pointer"
+                className="panel rounded-md px-2.5 py-1 text-xs font-semibold text-ink hover:bg-ground flex items-center gap-1 cursor-pointer"
               >
                 <ArrowLeft className="w-3 h-3" /> Back
               </button>
             )}
-            <div className="hud-glass rounded-full px-3 py-1 text-[11px] flex items-center gap-1 text-slate-300">
-              <button onClick={handleResetIndia} className={`hover:text-white cursor-pointer ${level === 'india' ? 'text-emerald-400 font-bold' : ''}`}>
+            <div className="panel rounded-md px-3 py-1 text-xs flex items-center gap-1 text-muted">
+              <button onClick={handleResetIndia} className={`hover:text-ink cursor-pointer ${level === 'india' ? 'text-brand font-semibold' : ''}`}>
                 India ({formatLakhs(catalog?.india.population || 0)} · {formatIN(catalog?.india.areaKm2 || 3287263)} km²)
               </button>
               {selectedState && (
                 <>
-                  <ChevronRight className="w-3 h-3 text-slate-500" />
-                  <button onClick={() => handleSelectState(selectedState.id)} className={`hover:text-white cursor-pointer ${level === 'state' ? 'text-emerald-400 font-bold' : ''}`}>
+                  <ChevronRight className="w-3 h-3 text-muted" />
+                  <button onClick={() => handleSelectState(selectedState.id)} className={`hover:text-ink cursor-pointer ${level === 'state' ? 'text-brand font-semibold' : ''}`}>
                     {selectedState.name}
                   </button>
                 </>
               )}
               {selectedDistrict && (
                 <>
-                  <ChevronRight className="w-3 h-3 text-slate-500" />
-                  <button onClick={() => handleSelectDistrict(selectedDistrict.id)} className={`hover:text-white cursor-pointer ${level === 'district' ? 'text-emerald-400 font-bold' : ''}`}>
+                  <ChevronRight className="w-3 h-3 text-muted" />
+                  <button onClick={() => handleSelectDistrict(selectedDistrict.id)} className={`hover:text-ink cursor-pointer ${level === 'district' ? 'text-brand font-semibold' : ''}`}>
                     {selectedDistrict.name}
                   </button>
                 </>
               )}
               {selectedZone && (
                 <>
-                  <ChevronRight className="w-3 h-3 text-slate-500" />
-                  <button onClick={() => handleSelectZone(selectedZone.zone.id)} className={`hover:text-white font-mono cursor-pointer ${level === 'zone' ? 'text-emerald-400 font-bold' : ''}`}>
+                  <ChevronRight className="w-3 h-3 text-muted" />
+                  <button onClick={() => handleSelectZone(selectedZone.zone.id)} className={`hover:text-ink tabular-nums cursor-pointer ${level === 'zone' ? 'text-brand font-semibold' : ''}`}>
                     {selectedZone.zone.id}
                   </button>
                 </>
               )}
               {selectedCity && (
                 <>
-                  <ChevronRight className="w-3 h-3 text-slate-500" />
-                  <span className="text-emerald-400 font-bold">{selectedCity.name}</span>
+                  <ChevronRight className="w-3 h-3 text-muted" />
+                  <span className="text-brand font-semibold">{selectedCity.name}</span>
                 </>
               )}
               {selectedPincode && (
                 <>
-                  <ChevronRight className="w-3 h-3 text-slate-500" />
-                  <span className="text-sky-400 font-mono font-bold">{selectedPincode.code}</span>
+                  <ChevronRight className="w-3 h-3 text-muted" />
+                  <span className="text-ink tabular-nums font-semibold">{selectedPincode.code}</span>
                 </>
               )}
             </div>
             {selectedDistrict && (
-              <div className="hud-glass rounded-full px-3 py-1 text-[11px] flex items-center gap-1.5 border border-emerald-400/40 bg-emerald-950/75">
-                <UserCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span className="text-slate-300 hidden sm:inline">District Telecaller:</span>
+              <div className="panel rounded-md px-3 py-1 text-xs flex items-center gap-1.5 border border-tint-line bg-tint">
+                <UserCheck className="w-3.5 h-3.5 text-brand shrink-0" />
+                <span className="text-muted hidden sm:inline">District Telecaller:</span>
                 {currentUser.role === 'super_admin' || currentUser.role === 'admin' ? (
                   <select
                     value={assignedTelecaller}
@@ -1408,19 +1649,19 @@ export function App() {
                       }
                     }}
                     title="Assign Entire District to Telecaller"
-                    className="bg-transparent font-extrabold text-emerald-300 cursor-pointer focus:outline-none"
+                    className="bg-transparent font-semibold text-brand cursor-pointer focus:outline-none"
                   >
-                    <option value="Unassigned" className="bg-slate-900 text-slate-300">Unassigned</option>
+                    <option value="Unassigned" className="bg-white text-muted">Unassigned</option>
                     {db.users
                       .filter((u) => u.role === 'telecaller')
                       .map((t) => (
-                        <option key={t.id} value={t.name} className="bg-slate-900 text-white">
+                        <option key={t.id} value={t.name} className="bg-white text-ink">
                           {t.name}
                         </option>
                       ))}
                   </select>
                 ) : (
-                  <span className="font-extrabold text-emerald-300">{assignedTelecaller}</span>
+                  <span className="font-semibold text-brand">{assignedTelecaller}</span>
                 )}
               </div>
             )}
@@ -1429,21 +1670,21 @@ export function App() {
         )}
 
         {/* Right: Role Pill + My Zones + Install App + Sign Out (Desktop) */}
-        <div className="hidden sm:flex pointer-events-auto items-center gap-2 hud-glass rounded-2xl px-3 py-1.5 text-xs order-2 sm:order-3">
+        <div className="hidden sm:flex items-center gap-2 text-xs order-2 sm:order-3">
           <InstallAppButton />
           {currentUser.role === 'telecaller' && (
             <button
               onClick={() => setMyAssignedOnly((v) => !v)}
-              className={`px-2.5 py-1 rounded-xl font-bold flex items-center gap-1 transition cursor-pointer ${
-                myAssignedOnly ? 'bg-emerald-500 text-slate-950' : 'bg-white/10 text-slate-200 hover:bg-white/20'
+              className={`px-2.5 py-1 rounded-md font-semibold flex items-center gap-1 transition cursor-pointer ${
+                myAssignedOnly ? 'bg-brand text-white' : 'bg-white text-ink hover:bg-ground'
               }`}
             >
               <UserCheck className="w-3.5 h-3.5" /> My Zones
             </button>
           )}
           <div className="text-right hidden md:block">
-            <div className="font-bold text-white leading-tight">{currentUser.name}</div>
-            <div className="text-[10px] text-emerald-400 uppercase font-semibold leading-tight">
+            <div className="font-semibold text-ink leading-tight">{currentUser.name}</div>
+            <div className="text-xs text-brand font-semibold leading-tight">
               {currentUser.role === 'telecaller' ? 'Telecaller (View-Only)' : currentUser.role.replace('_', ' ')}
             </div>
           </div>
@@ -1453,7 +1694,7 @@ export function App() {
               saveSessionUser(null);
             }}
             aria-label="Sign out"
-            className="p-2 rounded-xl hover:bg-white/10 text-slate-300 cursor-pointer"
+            className="p-2 rounded-md hover:bg-ground text-muted cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
           </button>
@@ -1465,11 +1706,11 @@ export function App() {
         <div className="sm:hidden fixed top-14 left-2.5 z-20 flex items-center gap-1.5">
           <button
             onClick={handleBack}
-            className="hud-glass rounded-full px-3 py-1.5 text-xs font-bold text-white flex items-center gap-1 cursor-pointer shadow-lg"
+            className="panel rounded-md px-3 py-1.5 text-xs font-semibold text-ink flex items-center gap-1 cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" /> Back
           </button>
-          <span className="hud-glass rounded-full px-3 py-1.5 text-[11px] font-bold text-emerald-300 truncate max-w-[210px]">
+          <span className="panel rounded-md px-3 py-1.5 text-xs font-semibold text-brand truncate max-w-[210px]">
             {selectedPincode?.code || selectedCity?.name || selectedZone?.zone.id || selectedDistrict?.name || selectedState?.name}
           </span>
         </div>
@@ -1477,15 +1718,15 @@ export function App() {
 
       {/* DISTRICT TALUKAS STRIP: SHOWS ALL TALUKAS UNDER SELECTED DISTRICT ON MAP */}
       {viewMode === 'map' && level === 'district' && selectedDistrict && !cityBuilderMode && !inspectorOpen && (
-        <div className="fixed bottom-16 left-2.5 right-14 sm:right-4 sm:max-w-4xl z-20 hud-glass rounded-2xl px-3 py-2 text-xs border border-white/15">
+        <div className="fixed bottom-16 left-2.5 right-14 sm:right-4 sm:max-w-4xl z-20 panel rounded-md px-3 py-2 text-xs border border-line">
           <div className="flex items-center justify-between gap-2 mb-1.5">
-            <div className="font-extrabold text-white truncate">
+            <div className="font-semibold text-ink truncate">
               {selectedDistrict.name} · All Talukas ({selectedDistrict.cities.length})
             </div>
             <button
               type="button"
               onClick={() => setInspectorOpen(true)}
-              className="text-[11px] font-bold text-emerald-300 hover:text-emerald-200 cursor-pointer shrink-0"
+              className="text-xs font-semibold text-brand hover:text-brand-dark cursor-pointer shrink-0"
             >
               Inspect Details →
             </button>
@@ -1495,16 +1736,16 @@ export function App() {
               const covering = districtZones.find((cz) => isCityDuplicateOrCovered(taluka, cz.zone.cities));
               const pillCls = covering
                 ? STATUS_COLORS[covering.status].pillClass
-                : 'bg-slate-800/80 text-slate-100 border-white/15 hover:bg-slate-700';
+                : 'bg-ground text-ink border-line hover:bg-ground';
               return (
                 <button
                   type="button"
                   key={taluka.id}
                   onClick={() => handleSelectCity(taluka.id)}
-                  className={`px-2.5 py-1 rounded-xl border text-[11px] font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer transition ${pillCls}`}
+                  className={`px-2.5 py-1 rounded-md border text-xs font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer transition ${pillCls}`}
                 >
                   <span>{taluka.name}</span>
-                  <span className="text-[10px] opacity-75">{formatLakhs(taluka.population)}</span>
+                  <span className="text-xs opacity-75">{formatLakhs(taluka.population)}</span>
                 </button>
               );
             })}
@@ -1514,12 +1755,12 @@ export function App() {
 
       {/* CITY BUILDER BAR WHEN TAPPING CITIES TO MERGE INTO A ZONE */}
       {viewMode === 'map' && level === 'district' && selectedDistrict && cityBuilderMode && (
-        <div className="fixed bottom-16 left-2.5 right-14 sm:right-auto sm:max-w-lg z-20 hud-glass rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs border border-emerald-400/50">
+        <div className="fixed bottom-16 left-2.5 right-14 sm:right-auto sm:max-w-lg z-20 panel rounded-md px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs border border-tint-line">
           <div>
-            <div className="font-bold text-emerald-300">Tap Cities on Map to Group into 1 Zone</div>
-            <div className="text-slate-300">
+            <div className="font-semibold text-brand">Tap Cities on Map to Group into 1 Zone</div>
+            <div className="text-muted">
               {selectedBuilderCityIds.length} selected · Combined Pop:{' '}
-              <b className="text-white">
+              <b className="text-ink">
                 {formatLakhs(
                   selectedBuilderCityIds.reduce((sum, id) => {
                     const c = selectedDistrict.cities.find((x) => x.id === id);
@@ -1535,14 +1776,14 @@ export function App() {
                 setCityBuilderMode(false);
                 setSelectedBuilderCityIds([]);
               }}
-              className="px-3 py-1.5 rounded-xl bg-white/10 text-white font-semibold cursor-pointer"
+              className="px-3 py-1.5 rounded-md bg-ground text-ink font-semibold cursor-pointer"
             >
               Cancel
             </button>
             <button
               disabled={selectedBuilderCityIds.length === 0}
               onClick={handleSaveCitiesAsZone}
-              className="px-3.5 py-1.5 rounded-xl bg-emerald-500 disabled:opacity-40 text-slate-950 font-extrabold cursor-pointer"
+              className="px-3.5 py-1.5 rounded-md bg-brand disabled:opacity-40 text-white font-semibold cursor-pointer"
             >
               Save Zone
             </button>
@@ -1559,28 +1800,28 @@ export function App() {
         );
         const primary = coveringZones[0] || null;
         return (
-          <div className="fixed bottom-16 left-2.5 right-14 sm:right-auto sm:max-w-2xl z-20 hud-glass rounded-2xl px-3.5 py-2.5 space-y-2 text-xs border border-white/15">
+          <div className="fixed bottom-16 left-2.5 right-14 sm:right-auto sm:max-w-2xl z-20 panel rounded-md px-3.5 py-2.5 space-y-2 text-xs border border-line">
             <div className="flex flex-wrap items-center justify-between gap-2.5">
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="font-extrabold text-white text-sm">{selectedCity.name}</span>
-                  <span className="text-[11px] text-slate-300">
-                    Pop: <b className="text-emerald-300">{formatLakhs(selectedCity.population)}</b> · {selectedCity.areaKm2} km² · {selectedCity.pincodes.length} Pins
+                  <span className="font-semibold text-ink text-sm">{selectedCity.name}</span>
+                  <span className="text-xs text-muted">
+                    Pop: <b className="text-brand">{formatLakhs(selectedCity.population)}</b> · {selectedCity.areaKm2} km² · {selectedCity.pincodes.length} Pins
                   </span>
                 </div>
                 {primary ? (
                   <div className="mt-1 space-y-0.5">
-                    <div className="text-[11px] text-emerald-300 font-bold">
-                      Falls in: <span className="text-white">{primary.zone.name}</span> ({primary.zone.id})
+                    <div className="text-xs text-brand font-semibold">
+                      Falls in: <span className="text-ink">{primary.zone.name}</span> ({primary.zone.id})
                       {coveringZones.length > 1 ? ` + ${coveringZones.length - 1} more` : ''}
                     </div>
-                    <div className="text-[11px] text-sky-200">
+                    <div className="text-xs text-ink">
                       <b>All Cities in this Zone ({primary.zone.cities.length}):</b>{' '}
                       {primary.zone.cities.map((c) => c.name).join(', ')}
                     </div>
                   </div>
                 ) : (
-                  <div className="text-[11px] text-amber-300 font-semibold mt-0.5">
+                  <div className="text-xs text-ink font-semibold mt-0.5">
                     Not assigned to any Zone yet — Open Territory!
                   </div>
                 )}
@@ -1590,7 +1831,7 @@ export function App() {
                 {primary && (
                   <button
                     onClick={() => setTerritoryZone(primary)}
-                    className="px-3 py-1.5 rounded-xl bg-amber-400 text-slate-950 font-extrabold flex items-center gap-1 cursor-pointer"
+                    className="px-3 py-1.5 rounded-md bg-white text-ink font-semibold flex items-center gap-1 cursor-pointer border border-control hover:bg-ground"
                   >
                     <FileText className="w-3.5 h-3.5" />
                     <span>Area Sheet</span>
@@ -1606,7 +1847,7 @@ export function App() {
                             mode: primary.zone.distributor ? 'reorder' : 'appoint',
                           })
                         }
-                        className="px-3 py-1.5 rounded-xl bg-emerald-500 text-slate-950 font-extrabold cursor-pointer"
+                        className="px-3 py-1.5 rounded-md bg-brand text-white font-semibold cursor-pointer"
                       >
                         {primary.zone.distributor ? 'Reorder' : 'Appoint'}
                       </button>
@@ -1614,7 +1855,7 @@ export function App() {
                     {selectedDistrict && (
                       <button
                         onClick={() => setStudioDistrict(selectedDistrict)}
-                        className="px-3 py-1.5 rounded-xl bg-sky-400 text-slate-950 font-extrabold cursor-pointer"
+                        className="px-3 py-1.5 rounded-md bg-white text-ink font-semibold cursor-pointer border border-control hover:bg-ground"
                       >
                         Zone Studio
                       </button>
@@ -1629,27 +1870,27 @@ export function App() {
 
       {/* COMPACT ZONE DISTRIBUTOR BANNER WHEN INSIDE A ZONE (Never blocks map!) */}
       {viewMode === 'map' && level === 'zone' && selectedZone && !inspectorOpen && (
-        <div className="fixed bottom-16 left-2.5 right-14 sm:right-auto sm:max-w-lg z-20 hud-glass rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs border border-white/15">
+        <div className="fixed bottom-16 left-2.5 right-14 sm:right-auto sm:max-w-lg z-20 panel rounded-md px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs border border-line">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="font-mono font-bold text-white">{selectedZone.zone.id}</span>
-              <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${STATUS_COLORS[selectedZone.status].badgeClass}`}>
+              <span className="tabular-nums font-semibold text-ink">{selectedZone.zone.id}</span>
+              <span className={`px-2 py-0.5 rounded-md text-xs font-semibold ${STATUS_COLORS[selectedZone.status].badgeClass}`}>
                 {selectedZone.zone.distributor ? `${selectedZone.daysLeft}d left` : 'AVAILABLE'}
               </span>
             </div>
-            <div className="font-bold text-white truncate mt-0.5">
+            <div className="font-semibold text-ink truncate mt-0.5">
               {selectedZone.zone.distributor
                 ? `${selectedZone.zone.distributor.firmName} · ${formatIN(selectedZone.zone.activeOrder?.packets || 0)} pkts`
                 : `${selectedZone.zone.name} (Vacant)`}
             </div>
-            <div className="text-[11px] text-slate-300">
+            <div className="text-xs text-muted">
               Managed By: <b>{selectedZone.zone.managedBy}</b> · Pop: {formatLakhs(selectedZone.zone.population)}
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               onClick={() => setTerritoryZone(selectedZone)}
-              className="px-2.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold flex items-center gap-1 cursor-pointer"
+              className="px-2.5 py-2 rounded-md bg-white hover:bg-ground text-ink font-semibold flex items-center gap-1 cursor-pointer border border-control"
             >
               <FileText className="w-3.5 h-3.5" />
               <span>Area Sheet</span>
@@ -1662,7 +1903,7 @@ export function App() {
                     mode: selectedZone.zone.distributor ? 'reorder' : 'appoint',
                   })
                 }
-                className="px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold shrink-0 cursor-pointer"
+                className="px-3 py-2 rounded-md bg-brand hover:bg-brand-dark text-white font-semibold shrink-0 cursor-pointer"
               >
                 {selectedZone.zone.distributor ? 'Reorder' : 'Appoint'}
               </button>
@@ -1671,11 +1912,11 @@ export function App() {
         </div>
       )}
 
-      {/* FLOATING HUD 2: BOTTOM-LEFT STATUS DOCK (Only on 3D Map) */}
+      {/* FLOATING HUD 2: BOTTOM-LEFT STATUS DOCK (Only on the map) */}
       {viewMode === 'map' && (
       <>
-      <div className="fixed bottom-3 left-2.5 right-14 sm:right-auto z-20 flex items-center gap-1.5 overflow-x-auto thin-scroll">
-        <div className="hud-glass rounded-2xl p-1 sm:p-1.5 flex items-center gap-1 text-xs shrink-0">
+      <div className={`fixed bottom-3 left-2.5 right-14 ${inspectorOpen ? 'md:right-[415px]' : ''} z-20 flex items-center gap-1.5 overflow-x-auto thin-scroll pointer-events-none [&>*]:pointer-events-auto`}>
+        <div className="panel rounded-md p-1 sm:p-1.5 flex items-center gap-1 text-xs shrink-0">
           {(['green', 'orange', 'red', 'available', 'plain'] as ZoneStatus[]).map((k) => {
             const m = STATUS_COLORS[k];
             const active = filterStatus === k;
@@ -1683,11 +1924,11 @@ export function App() {
               <button
                 key={k}
                 onClick={() => setFilterStatus((prev) => (prev === k ? 'all' : k))}
-                className={`px-2.5 py-1.5 rounded-xl border font-bold flex items-center gap-1.5 transition cursor-pointer ${
-                  active ? 'ring-2 ring-white ' + m.pillClass : m.pillClass + ' opacity-90 hover:opacity-100'
+                className={`px-2.5 py-1.5 rounded-md border font-semibold flex items-center gap-1.5 transition cursor-pointer ${
+                  active ? 'ring-2 ring-ink ' + m.pillClass : m.pillClass + ' opacity-90 hover:opacity-100'
                 }`}
               >
-                <span className={`w-2 h-2 rounded-full ${k === 'red' ? 'pulse-red-dot' : ''}`} style={{ background: m.hex }} />
+                <span className={`w-2 h-2 rounded-full`} style={{ background: m.hex }} />
                 <span>{summaryCounts[k]}</span>
                 <span className="hidden sm:inline">{m.short}</span>
               </button>
@@ -1696,7 +1937,7 @@ export function App() {
           {filterStatus !== 'all' && (
             <button
               onClick={() => setFilterStatus('all')}
-              className="px-2.5 py-1.5 rounded-xl bg-white/10 text-white font-semibold hover:bg-white/20 cursor-pointer"
+              className="px-2.5 py-1.5 rounded-md bg-white text-ink font-semibold hover:bg-ground cursor-pointer border border-control"
             >
               All
             </button>
@@ -1706,41 +1947,40 @@ export function App() {
         {/* Expert Whitespace Untapped Market Heatmap Toggle */}
         <button
           onClick={() => setWhitespaceMode((v) => !v)}
-          className={`hud-glass rounded-2xl px-3 py-2 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shrink-0 ${
-            whitespaceMode ? 'ring-2 ring-amber-400 text-amber-300' : 'text-slate-200 hover:text-white'
+          className={`panel rounded-md px-3 py-2 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer shrink-0 ${
+            whitespaceMode ? 'ring-2 ring-brand text-ink' : 'text-ink hover:text-ink'
           }`}
         >
-          <Flame className="w-4 h-4 text-amber-400" />
+          <TrendingUp className="w-4 h-4" />
           <span className="hidden sm:inline">Untapped Market</span>
         </button>
 
         {/* District-Level City-to-Zone Builders directly on Map */}
-        {level === 'district' && selectedDistrict && (currentUser.role === 'super_admin' || currentUser.role === 'admin') && (
+        {level === 'district' && selectedDistrict && !isJoinedDistrict(selectedDistrict) && (currentUser.role === 'super_admin' || currentUser.role === 'admin') && (
           <>
             <button
               onClick={() => {
                 setCityBuilderMode((v) => !v);
                 setSelectedBuilderCityIds([]);
               }}
-              className={`rounded-2xl px-3 py-2 text-xs font-extrabold flex items-center gap-1.5 shadow-lg cursor-pointer shrink-0 ${
-                cityBuilderMode ? 'bg-amber-400 text-slate-950' : 'bg-emerald-500 text-slate-950'
+              className={`rounded-md px-3 py-2 text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0 ${
+                cityBuilderMode ? 'bg-brand text-white' : 'bg-brand text-white'
               }`}
             >
               <Plus className="w-4 h-4" />
               <span>{cityBuilderMode ? 'Picking Cities...' : 'Tap Cities → Zone'}</span>
             </button>
             <button
-              onClick={() => handleAutoSuggestZones(selectedDistrict, 600000)}
-              className="rounded-2xl px-3 py-2 text-xs font-extrabold flex items-center gap-1 bg-sky-400 text-slate-950 shadow-lg cursor-pointer shrink-0"
+              onClick={() => handleAutoSuggestZones(selectedDistrict, DEFAULT_ZONE_TARGET_POP)}
+              className="rounded-md px-3 py-2 text-xs font-semibold flex items-center gap-1 bg-white text-ink cursor-pointer shrink-0 border border-control hover:bg-ground"
             >
               <span>Auto ({getRecommendedZoneCount(selectedDistrict)}Z)</span>
             </button>
             <button
               onClick={() => setStudioDistrict(selectedDistrict)}
-              className="rounded-2xl px-3 py-2 text-xs font-extrabold flex items-center gap-1 bg-indigo-400 text-slate-950 shadow-lg cursor-pointer shrink-0"
+              className="rounded-md px-3 py-2 text-xs font-semibold flex items-center gap-1 bg-white text-ink cursor-pointer shrink-0 border border-control hover:bg-ground"
             >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Zone Studio</span>
+                            <span>Zone Studio</span>
             </button>
           </>
         )}
@@ -1748,10 +1988,9 @@ export function App() {
         {level === 'district' && selectedDistrict && districtZones.length > 0 && (
           <button
             onClick={() => setPosterDistrict(selectedDistrict)}
-            className="rounded-2xl px-3 py-2 text-xs font-extrabold flex items-center gap-1.5 bg-amber-400 text-slate-950 shadow-lg cursor-pointer shrink-0"
+            className="rounded-md px-3 py-2 text-xs font-semibold flex items-center gap-1.5 bg-white text-ink cursor-pointer shrink-0 border border-control hover:bg-ground"
           >
-            <Sparkles className="w-4 h-4" />
-            <span>Poster PNG</span>
+                        <span>Poster PNG</span>
           </button>
         )}
 
@@ -1759,7 +1998,7 @@ export function App() {
         {level !== 'india' && (
           <button
             onClick={() => setInspectorOpen((v) => !v)}
-            className="hud-glass rounded-2xl px-3 py-2 text-xs font-bold flex items-center gap-1.5 text-emerald-300 border border-emerald-500/40 cursor-pointer shrink-0"
+            className="panel rounded-md px-3 py-2 text-xs font-semibold flex items-center gap-1.5 text-brand border border-tint-line cursor-pointer shrink-0"
           >
             <Info className="w-4 h-4" />
             <span>{inspectorOpen ? 'Hide Details' : 'Details / Actions'}</span>
@@ -1769,7 +2008,7 @@ export function App() {
         {(currentUser.role === 'super_admin' || currentUser.role === 'admin') && (
           <button
             onClick={() => setQuickAddOpen(true)}
-            className="rounded-2xl px-3 py-2 text-xs font-extrabold flex items-center gap-1 bg-emerald-500 text-slate-950 shadow-lg cursor-pointer shrink-0"
+            className="rounded-md px-3 py-2 text-xs font-semibold flex items-center gap-1 bg-brand text-white cursor-pointer shrink-0"
           >
             <Plus className="w-4 h-4" />
             <span className="hidden sm:inline">Quick Add</span>
@@ -1778,10 +2017,10 @@ export function App() {
       </div>
 
       {/* FLOATING HUD 3: BOTTOM-RIGHT MAP STYLE SWITCHER */}
-      <div className="fixed bottom-28 right-3 z-20 hud-glass rounded-2xl p-1 flex flex-col gap-1 text-[11px]">
+      <div className="fixed bottom-28 right-3 z-20 panel rounded-md p-1 flex flex-col gap-1 text-xs">
         {([
-          { id: 'satellite', label: '3D Satellite', icon: Compass },
-          { id: 'dark', label: 'Night Ops', icon: Sparkles },
+          { id: 'plain', label: 'Plain', icon: MapIcon },
+          { id: 'satellite', label: 'Satellite', icon: Compass },
           { id: 'terrain', label: 'Streets', icon: Layers },
         ] as const).map((item) => {
           const Icon = item.icon;
@@ -1791,8 +2030,8 @@ export function App() {
               key={item.id}
               onClick={() => setTheme(item.id)}
               title={item.label}
-              className={`px-2.5 py-1.5 rounded-xl flex items-center gap-1.5 font-semibold transition cursor-pointer ${
-                active ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:bg-white/10'
+              className={`px-2.5 py-1.5 rounded-md flex items-center gap-1.5 font-semibold transition cursor-pointer ${
+                active ? 'bg-brand text-white' : 'text-muted hover:bg-ground'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
@@ -1800,17 +2039,19 @@ export function App() {
             </button>
           );
         })}
-        <button
-          type="button"
-          onClick={() => setShowPlaceLabels((v) => !v)}
-          title="Show Google Roads, Towns & Villages"
-          className={`px-2.5 py-1.5 rounded-xl flex items-center gap-1.5 font-semibold transition cursor-pointer border-t border-white/10 mt-0.5 ${
-            showPlaceLabels ? 'bg-sky-400/20 text-sky-300' : 'text-slate-400 hover:bg-white/10'
-          }`}
-        >
-          <Globe className="w-3.5 h-3.5" />
-          <span className="hidden md:inline">Villages {showPlaceLabels ? 'ON' : 'OFF'}</span>
-        </button>
+        {theme !== 'plain' && (
+          <button
+            type="button"
+            onClick={() => setShowPlaceLabels((v) => !v)}
+            title="Show Google Roads, Towns & Villages"
+            className={`px-2.5 py-1.5 rounded-md flex items-center gap-1.5 font-semibold transition cursor-pointer border-t border-line mt-0.5 ${
+              showPlaceLabels ? 'bg-ground text-ink' : 'text-muted hover:bg-ground'
+            }`}
+          >
+            <Globe className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">Villages {showPlaceLabels ? 'ON' : 'OFF'}</span>
+          </button>
+        )}
       </div>
 
       {/* FLOATING SLIDE-OVER INSPECTOR (Only visible when inspecting a State/District/Zone/City/Pincode!) */}
@@ -1848,6 +2089,7 @@ export function App() {
         onOpenPoster={(d) => setPosterDistrict(d)}
         onOpenZoneTerritory={(z) => setTerritoryZone(z)}
         onOpenZoneStudio={(d) => setStudioDistrict(d)}
+        onSplitCityIntoZones={handleSplitCityIntoZones}
       />
       </>
       )}
@@ -1871,7 +2113,7 @@ export function App() {
           zones={computedZones}
           telecallers={db.users.filter((u) => u.role === 'telecaller')}
           onClose={() => setQuickAddOpen(false)}
-          onAutoCreateDistrictZones={(d) => handleAutoSuggestZones(d, 600000)}
+          onAutoCreateDistrictZones={(d) => handleAutoSuggestZones(d, DEFAULT_ZONE_TARGET_POP)}
           onSave={(form) => {
             setQuickAddOpen(false);
             handleSaveDistributor(form);
@@ -1927,14 +2169,49 @@ export function App() {
           defaultTelecaller={
             db.assignments.find((a) => a.districtId === studioDistrict.id)?.telecallerName || 'Unassigned'
           }
+          isDistrictAssigned={db.assignments.some((a) => a.districtId === studioDistrict.id)}
           onClose={() => setStudioDistrict(null)}
           onSaveDistrictZones={handlePublishDistrictZones}
+          onDivideWithNeighbours={divideDistrictGroup}
         />
+      )}
+
+      {/* UNSAVED CHANGES */}
+      {pendingWrites.some((w) => w.error) && (
+        <div
+          role="alert"
+          className="fixed bottom-3 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-1.5rem)] max-w-xl rounded-md px-4 py-3 bg-white border border-expired-line flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+          <div className="min-w-0 flex-1">
+            <div className="font-semibold text-expired">
+              {pendingWrites.length === 1 ? '1 change is' : `${pendingWrites.length} changes are`} not saved in the Google Sheet
+            </div>
+            <div className="text-muted break-words">{pendingWrites.find((w) => w.error)?.error}</div>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={retrying}
+              onClick={handleDiscardPending}
+              className="px-3 py-2 rounded-md bg-white hover:bg-ground disabled:opacity-50 text-ink font-semibold cursor-pointer border border-control"
+            >
+              Discard
+            </button>
+            <button
+              type="button"
+              disabled={retrying}
+              onClick={handleRetryPending}
+              className="px-3 py-2 rounded-md bg-brand hover:bg-brand-dark disabled:opacity-50 text-white font-semibold cursor-pointer"
+            >
+              {retrying ? 'Saving…' : 'Retry'}
+            </button>
+          </div>
+        </div>
       )}
 
       {/* TOAST */}
       {toast && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 hud-glass rounded-full px-4 py-2 text-xs font-bold text-emerald-300 border border-emerald-500/40 shadow-xl">
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 panel rounded-md px-4 py-2 text-xs font-semibold text-brand border border-tint-line">
           {toast}
         </div>
       )}

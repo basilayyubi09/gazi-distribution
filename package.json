@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource/anek-latin": "^5.3.1",
     "lucide-react": "^0.475.0",
     "maplibre-gl": "^5.1.0",
     "react": "^19.0.0",

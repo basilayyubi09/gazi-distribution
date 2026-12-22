@@ -18,9 +18,12 @@ import {
   formatIN,
   formatLakhs,
   isCityDuplicateOrCovered,
-  partitionPolygonVoronoi,
   STATUS_COLORS,
+  districtPopLabel,
+  homeDistrictId,
+  isJoinedDistrict,
 } from '../utils/zoneLogic';
+import { loadTalukaFeatures, shapeTalukas, zoneLabelPoint } from '../utils/talukaShapes';
 
 interface IndiaMap3DProps {
   theme: MapTheme;
@@ -50,38 +53,26 @@ interface IndiaMap3DProps {
 }
 
 // Distinct vibrant state fill colors (inspired by the Mysuru reference infographic!)
-const STATE_FILL_PALETTE = [
-  '#7c3aed', // Violet
-  '#16a34a', // Emerald Green
-  '#ea580c', // Vivid Orange
-  '#0284c7', // Royal Blue
-  '#ca8a04', // Golden Amber
-  '#db2777', // Rose Pink
-  '#0d9488', // Deep Teal
-  '#4f46e5', // Indigo
-  '#65a30d', // Lime Green
-  '#dc2626', // Crimson
-  '#9333ea', // Purple
-  '#0891b2', // Cyan
-];
+const INK = '#22303A';
+const MUTED = '#57666E';
+const BRAND = '#00774B';
+const LABEL_HALO = 'rgba(255, 255, 255, 0.94)';
 
-function getDistinctStateColor(stateId: string): string {
-  let hash = 0;
-  for (let i = 0; i < stateId.length; i++) {
-    hash = (hash * 37 + stateId.charCodeAt(i)) >>> 0;
-  }
-  return STATE_FILL_PALETTE[hash % STATE_FILL_PALETTE.length];
-}
+/** Fills cover the plain map fully and let the photo show through on satellite and streets */
+const FILL_LAYERS: Record<string, string> = {
+  'india-fill': 'fillOpacity',
+  'dist-fill': 'opacity',
+  'city-poly-fill': 'opacity',
+  'zone-fill': 'opacity',
+};
+const fillOpacity = (prop: string, theme: MapTheme): any => ['*', ['get', prop], theme === 'plain' ? 1 : 0.6];
 
 function getRasterStyle(theme: MapTheme, showPlaceLabels = true): maplibregl.StyleSpecification {
   const tiles: Record<MapTheme, string[]> = {
     satellite: [
       'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
     ],
-    dark: [
-      'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
-      'https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
-    ],
+    plain: [],
     terrain: [
       'https://a.tile.openstreetmap.org/{z}/{x}/{y}.png',
       'https://b.tile.openstreetmap.org/{z}/{x}/{y}.png',
@@ -95,7 +86,8 @@ function getRasterStyle(theme: MapTheme, showPlaceLabels = true): maplibregl.Sty
     sources: {
       basemap: {
         type: 'raster',
-        tiles: tiles[theme],
+        // The plain map hides this layer, but the source needs an address
+        tiles: theme === 'plain' ? tiles.satellite : tiles[theme],
         tileSize: 256,
       },
       hybridLabels: {
@@ -110,10 +102,12 @@ function getRasterStyle(theme: MapTheme, showPlaceLabels = true): maplibregl.Sty
       },
     },
     layers: [
+      { id: 'ground', type: 'background', paint: { 'background-color': '#F6F8F8' } },
       {
         id: 'basemap-layer',
         type: 'raster',
         source: 'basemap',
+        layout: { visibility: theme === 'plain' ? 'none' : 'visible' },
         paint: {
           'raster-brightness-max': theme === 'satellite' ? 0.8 : 1,
           'raster-saturation': theme === 'satellite' ? -0.15 : 0,
@@ -126,7 +120,7 @@ function getRasterStyle(theme: MapTheme, showPlaceLabels = true): maplibregl.Sty
         source: 'hybridLabels',
         minzoom: 7.5,
         layout: {
-          visibility: showPlaceLabels ? 'visible' : 'none',
+          visibility: showPlaceLabels && theme !== 'plain' ? 'visible' : 'none',
         },
         paint: {
           'raster-opacity': theme === 'satellite' ? 0.96 : 0.72,
@@ -145,7 +139,7 @@ function getResponsivePadding(): { top: number; bottom: number; left: number; ri
   const isMobile = typeof window !== 'undefined' && window.innerWidth < 640;
   return isMobile
     ? { top: 68, bottom: 72, left: 8, right: 8 }
-    : { top: 96, bottom: 84, left: 48, right: 48 };
+    : { top: 124, bottom: 84, left: 48, right: 48 };
 }
 
 export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
@@ -175,11 +169,12 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
   onSelectPincode,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markersRef = useRef<maplibregl.Marker[]>([]);
   const overviewGeoRef = useRef<any>(null);
   const stateGeoCacheRef = useRef<Record<string, any>>({});
-  const subdistGeoCacheRef = useRef<Record<string, any>>({});
   const [mapReady, setMapReady] = useState(false);
 
   const cityBuilderModeRef = useRef(cityBuilderMode);
@@ -227,6 +222,10 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
       const arr = dZones.get(cz.zone.districtId) || [];
       arr.push(cz);
       dZones.set(cz.zone.districtId, arr);
+      // A zone shared with a small neighbour colours that district too
+      new Set(cz.zone.cities.map((c) => homeDistrictId(c.id))).forEach((home) => {
+        if (home !== cz.zone.districtId) dZones.set(home, [...(dZones.get(home) || []), cz]);
+      });
     });
 
     const dStatus = new Map<string, ZoneStatus>();
@@ -281,7 +280,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
       fitBoundsOptions: { padding: getResponsivePadding() },
       minZoom: 1.5,
       maxZoom: 16,
-      pitch: 14,
+      pitch: 0,
       bearing: 0,
       maxPitch: 68,
       dragPan: true,
@@ -393,10 +392,16 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
     const src = map.getSource('basemap') as maplibregl.RasterTileSource | undefined;
     const nextStyle = getRasterStyle(theme, showPlaceLabels);
     const nextTiles = (nextStyle.sources.basemap as any).tiles;
+    const basemap = nextStyle.layers.find((l) => l.id === 'basemap-layer') as any;
     if (src && typeof (src as any).setTiles === 'function') {
       (src as any).setTiles(nextTiles);
+      map.setLayoutProperty('basemap-layer', 'visibility', basemap.layout.visibility);
+      Object.entries(basemap.paint).forEach(([key, value]) => map.setPaintProperty('basemap-layer', key as any, value as any));
+      Object.entries(FILL_LAYERS).forEach(([id, prop]) => {
+        if (map.getLayer(id)) map.setPaintProperty(id, 'fill-opacity', fillOpacity(prop, theme));
+      });
       if (map.getLayer('basemap-hybrid-labels')) {
-        map.setLayoutProperty('basemap-hybrid-labels', 'visibility', showPlaceLabels ? 'visible' : 'none');
+        map.setLayoutProperty('basemap-hybrid-labels', 'visibility', showPlaceLabels && theme !== 'plain' ? 'visible' : 'none');
         map.setPaintProperty('basemap-hybrid-labels', 'raster-opacity', theme === 'satellite' ? 0.96 : 0.72);
       }
     } else {
@@ -454,7 +459,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
 
       const pad = getResponsivePadding();
 
-      // ================= LEVEL 1: INDIA MAP (EACH STATE IN DISTINCT VIBRANT COLOR + WHITE BORDERS) =================
+      // ================= LEVEL 1: INDIA MAP (STATUS COLOURS) =================
       if (level === 'india' && overviewGeoRef.current) {
         const stateLookupByName = new Map(states.map((s) => [s.name.toLowerCase(), s]));
         const distLookupByKey = new Map(
@@ -469,28 +474,25 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
 
           const dStatus: ZoneStatus = dtObj ? districtStatusMap.get(dtObj.id) || 'plain' : 'plain';
           const sStatus: ZoneStatus = stObj ? stateStatusMap.get(stObj.id) || 'plain' : 'plain';
-          const stateColor = getDistinctStateColor(stObj?.id || stName);
           const isHighPopWhitespace =
             whitespaceMode && dtObj && dStatus === 'plain' && dtObj.population >= 1500000;
 
-          // If filtering by a status (e.g. Red), highlight matching districts; otherwise show vibrant State Colors!
+          // If filtering by a status (e.g. Red), highlight matching districts; otherwise the status of each district
           const fillColor =
             filterStatus !== 'all'
               ? dStatus === filterStatus
                 ? STATUS_COLORS[filterStatus].hex
-                : '#1e293b'
+                : STATUS_COLORS.plain.hex
               : isHighPopWhitespace
-                ? '#facc15'
-                : stateColor;
+                ? '#B9A6D3'
+                : STATUS_COLORS[dStatus].hex;
 
           const opacity =
             filterStatus !== 'all'
               ? dStatus === filterStatus
-                ? 0.85
-                : 0.18
-              : sStatus !== 'plain'
-                ? 0.72
-                : 0.56;
+                ? 1
+                : 0.6
+              : 1;
 
           return {
             ...f,
@@ -516,7 +518,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
           source: 'india-src',
           paint: {
             'fill-color': ['get', 'fillColor'],
-            'fill-opacity': ['get', 'fillOpacity'],
+            'fill-opacity': fillOpacity('fillOpacity', themeRef.current),
           },
         });
 
@@ -526,8 +528,8 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
           type: 'line',
           source: 'india-src',
           paint: {
-            'line-color': 'rgba(255,255,255,0.6)',
-            'line-width': 1.1,
+            'line-color': '#ffffff',
+            'line-width': 0.8,
           },
         });
 
@@ -542,11 +544,11 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
           );
           const tcTag =
             stTelecallers.length === 1
-              ? `\n👤 ${stTelecallers[0]}`
+              ? `\n${stTelecallers[0]}`
               : stTelecallers.length === 2
-                ? `\n👤 ${stTelecallers.join(', ')}`
+                ? `\n${stTelecallers.join(', ')}`
                 : stTelecallers.length > 2
-                  ? `\n👤 ${stTelecallers.length} Telecallers`
+                  ? `\n${stTelecallers.length} Telecallers`
                   : '';
           return {
             type: 'Feature',
@@ -575,13 +577,13 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             'text-padding': 4,
           },
           paint: {
-            'text-color': '#ffffff',
-            'text-halo-color': 'rgba(2, 6, 23, 0.92)',
+            'text-color': INK,
+            'text-halo-color': LABEL_HALO,
             'text-halo-width': 1.8,
           },
         });
 
-        map.fitBounds(INDIA_FIT_BOUNDS, { padding: pad, pitch: 18, bearing: 0, duration: 900 });
+        map.fitBounds(INDIA_FIT_BOUNDS, { padding: pad, pitch: 0, bearing: 0, duration: 900 });
         return;
       }
 
@@ -633,7 +635,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
           const isWhitespace = whitespaceMode && dObj && status === 'plain' && dObj.population >= 1500000;
 
           // District colors strictly represent status (Green / Orange / Red / Available Blue / Plain Slate)
-          const fillColor = isWhitespace ? '#eab308' : STATUS_COLORS[status].hex;
+          const fillColor = isWhitespace ? '#B9A6D3' : STATUS_COLORS[status].hex;
 
           return {
             ...f,
@@ -646,16 +648,12 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
                 level === 'state'
                   ? filterStatus !== 'all'
                     ? status === filterStatus
-                      ? 0.82
-                      : 0.14
-                    : status === 'plain'
-                      ? isWhitespace
-                        ? 0.55
-                        : 0.36
-                      : 0.78
+                      ? 1
+                      : 0.4
+                      : 1
                   : level === 'district' && !(selectedDistrict && computedZones.some((cz) => cz.zone.districtId === selectedDistrict.id))
-                    ? 0.36
-                    : 0.14,
+                    ? 1
+                    : 0.4,
             },
           };
         });
@@ -671,18 +669,18 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
           source: 'dist-src',
           paint: {
             'fill-color': ['get', 'fillColor'],
-            'fill-opacity': ['get', 'opacity'],
+            'fill-opacity': fillOpacity('opacity', themeRef.current),
           },
         });
 
-        // Crisp white borders like the Mysuru reference map!
+        // White borders between districts
         map.addLayer({
           id: 'dist-line',
           type: 'line',
           source: 'dist-src',
           paint: {
-            'line-color': '#ffffff',
-            'line-width': level === 'state' ? 2.0 : 2.8,
+            'line-color': level === 'state' ? '#ffffff' : INK,
+            'line-width': level === 'state' ? 1.6 : 1.2,
             'line-opacity': 0.92,
           },
         });
@@ -697,7 +695,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
               properties: {
                 districtId: d.id,
                 sortKey: isAssigned ? 0 : 10,
-                label: `${d.name}\n${formatLakhs(d.population)} · ${formatIN(d.areaKm2)} km²${isAssigned ? `\n👤 ${mgr}` : ''}`,
+                label: `${d.name}\n${isJoinedDistrict(d) ? districtPopLabel(d) : `${formatLakhs(d.population)} · ${formatIN(d.areaKm2)} km²`}${isAssigned ? `\n${mgr}` : ''}`,
               },
             };
           });
@@ -720,17 +718,17 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
               'text-padding': 2,
             },
             paint: {
-              'text-color': '#ffffff',
-              'text-halo-color': 'rgba(2, 6, 23, 0.95)',
+              'text-color': INK,
+              'text-halo-color': LABEL_HALO,
               'text-halo-width': 1.9,
             },
           });
 
           const sb = (selectedState as any).bbox;
           if (sb) {
-            map.fitBounds([[sb[0], sb[1]], [sb[2], sb[3]]], { padding: pad, pitch: 26, bearing: 0, duration: 900 });
+            map.fitBounds([[sb[0], sb[1]], [sb[2], sb[3]]], { padding: pad, pitch: 0, bearing: 0, duration: 900 });
           } else {
-            map.flyTo({ center: selectedState.center, zoom: selectedState.zoom, pitch: 26, duration: 900 });
+            map.flyTo({ center: selectedState.center, zoom: selectedState.zoom, pitch: 0, duration: 900 });
           }
           return;
         }
@@ -739,68 +737,8 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
       // ================= LEVEL 3+: DISTRICT ZONES -> CITIES -> PINCODES -> VILLAGES =================
       if (selectedDistrict) {
         const slug = (selectedState as any)?.slug || (selectedDistrict as any)?.stateSlug || '';
-        let subdistGeo = slug ? subdistGeoCacheRef.current[slug] : null;
-        if (slug && !subdistGeo) {
-          try {
-            const res = await fetch(`./data/geo/subdistricts/${slug}.geojson`);
-            if (res.ok) {
-              subdistGeo = await res.json();
-              subdistGeoCacheRef.current[slug] = subdistGeo;
-            }
-          } catch (err) {
-            console.error('Failed to load real subdistrict GeoJSON', err);
-          }
-        }
+        const talukaFeatures: any[] = slug ? await loadTalukaFeatures(slug).catch(() => []) : [];
         if (cancelled) return;
-
-        const normGeoName = (s: string) =>
-          String(s || '')
-            .toLowerCase()
-            .replace(/&/g, 'and')
-            .replace(/[^a-z0-9]/g, '');
-
-        const lgdById = new Map<number, any>();
-        const lgdBySdt = new Map<string, any>();
-        const lgdByDtAndName = new Map<string, any>();
-        const lgdByName = new Map<string, any>();
-        if (subdistGeo?.features) {
-          for (const f of subdistGeo.features) {
-            const p = f.properties || {};
-            if (p.subdtLgd) lgdById.set(Number(p.subdtLgd), f);
-            if (p.sdtcode11 && !lgdBySdt.has(String(p.sdtcode11))) {
-              lgdBySdt.set(String(p.sdtcode11), f);
-            }
-            const dn = normGeoName(p.dtname);
-            const sn = normGeoName(p.sdtname);
-            if (dn && sn) lgdByDtAndName.set(`${dn}::${sn}`, f);
-            if (sn && !lgdByName.has(sn)) lgdByName.set(sn, f);
-          }
-        }
-
-        const findRealSubdistFeature = (city: CityGeo): any | null => {
-          if (city.subdtLgd && lgdById.has(Number(city.subdtLgd))) {
-            return lgdById.get(Number(city.subdtLgd));
-          }
-          if (city.sdtcode11 && lgdBySdt.has(String(city.sdtcode11))) {
-            return lgdBySdt.get(String(city.sdtcode11));
-          }
-          const dn = normGeoName(selectedDistrict.name);
-          const cn = normGeoName(city.name);
-          return lgdByDtAndName.get(`${dn}::${cn}`) || lgdByName.get(cn) || null;
-        };
-
-        const getOuterRing = (geom: any): [number, number][] | null => {
-          if (!geom) return null;
-          if (geom.type === 'Polygon') return geom.coordinates[0] || null;
-          if (geom.type === 'MultiPolygon') {
-            let best: [number, number][] | null = null;
-            for (const poly of geom.coordinates || []) {
-              if (poly[0] && (!best || poly[0].length > best.length)) best = poly[0];
-            }
-            return best;
-          }
-          return null;
-        };
 
         const distZones = computedZones.filter(
           (cz) =>
@@ -845,33 +783,12 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
         });
         const allDistrictCities = Array.from(allCitiesMap.values());
 
-        // Match REAL LGD sub-district polygons first; Voronoi fallback ONLY for unmatched custom entries
-        const cityGeomById = new Map<string, any>();
-        const cityPolyById = new Map<string, [number, number][]>();
-        let hasAnyRealCityGeom = false;
-        allDistrictCities.forEach((c) => {
-          const realFeat = findRealSubdistFeature(c);
-          if (realFeat?.geometry) {
-            cityGeomById.set(c.id, realFeat.geometry);
-            const ring = getOuterRing(realFeat.geometry);
-            if (ring && ring.length >= 4) cityPolyById.set(c.id, ring);
-            hasAnyRealCityGeom = true;
-          }
-        });
-
-        const fallbackCities = allDistrictCities.filter((c) => !cityGeomById.has(c.id));
-        if (fallbackCities.length > 0 && !hasAnyRealCityGeom) {
-          const voronoiFallback = partitionPolygonVoronoi(
-            districtParentRing,
-            fallbackCities.map((c) => [c.lng, c.lat])
-          );
-          fallbackCities.forEach((c, idx) => {
-            if (voronoiFallback[idx] && voronoiFallback[idx].length >= 4) {
-              cityPolyById.set(c.id, voronoiFallback[idx]);
-              cityGeomById.set(c.id, { type: 'Polygon', coordinates: [voronoiFallback[idx]] });
-            }
-          });
-        }
+        // Real LGD sub-district boundaries, the same as in the poster, certificate and Zone Studio
+        const {
+          geomById: cityGeomById,
+          ringById: cityPolyById,
+          hasReal: hasAnyRealCityGeom,
+        } = shapeTalukas(allDistrictCities, talukaFeatures, selectedDistrict.name, districtParentRing);
 
         const activeCityZones =
           level === 'city' && selectedCity
@@ -908,17 +825,24 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
         const zoneFeatures = zonesToRender
           .map((cz) => {
             const visible = filterStatus === 'all' || cz.status === filterStatus;
+            const parts = cz.zone.cities.map((c) => cityGeomById.get(c.id)).filter(Boolean) as any[];
             const poly = voronoiPolyById.get(cz.zone.id) || cz.zone.polygon;
-            if (!poly || poly.length < 4) return null;
+            if (parts.length === 0 && (!poly || poly.length < 4)) return null;
             return {
               type: 'Feature',
-              geometry: { type: 'Polygon', coordinates: [poly] },
+              geometry:
+                parts.length > 0
+                  ? {
+                      type: 'MultiPolygon',
+                      coordinates: parts.flatMap((g) => (g.type === 'Polygon' ? [g.coordinates] : g.coordinates)),
+                    }
+                  : { type: 'Polygon', coordinates: [poly] },
               properties: {
                 zoneId: cz.zone.id,
                 fillColor: STATUS_COLORS[cz.status].hex,
-                opacity: level === 'district' ? (visible ? 0.3 : 0.1) : 0.28,
+                opacity: level === 'district' ? (visible ? 1 : 0.35) : 1,
               },
-              _centroid: computePolygonCentroid(poly),
+              _centroid: zoneLabelPoint(cz.zone.cities, cityPolyById) || computePolygonCentroid(poly!),
               _cz: cz,
             };
           })
@@ -943,19 +867,17 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
               const visible =
                 filterStatus === 'all' || (primaryZone ? primaryZone.status === filterStatus : filterStatus === 'plain');
               const fillColor = isPicked
-                ? '#10b981'
+                ? BRAND
                 : primaryZone
                   ? STATUS_COLORS[primaryZone.status].hex
-                  : getDistinctStateColor(city.id);
+                  : STATUS_COLORS.plain.hex;
               return {
                 type: 'Feature',
                 geometry: geom || { type: 'Polygon', coordinates: [poly] },
                 properties: {
                   cityId: city.id,
                   fillColor,
-                  opacity: isPicked ? 0.78 : visible ? (primaryZone ? 0.62 : 0.48) : 0.14,
-                  strokeWidth: primaryZone ? 2.6 : 1.4,
-                  strokeColor: primaryZone ? '#ffffff' : 'rgba(255,255,255,0.82)',
+                  opacity: isPicked || visible ? 1 : 0.35,
                 },
               };
             })
@@ -971,31 +893,26 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             source: 'city-poly-src',
             paint: {
               'fill-color': ['get', 'fillColor'],
-              'fill-opacity': ['get', 'opacity'],
+              'fill-opacity': fillOpacity('opacity', themeRef.current),
             },
           });
 
+          // Thin white lines between Talukas, a dark line around each Zone
+          const { zoneOuterEdges, internalCityEdges } = buildCityGroupedZoneEdges(
+            allDistrictCities,
+            cityPolyById,
+            cityToZoneId
+          );
           if (hasAnyRealCityGeom) {
-            // Render exact 100% REAL LGD Taluka/Tehsil/Mandal borders directly!
             map.addLayer({
               id: 'city-poly-line',
               type: 'line',
               source: 'city-poly-src',
-              paint: {
-                'line-color': ['get', 'strokeColor'],
-                'line-width': ['get', 'strokeWidth'],
-                'line-opacity': 0.95,
-              },
+              paint: { 'line-color': '#ffffff', 'line-width': 1.2 },
             });
-          } else {
-            // Voronoi fallback edge separation
-            const { zoneOuterEdges, internalCityEdges } = buildCityGroupedZoneEdges(
-              allDistrictCities,
-              cityPolyById,
-              cityToZoneId
-            );
-
-            if (internalCityEdges.length > 0) {
+          }
+          {
+            if (!hasAnyRealCityGeom && internalCityEdges.length > 0) {
               map.addSource('city-internal-src', {
                 type: 'geojson',
                 data: {
@@ -1014,14 +931,14 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
                 type: 'line',
                 source: 'city-internal-src',
                 paint: {
-                  'line-color': 'rgba(255,255,255,0.75)',
+                  'line-color': '#ffffff',
                   'line-width': 1.4,
                   'line-dasharray': [2.5, 2],
                 },
               });
             }
 
-            if (zoneOuterEdges.length > 0) {
+            if (distZones.length > 0 && zoneOuterEdges.length > 0) {
               map.addSource('zone-src', {
                 type: 'geojson',
                 data: {
@@ -1040,8 +957,8 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
                 type: 'line',
                 source: 'zone-src',
                 paint: {
-                  'line-color': '#ffffff',
-                  'line-width': 3.2,
+                  'line-color': INK,
+                  'line-width': 1.6,
                   'line-opacity': 0.98,
                 },
               });
@@ -1058,8 +975,8 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
                 geometry: cityGeomById.get(selectedCity.id),
                 properties: {
                   zoneId: pZone?.zone.id || '',
-                  fillColor: pZone ? STATUS_COLORS[pZone.status].hex : getDistinctStateColor(selectedCity.id),
-                  opacity: 0.34,
+                  fillColor: pZone ? STATUS_COLORS[pZone.status].hex : STATUS_COLORS.plain.hex,
+                  opacity: 1,
                 },
               },
             ];
@@ -1074,7 +991,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
                 properties: {
                   zoneId: selectedZone.zone.id,
                   fillColor: STATUS_COLORS[selectedZone.status].hex,
-                  opacity: 0.34,
+                  opacity: 1,
                 },
               }));
             }
@@ -1098,7 +1015,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             source: 'zone-src',
             paint: {
               'fill-color': ['get', 'fillColor'],
-              'fill-opacity': ['get', 'opacity'],
+              'fill-opacity': fillOpacity('opacity', themeRef.current),
             },
           });
 
@@ -1107,8 +1024,8 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             type: 'line',
             source: 'zone-src',
             paint: {
-              'line-color': '#ffffff',
-              'line-width': 3.2,
+              'line-color': INK,
+              'line-width': 1.6,
               'line-opacity': 0.98,
             },
           });
@@ -1125,7 +1042,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             const primaryZone = zonesForCity[0];
             const isPicked = selectedBuilderCityIds.includes(city.id);
             const dotColor = isPicked
-              ? '#10b981'
+              ? BRAND
               : primaryZone
                 ? STATUS_COLORS[primaryZone.status].hex
                 : '#ffffff';
@@ -1137,7 +1054,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
               primaryZone && primaryZone.zone.managedBy && primaryZone.zone.managedBy !== 'Unassigned'
                 ? primaryZone.zone.managedBy
                 : distOwner;
-            const tcShort = zoneMgr !== 'Unassigned' ? ` · 👤 ${zoneMgr}` : '';
+            const tcShort = zoneMgr !== 'Unassigned' ? ` · ${zoneMgr}` : '';
             const zBadge = primaryZone
               ? ` · Z${Number(zNum || 1)}${primaryZone.zone.distributor ? ` (${primaryZone.daysLeft}d)` : ' OPEN'}`
               : '';
@@ -1148,7 +1065,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
               properties: {
                 cityId: city.id,
                 dotColor,
-                strokeColor: isPicked ? '#a7f3d0' : '#020617',
+                strokeColor: isPicked ? BRAND : '#ffffff',
                 radius: isPicked ? 7 : 4.5,
                 label: `${isPicked ? '✓ ' : ''}${city.name}${zBadge}\n${formatLakhs(city.population)} · ${formatIN(city.areaKm2)} km²${tcShort}`,
               },
@@ -1205,8 +1122,8 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
                 'text-padding': 2,
               },
               paint: {
-                'text-color': '#ffffff',
-                'text-halo-color': 'rgba(2, 6, 23, 0.95)',
+                'text-color': INK,
+                'text-halo-color': LABEL_HALO,
                 'text-halo-width': 2,
               },
             });
@@ -1224,8 +1141,8 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
               source: 'pincode-src',
               paint: {
                 'circle-radius': 3.5,
-                'circle-color': '#38bdf8',
-                'circle-stroke-color': '#020617',
+                'circle-color': INK,
+                'circle-stroke-color': '#ffffff',
                 'circle-stroke-width': 1.2,
               },
             });
@@ -1243,8 +1160,8 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
                 'text-padding': 2,
               },
               paint: {
-                'text-color': '#7dd3fc',
-                'text-halo-color': 'rgba(2, 6, 23, 0.95)',
+                'text-color': INK,
+                'text-halo-color': LABEL_HALO,
                 'text-halo-width': 1.6,
               },
             });
@@ -1263,9 +1180,9 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
 
           const bbox = selectedDistrict.bbox;
           if (bbox) {
-            map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding: pad, pitch: 20, duration: 900, maxZoom: 11.4 });
+            map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding: pad, pitch: 0, duration: 900, maxZoom: 11.4 });
           } else {
-            map.flyTo({ center: selectedDistrict.center, zoom: 9.2, pitch: 20, duration: 900 });
+            map.flyTo({ center: selectedDistrict.center, zoom: 9.2, pitch: 0, duration: 900 });
           }
           return;
         }
@@ -1315,8 +1232,8 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
               'text-padding': 4,
             },
             paint: {
-              'text-color': '#ffffff',
-              'text-halo-color': 'rgba(2, 6, 23, 0.96)',
+              'text-color': INK,
+              'text-halo-color': LABEL_HALO,
               'text-halo-width': 2,
             },
           });
@@ -1363,8 +1280,8 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
               minzoom: 9.2,
               paint: {
                 'circle-radius': 2.8,
-                'circle-color': '#fde047',
-                'circle-stroke-color': '#020617',
+                'circle-color': MUTED,
+                'circle-stroke-color': '#ffffff',
                 'circle-stroke-width': 1,
               },
             });
@@ -1383,8 +1300,8 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
                 'text-padding': 4,
               },
               paint: {
-                'text-color': '#fef08a',
-                'text-halo-color': 'rgba(2, 6, 23, 0.94)',
+                'text-color': MUTED,
+                'text-halo-color': LABEL_HALO,
                 'text-halo-width': 1.6,
               },
             });
@@ -1397,7 +1314,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             } catch {}
           }
 
-          map.flyTo({ center: selectedZone.zone.center, zoom: 10.1, pitch: 28, duration: 900 });
+          map.flyTo({ center: selectedZone.zone.center, zoom: 10.1, pitch: 0, duration: 900 });
           return;
         }
 
@@ -1425,8 +1342,8 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
                     geometry: { type: 'Polygon', coordinates: [selCityPoly] },
                     properties: {
                       cityId: selectedCity.id,
-                      fillColor: cityZones[0] ? STATUS_COLORS[cityZones[0].status].hex : '#0ea5e9',
-                      opacity: 0.42,
+                      fillColor: cityZones[0] ? STATUS_COLORS[cityZones[0].status].hex : STATUS_COLORS.plain.hex,
+                      opacity: 1,
                     },
                   },
                 ] as any,
@@ -1438,7 +1355,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
               source: 'city-poly-src',
               paint: {
                 'fill-color': ['get', 'fillColor'],
-                'fill-opacity': ['get', 'opacity'],
+                'fill-opacity': fillOpacity('opacity', themeRef.current),
               },
             });
             map.addLayer({
@@ -1465,7 +1382,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
               geometry: { type: 'Point', coordinates: [cCenterLng, cCenterLat] },
               properties: {
                 cityId: selectedCity.id,
-                dotColor: cityZones[0] ? STATUS_COLORS[cityZones[0].status].hex : '#38bdf8',
+                dotColor: cityZones[0] ? STATUS_COLORS[cityZones[0].status].hex : INK,
                 strokeColor: '#ffffff',
                 radius: 7.5,
                 label: `${selectedCity.name}\n${formatIN(selectedCity.population)} · ${formatIN(selectedCity.areaKm2)} km²`,
@@ -1500,8 +1417,8 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
               'text-allow-overlap': true,
             },
             paint: {
-              'text-color': '#ffffff',
-              'text-halo-color': 'rgba(2, 6, 23, 0.96)',
+              'text-color': INK,
+              'text-halo-color': LABEL_HALO,
               'text-halo-width': 2.2,
             },
           });
@@ -1530,8 +1447,8 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
                 'text-allow-overlap': true,
               },
               paint: {
-                'text-color': '#fef08a',
-                'text-halo-color': 'rgba(2, 6, 23, 0.96)',
+                'text-color': MUTED,
+                'text-halo-color': LABEL_HALO,
                 'text-halo-width': 2,
               },
             });
@@ -1563,7 +1480,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
               source: 'pincode-src',
               paint: {
                 'circle-radius': 5,
-                'circle-color': '#38bdf8',
+                'circle-color': INK,
                 'circle-stroke-color': '#ffffff',
                 'circle-stroke-width': 1.8,
               },
@@ -1581,8 +1498,8 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
                 'text-allow-overlap': true,
               },
               paint: {
-                'text-color': '#7dd3fc',
-                'text-halo-color': 'rgba(2, 6, 23, 0.95)',
+                'text-color': INK,
+                'text-halo-color': LABEL_HALO,
                 'text-halo-width': 1.8,
               },
             });
@@ -1630,8 +1547,8 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
               minzoom: 9.2,
               paint: {
                 'circle-radius': 3,
-                'circle-color': '#fde047',
-                'circle-stroke-color': '#020617',
+                'circle-color': MUTED,
+                'circle-stroke-color': '#ffffff',
                 'circle-stroke-width': 1,
               },
             });
@@ -1650,8 +1567,8 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
                 'text-padding': 4,
               },
               paint: {
-                'text-color': '#fef08a',
-                'text-halo-color': 'rgba(2, 6, 23, 0.94)',
+                'text-color': MUTED,
+                'text-halo-color': LABEL_HALO,
                 'text-halo-width': 1.6,
               },
             });
@@ -1664,7 +1581,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             } catch {}
           }
 
-          map.flyTo({ center: [cCenterLng, cCenterLat], zoom: 11.1, pitch: 30, duration: 900 });
+          map.flyTo({ center: [cCenterLng, cCenterLat], zoom: 11.1, pitch: 0, duration: 900 });
           return;
         }
 
@@ -1693,7 +1610,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             source: 'pincode-src',
             paint: {
               'circle-radius': 7,
-              'circle-color': '#38bdf8',
+              'circle-color': INK,
               'circle-stroke-color': '#ffffff',
               'circle-stroke-width': 2.2,
             },
@@ -1711,8 +1628,8 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
               'text-allow-overlap': true,
             },
             paint: {
-              'text-color': '#7dd3fc',
-              'text-halo-color': 'rgba(2, 6, 23, 0.96)',
+              'text-color': INK,
+              'text-halo-color': LABEL_HALO,
               'text-halo-width': 2,
             },
           });
@@ -1738,8 +1655,8 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
               source: 'village-src',
               paint: {
                 'circle-radius': 4.5,
-                'circle-color': '#facc15',
-                'circle-stroke-color': '#020617',
+                'circle-color': MUTED,
+                'circle-stroke-color': '#ffffff',
                 'circle-stroke-width': 1.5,
               },
             });
@@ -1756,14 +1673,14 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
                 'text-allow-overlap': true,
               },
               paint: {
-                'text-color': '#fef08a',
-                'text-halo-color': 'rgba(2, 6, 23, 0.95)',
+                'text-color': MUTED,
+                'text-halo-color': LABEL_HALO,
                 'text-halo-width': 1.8,
               },
             });
           }
 
-          map.flyTo({ center: [selectedPincode.lng, selectedPincode.lat], zoom: 12.6, pitch: 34, duration: 900 });
+          map.flyTo({ center: [selectedPincode.lng, selectedPincode.lat], zoom: 12.6, pitch: 0, duration: 900 });
         }
       }
     };

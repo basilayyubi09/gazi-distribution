@@ -102,40 +102,40 @@ export const InstallAppButton: React.FC<InstallAppButtonProps> = ({
         title="Install GAZI WELLNESS App on Mobile or Desktop"
         className={
           fullWidth
-            ? 'w-full py-2.5 px-4 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-200 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition'
+            ? 'w-full py-2.5 px-4 rounded-md bg-white hover:bg-ground border border-control text-ink font-semibold text-xs flex items-center justify-center gap-2 cursor-pointer transition'
             : compact
-            ? 'px-2.5 py-1.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 font-bold text-[11px] flex items-center gap-1 cursor-pointer transition'
-            : 'px-3 py-1.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition'
+            ? 'px-2.5 py-1.5 rounded-md bg-white hover:bg-ground border border-control text-ink font-semibold text-xs flex items-center gap-1 cursor-pointer transition'
+            : 'px-3 py-1.5 rounded-md bg-white hover:bg-ground border border-control text-ink font-semibold text-xs flex items-center gap-1.5 cursor-pointer transition'
         }
       >
         {justInstalled ? (
           <>
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+            <CheckCircle2 className="w-3.5 h-3.5 text-brand" />
             <span>Installed</span>
           </>
         ) : (
           <>
-            <Download className="w-3.5 h-3.5 text-sky-300" />
-            <span>{compact ? 'Install' : 'Install App'}</span>
+            <Download className="w-3.5 h-3.5 text-ink" />
+            <span className={compact ? 'sr-only' : ''}>Install App</span>
           </>
         )}
       </button>
 
       {showGuide && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-2xl bg-slate-900 border border-white/15 p-5 shadow-2xl space-y-4 text-xs text-slate-200 max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-ink/50 flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-md bg-white border border-line p-5 space-y-4 text-xs text-ink max-h-[90vh] overflow-y-auto">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <img
                   src="./icon-192.png"
                   alt="Gazi Wellness"
-                  className="w-10 h-10 rounded-xl border border-emerald-400/40 object-cover"
+                  className="w-10 h-10 rounded-md border border-tint-line object-cover"
                 />
                 <div>
-                  <h3 className="text-sm font-extrabold text-white">
+                  <h3 className="text-sm font-semibold text-ink">
                     Install GAZI WELLNESS App
                   </h3>
-                  <p className="text-[11px] text-emerald-300 font-semibold">
+                  <p className="text-xs text-brand font-semibold">
                     Mobile & Desktop Home Screen App (No Play Store needed)
                   </p>
                 </div>
@@ -144,7 +144,7 @@ export const InstallAppButton: React.FC<InstallAppButtonProps> = ({
                 type="button"
                 onClick={() => setShowGuide(false)}
                 aria-label="Close install guide"
-                className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+                className="p-1.5 rounded-md hover:bg-ground text-muted hover:text-ink cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -154,7 +154,7 @@ export const InstallAppButton: React.FC<InstallAppButtonProps> = ({
               <button
                 type="button"
                 onClick={handleInstallClick}
-                className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full py-2.5 rounded-md bg-brand hover:bg-brand-dark text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Download className="w-4 h-4" /> 1-Tap Install Now
               </button>
@@ -162,28 +162,28 @@ export const InstallAppButton: React.FC<InstallAppButtonProps> = ({
 
             {/* Android Chrome */}
             <div
-              className={`p-3.5 rounded-xl border space-y-1.5 ${
+              className={`p-3.5 rounded-md border space-y-1.5 ${
                 platform === 'android'
-                  ? 'bg-emerald-500/10 border-emerald-400/40'
-                  : 'bg-white/5 border-white/10'
+                  ? 'bg-tint border-tint-line'
+                  : 'bg-white border-line'
               }`}
             >
-              <div className="font-extrabold text-white flex items-center gap-1.5">
-                <Smartphone className="w-4 h-4 text-emerald-400" />
+              <div className="font-semibold text-ink flex items-center gap-1.5">
+                <Smartphone className="w-4 h-4 text-brand" />
                 Android Mobile (Google Chrome)
                 {platform === 'android' && (
-                  <span className="ml-auto px-2 py-0.5 rounded-full bg-emerald-500 text-slate-950 text-[10px]">
+                  <span className="ml-auto px-2 py-0.5 rounded-md bg-brand text-white text-xs">
                     Your Device
                   </span>
                 )}
               </div>
-              <ol className="list-decimal pl-4 space-y-1 text-slate-300">
+              <ol className="list-decimal pl-4 space-y-1 text-muted">
                 <li>
                   Website ko <strong>Google Chrome</strong> mein kholein.
                 </li>
                 <li>
                   Upar right corner mein{' '}
-                  <strong className="inline-flex items-center gap-0.5 text-white">
+                  <strong className="inline-flex items-center gap-0.5 text-ink">
                     <MoreVertical className="w-3 h-3" /> 3-Dots Menu
                   </strong>{' '}
                   par tap karein.
@@ -198,22 +198,22 @@ export const InstallAppButton: React.FC<InstallAppButtonProps> = ({
 
             {/* iPhone / iPad Safari */}
             <div
-              className={`p-3.5 rounded-xl border space-y-1.5 ${
+              className={`p-3.5 rounded-md border space-y-1.5 ${
                 platform === 'ios'
-                  ? 'bg-sky-500/10 border-sky-400/40'
-                  : 'bg-white/5 border-white/10'
+                  ? 'bg-ground border-line'
+                  : 'bg-white border-line'
               }`}
             >
-              <div className="font-extrabold text-white flex items-center gap-1.5">
-                <Share className="w-4 h-4 text-sky-400" />
+              <div className="font-semibold text-ink flex items-center gap-1.5">
+                <Share className="w-4 h-4 text-ink" />
                 iPhone / iPad (Safari Browser)
                 {platform === 'ios' && (
-                  <span className="ml-auto px-2 py-0.5 rounded-full bg-sky-400 text-slate-950 text-[10px]">
+                  <span className="ml-auto px-2 py-0.5 rounded-md bg-white text-ink text-xs border border-control hover:bg-ground">
                     Your Device
                   </span>
                 )}
               </div>
-              <ol className="list-decimal pl-4 space-y-1 text-slate-300">
+              <ol className="list-decimal pl-4 space-y-1 text-muted">
                 <li>
                   Link ko <strong>Safari</strong> browser mein kholein.
                 </li>
@@ -229,22 +229,22 @@ export const InstallAppButton: React.FC<InstallAppButtonProps> = ({
 
             {/* Desktop Chrome / Edge */}
             <div
-              className={`p-3.5 rounded-xl border space-y-1.5 ${
+              className={`p-3.5 rounded-md border space-y-1.5 ${
                 platform === 'desktop'
-                  ? 'bg-amber-500/10 border-amber-400/40'
-                  : 'bg-white/5 border-white/10'
+                  ? 'bg-ground border-line'
+                  : 'bg-white border-line'
               }`}
             >
-              <div className="font-extrabold text-white flex items-center gap-1.5">
-                <Monitor className="w-4 h-4 text-amber-400" />
+              <div className="font-semibold text-ink flex items-center gap-1.5">
+                <Monitor className="w-4 h-4 text-ink" />
                 Windows / Mac Laptop (Chrome ya Edge)
                 {platform === 'desktop' && (
-                  <span className="ml-auto px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px]">
+                  <span className="ml-auto px-2 py-0.5 rounded-md bg-white text-ink text-xs border border-control hover:bg-ground">
                     Your Device
                   </span>
                 )}
               </div>
-              <ol className="list-decimal pl-4 space-y-1 text-slate-300">
+              <ol className="list-decimal pl-4 space-y-1 text-muted">
                 <li>
                   Address bar ke right side mein <strong>Install icon (⊕ / 🖥️)</strong> par click karein.
                 </li>
@@ -257,7 +257,7 @@ export const InstallAppButton: React.FC<InstallAppButtonProps> = ({
             <button
               type="button"
               onClick={() => setShowGuide(false)}
-              className="w-full py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-white font-bold cursor-pointer"
+              className="w-full py-2.5 rounded-md bg-white hover:bg-ground text-ink font-semibold cursor-pointer border border-control"
             >
               Got It
             </button>

@@ -13,7 +13,7 @@ import {
   Pencil,
   Phone,
   Plus,
-  Sparkles,
+  Scissors,
   Trash2,
   UserCheck,
   X,
@@ -33,7 +33,10 @@ import {
   buildWhatsAppRenewalUrl,
   formatIN,
   formatLakhs,
+  baseCityId,
+  districtPopLabel,
   getRecommendedZoneCount,
+  isJoinedDistrict,
   isCityDuplicateOrCovered,
   STATUS_COLORS,
   ZONE_VISUAL_PALETTE,
@@ -71,6 +74,7 @@ interface SlideInspectorProps {
   onOpenPoster: (district: DistrictRecord) => void;
   onOpenZoneTerritory?: (zone: ZoneComputed) => void;
   onOpenZoneStudio?: (district: DistrictRecord) => void;
+  onSplitCityIntoZones?: (district: DistrictRecord, city: CityGeo, parts: number) => void;
 }
 
 export const SlideInspector: React.FC<SlideInspectorProps> = ({
@@ -104,8 +108,10 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
   onOpenPoster,
   onOpenZoneTerritory,
   onOpenZoneStudio,
+  onSplitCityIntoZones,
 }) => {
   const [zoneCount, setZoneCount] = React.useState(5);
+  const [citySplitParts, setCitySplitParts] = React.useState(3);
   const [pickedFreeCityIds, setPickedFreeCityIds] = React.useState<string[]>([]);
   const [editingZoneId, setEditingZoneId] = React.useState<string | null>(null);
   const [draftZoneName, setDraftZoneName] = React.useState('');
@@ -137,20 +143,20 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
   return (
     <aside
       aria-label="Territory Inspector"
-      className="fixed z-30 right-0 left-0 bottom-0 md:left-auto md:right-3 md:top-20 md:bottom-6 md:w-[390px] hud-glass rounded-t-3xl md:rounded-2xl flex flex-col max-h-[70vh] md:max-h-none overflow-hidden transition-all"
+      className="fixed z-30 right-0 left-0 bottom-0 md:left-auto md:right-3 md:top-[104px] md:bottom-6 md:w-[390px] panel rounded-t-md md:rounded-md flex flex-col max-h-[70vh] md:max-h-none overflow-hidden transition-all"
     >
       {/* Mobile Drag Handle */}
       <div className="md:hidden flex justify-center pt-2 pb-0.5">
-        <span className="w-10 h-1 rounded-full bg-white/25" />
+        <span className="w-10 h-1 rounded-full bg-ground" />
       </div>
       {/* Header */}
-      <div className="px-4 py-3 border-b border-white/10 flex items-start justify-between gap-3">
+      <div className="px-4 py-3 border-b border-line flex items-start justify-between gap-3">
         <div className="min-w-0">
           {selectedZone && (level === 'zone' || level === 'city' || level === 'pincode') ? (
             <>
               <div className="flex items-center gap-2">
-                <span className="font-mono text-xs font-bold text-emerald-400">{selectedZone.zone.id}</span>
-                <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${STATUS_COLORS[selectedZone.status].badgeClass}`}>
+                <span className="tabular-nums text-xs font-semibold text-brand">{selectedZone.zone.id}</span>
+                <span className={`text-xs font-semibold px-2 py-0.5 rounded-md ${STATUS_COLORS[selectedZone.status].badgeClass}`}>
                   {STATUS_COLORS[selectedZone.status].short}
                 </span>
               </div>
@@ -159,7 +165,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                   <input
                     value={draftZoneName}
                     onChange={(e) => setDraftZoneName(e.target.value)}
-                    className="flex-1 min-w-0 rounded-lg bg-slate-900 border border-emerald-400/50 px-2 py-1 text-xs text-white font-bold"
+                    className="flex-1 min-w-0 rounded-md bg-white border border-tint-line px-2 py-1 text-xs text-ink font-semibold"
                     placeholder="Zone Name"
                   />
                   <button
@@ -168,21 +174,21 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                       onRenameZone(selectedZone.zone.id, draftZoneName);
                       setEditingZoneId(null);
                     }}
-                    className="px-2 py-1 rounded-lg bg-emerald-500 text-slate-950 font-extrabold text-[11px] cursor-pointer"
+                    className="px-2 py-1 rounded-md bg-brand text-white font-semibold text-xs cursor-pointer"
                   >
                     Save
                   </button>
                   <button
                     type="button"
                     onClick={() => setEditingZoneId(null)}
-                    className="px-1.5 py-1 rounded-lg bg-white/10 text-slate-300 text-[11px] cursor-pointer"
+                    className="px-1.5 py-1 rounded-md bg-ground text-muted text-xs cursor-pointer"
                   >
                     ✕
                   </button>
                 </div>
               ) : (
                 <div className="flex items-center gap-1.5 mt-0.5">
-                  <h2 className="text-sm font-bold text-white truncate">{selectedZone.zone.name}</h2>
+                  <h2 className="text-sm font-semibold text-ink truncate">{selectedZone.zone.name}</h2>
                   {canEdit && onRenameZone && (
                     <button
                       type="button"
@@ -191,34 +197,34 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                         setEditingZoneId(selectedZone.zone.id);
                         setDraftZoneName(selectedZone.zone.name);
                       }}
-                      className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-emerald-300 cursor-pointer shrink-0"
+                      className="p-1 rounded hover:bg-ground text-muted hover:text-brand-dark cursor-pointer shrink-0"
                     >
                       <Pencil className="w-3.5 h-3.5" />
                     </button>
                   )}
                 </div>
               )}
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-muted">
                 {selectedZone.zone.districtName}, {selectedZone.zone.stateName}
               </p>
             </>
           ) : (level === 'city' || level === 'pincode') && selectedCity && !activeZone ? (
             <>
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-sky-400">
+              <span className="text-xs font-semibold text-ink">
                 Open Taluka · Not Zoned Yet
               </span>
-              <h2 className="text-base font-bold text-white truncate">{selectedCity.name}</h2>
-              <p className="text-xs text-slate-400">
+              <h2 className="text-base font-semibold text-ink truncate">{selectedCity.name}</h2>
+              <p className="text-xs text-muted">
                 {selectedDistrict?.name}, {selectedDistrict?.stateName} · {selectedCity.pincodes.length} Pincodes
               </p>
             </>
           ) : selectedDistrict && level === 'district' ? (
             <>
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
+              <span className="text-xs font-semibold text-brand">
                 {selectedDistrict.stateName} · District View
               </span>
-              <h2 className="text-base font-bold text-white truncate">{selectedDistrict.name} District</h2>
-              <div className="text-xs text-slate-400 flex items-center gap-1.5 flex-wrap">
+              <h2 className="text-base font-semibold text-ink truncate">{selectedDistrict.name} District</h2>
+              <div className="text-xs text-muted flex items-center gap-1.5 flex-wrap">
                 <span>District Telecaller:</span>
                 {canEdit && onAssignDistrictTelecaller && telecallers.length > 0 ? (
                   <select
@@ -231,7 +237,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                         onAssignDistrictTelecaller(selectedDistrict.id, match);
                       }
                     }}
-                    className="rounded-lg bg-slate-900 border border-emerald-400/40 px-2 py-0.5 text-[11px] font-bold text-emerald-300 cursor-pointer"
+                    className="rounded-md bg-white border border-tint-line px-2 py-0.5 text-xs font-semibold text-brand cursor-pointer"
                   >
                     <option value="Unassigned">Unassigned</option>
                     {telecallers.map((t) => (
@@ -239,17 +245,17 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                     ))}
                   </select>
                 ) : (
-                  <span className="text-emerald-300 font-bold">{assignedTelecaller}</span>
+                  <span className="text-brand font-semibold">{assignedTelecaller}</span>
                 )}
               </div>
             </>
           ) : selectedState ? (
             <>
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
+              <span className="text-xs font-semibold text-brand">
                 {selectedState.type} Overview
               </span>
-              <h2 className="text-base font-bold text-white truncate">{selectedState.name}</h2>
-              <p className="text-xs text-slate-400">
+              <h2 className="text-base font-semibold text-ink truncate">{selectedState.name}</h2>
+              <p className="text-xs text-muted">
                 {selectedState.districtsCount} Districts · {formatIN(selectedState.areaKm2)} km²
               </p>
             </>
@@ -259,7 +265,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
         <button
           onClick={onClose}
           aria-label="Close inspector"
-          className="p-2 rounded-xl hover:bg-white/10 text-slate-300 transition shrink-0 min-w-[36px] min-h-[36px] flex items-center justify-center"
+          className="p-2 rounded-md hover:bg-ground text-muted transition shrink-0 min-w-[36px] min-h-[36px] flex items-center justify-center"
         >
           <X className="w-4 h-4" />
         </button>
@@ -271,35 +277,37 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
         {level === 'state' && selectedState && (
           <>
             <div className="grid grid-cols-2 gap-2.5">
-              <div className="p-3 rounded-xl bg-white/5 border border-white/10">
-                <div className="text-slate-400">Population</div>
-                <div className="text-sm font-bold text-white mt-0.5">{formatIN(selectedState.population)}</div>
+              <div className="p-3 rounded-md bg-white border border-line">
+                <div className="text-muted">Population</div>
+                <div className="text-sm font-semibold text-ink mt-0.5">{formatIN(selectedState.population)}</div>
               </div>
-              <div className="p-3 rounded-xl bg-white/5 border border-white/10">
-                <div className="text-slate-400">Total Area</div>
-                <div className="text-sm font-bold text-white mt-0.5">{formatIN(selectedState.areaKm2)} km²</div>
+              <div className="p-3 rounded-md bg-white border border-line">
+                <div className="text-muted">Total Area</div>
+                <div className="text-sm font-semibold text-ink mt-0.5">{formatIN(selectedState.areaKm2)} km²</div>
               </div>
             </div>
 
             <div className="space-y-2">
-              <div className="text-slate-300 font-semibold flex items-center justify-between">
+              <div className="text-muted font-semibold flex items-center justify-between">
                 <span>Districts in {selectedState.name} ({stateDistricts.length})</span>
-                <span className="text-[11px] text-slate-400">Tap to fly in 3D</span>
+                <span className="text-xs text-muted">Tap to open</span>
               </div>
               <div className="space-y-1.5">
                 {stateDistricts.map((d) => (
                   <button
                     key={d.id}
                     onClick={() => onSelectDistrict(d.id)}
-                    className="w-full text-left p-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 flex items-center justify-between gap-2 transition"
+                    className="w-full text-left p-2.5 rounded-md bg-white hover:bg-ground border border-control flex items-center justify-between gap-2 transition"
                   >
                     <div className="min-w-0">
-                      <div className="font-semibold text-white truncate">{d.name}</div>
-                      <div className="text-[11px] text-slate-400">
-                        {formatLakhs(d.population)} · {formatIN(d.areaKm2)} km² · {d.cities.length} Talukas · {d.pincodesCount} pins
+                      <div className="font-semibold text-ink truncate">{d.name}</div>
+                      <div className="text-xs text-muted">
+                        {isJoinedDistrict(d)
+                          ? districtPopLabel(d)
+                          : `${formatLakhs(d.population)} · ${formatIN(d.areaKm2)} km² · ${d.cities.length} Talukas · ${d.pincodesCount} pins`}
                       </div>
                     </div>
-                    <ChevronRight className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <ChevronRight className="w-4 h-4 text-brand shrink-0" />
                   </button>
                 ))}
               </div>
@@ -308,40 +316,62 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
         )}
 
         {/* ================= DISTRICT LEVEL (Mysuru / Hyderabad Style Summary Table + Precision Zone Manager) ================= */}
-        {level === 'district' && selectedDistrict && (
+        {level === 'district' && selectedDistrict?.sharedWith && (
+          <div className="p-2.5 rounded-md bg-soon-tint border border-soon-line text-xs text-soon">
+            {selectedDistrict.cities.length === 0
+              ? `${selectedDistrict.name} has too few people for its own zone. All its Talukas are in the zones of:`
+              : `Some Talukas of ${selectedDistrict.name} are in the zones of:`}
+            <div className="flex flex-wrap gap-1.5 mt-1.5">
+              {selectedDistrict.sharedWith.map((name) => {
+                const host = stateDistricts.find((d) => d.name === name);
+                return (
+                  <button
+                    key={name}
+                    onClick={() => host && onSelectDistrict(host.id)}
+                    className="px-2 py-1 rounded-md bg-ground border border-line font-semibold"
+                  >
+                    {name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {level === 'district' && selectedDistrict && !(selectedDistrict.sharedWith && selectedDistrict.cities.length === 0) && (
           <>
             {/* Top 3 Summary KPI Cards matching Mysuru/Hyderabad Poster + Area */}
             <div className="grid grid-cols-3 gap-1.5">
-              <div className="p-2 rounded-xl bg-emerald-950/60 border border-emerald-500/30">
-                <div className="text-[9.5px] uppercase tracking-wide text-emerald-300 font-semibold">
+              <div className="p-2 rounded-md bg-tint border border-tint-line">
+                <div className="text-xs text-brand font-semibold">
                   Pop (2026 Est.)
                 </div>
-                <div className="text-xs font-black text-white mt-0.5">
+                <div className="text-xs font-semibold text-ink mt-0.5">
                   {formatIN(selectedDistrict.population)}
                 </div>
                 {selectedDistrict.census2011Population && (
-                  <div className="text-[9px] text-emerald-200/80 mt-0.5">
+                  <div className="text-xs text-brand mt-0.5">
                     C2011: {formatIN(selectedDistrict.census2011Population)}
                   </div>
                 )}
               </div>
-              <div className="p-2 rounded-xl bg-sky-950/50 border border-sky-500/30">
-                <div className="text-[9.5px] uppercase tracking-wide text-sky-300 font-semibold">
+              <div className="p-2 rounded-md bg-ground border border-line">
+                <div className="text-xs text-ink font-semibold">
                   Area (km²)
                 </div>
-                <div className="text-xs font-black text-white mt-0.5">
+                <div className="text-xs font-semibold text-ink mt-0.5">
                   {formatIN(selectedDistrict.areaKm2)} km²
                 </div>
               </div>
-              <div className="p-2 rounded-xl bg-white/5 border border-white/15">
-                <div className="text-[9.5px] uppercase tracking-wide text-slate-300 font-semibold">
+              <div className="p-2 rounded-md bg-white border border-line">
+                <div className="text-xs text-muted font-semibold">
                   Avg / Zone
                 </div>
-                <div className="text-xs font-black text-white mt-0.5">
+                <div className="text-xs font-semibold text-ink mt-0.5">
                   {formatLakhs(
                     Math.round(
                       selectedDistrict.population /
-                        Math.max(1, districtZones.length || Math.round(selectedDistrict.population / 600000))
+                        Math.max(1, districtZones.length || getRecommendedZoneCount(selectedDistrict))
                     )
                   )}
                 </div>
@@ -351,19 +381,18 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
             {districtZones.length > 0 && (
               <button
                 onClick={() => onOpenPoster(selectedDistrict)}
-                className="w-full py-2.5 px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-200 font-bold flex items-center justify-center gap-2 transition cursor-pointer"
+                className="w-full py-2.5 px-3 rounded-md bg-tint hover:bg-tint-line border border-tint-line text-brand font-semibold flex items-center justify-center gap-2 transition cursor-pointer"
               >
-                <Sparkles className="w-4 h-4 text-emerald-300" />
                 Open Mysuru-Style Map Poster (PNG)
               </button>
             )}
 
             {/* Flexible Whole-Taluka OR Target-Population Micro-Zone Builder */}
             {canEdit && (
-              <div className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2">
+              <div className="p-3 rounded-md bg-white border border-line space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-emerald-300">Divide District into Zones</span>
-                  <span className="text-[11px] text-slate-300">
+                  <span className="font-semibold text-brand">Divide District into Zones</span>
+                  <span className="text-xs text-muted">
                     {selectedDistrict.cities.length} Talukas
                   </span>
                 </div>
@@ -379,9 +408,8 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenZoneStudio(selectedDistrict)}
-                    className="w-full py-2 px-3 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="w-full py-2 px-3 rounded-md bg-white hover:bg-ground border border-control text-ink font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
                   >
-                    <Sparkles className="w-3.5 h-3.5" />
                     Open Advanced Zone Studio (MOQ, Merge & Custom Cities)
                   </button>
                 )}
@@ -390,12 +418,12 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
 
             {/* All Talukas under this District (Always Visible & Clickable) */}
             {selectedDistrict.cities.length > 0 && (
-              <div className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2">
+              <div className="p-3 rounded-md bg-white border border-line space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-white text-xs">
+                  <span className="font-semibold text-ink text-xs">
                     All Talukas in {selectedDistrict.name} ({selectedDistrict.cities.length})
                   </span>
-                  <span className="text-[10px] text-slate-400">Tap any Taluka</span>
+                  <span className="text-xs text-muted">Tap any Taluka</span>
                 </div>
                 <div className="grid grid-cols-1 gap-1 max-h-48 overflow-y-auto thin-scroll">
                   {selectedDistrict.cities.map((taluka) => {
@@ -407,24 +435,24 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                         type="button"
                         key={taluka.id}
                         onClick={() => onSelectCity(taluka.id)}
-                        className="w-full text-left px-2.5 py-1.5 rounded-lg bg-slate-900/75 hover:bg-slate-800 border border-white/10 flex items-center justify-between gap-2 cursor-pointer"
+                        className="w-full text-left px-2.5 py-1.5 rounded-md bg-white hover:bg-ground border border-line flex items-center justify-between gap-2 cursor-pointer"
                       >
                         <div className="min-w-0">
-                          <div className="text-[11.5px] font-semibold text-white truncate">
+                          <div className="text-xs font-semibold text-ink truncate">
                             {taluka.name}
                           </div>
-                          <div className="text-[9.5px] text-slate-400 truncate">
+                          <div className="text-xs text-muted truncate">
                             {formatIN(taluka.population)} pop
                             {taluka.census2011Population ? ` (C11: ${formatLakhs(taluka.census2011Population)})` : ''}
                             {` · ${taluka.areaKm2} km² · ${taluka.pincodes.length} Pins`}
                           </div>
                         </div>
                         {covering ? (
-                          <span className={`px-1.5 py-0.5 rounded text-[9.5px] font-extrabold shrink-0 ${STATUS_COLORS[covering.status].badgeClass}`}>
+                          <span className={`px-1.5 py-0.5 rounded text-xs font-semibold shrink-0 ${STATUS_COLORS[covering.status].badgeClass}`}>
                             {covering.zone.id.split('-').pop()}
                           </span>
                         ) : (
-                          <span className="px-1.5 py-0.5 rounded text-[9.5px] font-semibold bg-slate-700 text-slate-200 shrink-0">
+                          <span className="px-1.5 py-0.5 rounded text-xs font-semibold bg-ground text-ink shrink-0">
                             Open
                           </span>
                         )}
@@ -437,14 +465,14 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
 
             {/* Zone Table: Zone | Taluka & Pop | Zone Total */}
             <div className="space-y-2">
-              <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-400 px-1">
+              <div className="flex items-center justify-between text-xs font-semibold text-muted px-1">
                 <span>Zone</span>
                 <span>Talukas & Population</span>
                 <span>Zone Total</span>
               </div>
 
               {districtZones.length === 0 ? (
-                <div className="p-4 rounded-xl bg-white/5 border border-white/10 text-slate-400 text-center">
+                <div className="p-4 rounded-md bg-white border border-line text-muted text-center">
                   Plain District — No zones created yet. {canEdit ? 'Tap Create Zones above or Tap Cities → Zone on map.' : ''}
                 </div>
               ) : (
@@ -455,7 +483,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                     return (
                       <div
                         key={cz.zone.id}
-                        className="rounded-xl bg-white/5 border border-white/10 overflow-hidden"
+                        className="rounded-md bg-white border border-line overflow-hidden"
                       >
                         <div className="p-2.5 flex items-start justify-between gap-2">
                           <div className="min-w-0 flex-1 space-y-1.5">
@@ -464,12 +492,12 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => onSelectZone(cz.zone.id)}
-                                  className="px-2 py-0.5 rounded-md text-[10.5px] font-black text-white shadow cursor-pointer hover:opacity-90"
+                                  className="px-2 py-0.5 rounded-md text-xs font-semibold text-ink cursor-pointer hover:opacity-90"
                                   style={{ background: zonePillColor }}
                                 >
                                   ZONE {zIdx + 1}
                                 </button>
-                                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${m.badgeClass}`}>
+                                <span className={`text-xs font-semibold px-2 py-0.5 rounded-md ${m.badgeClass}`}>
                                   {cz.zone.distributor ? `${cz.daysLeft}d` : 'AVAILABLE'}
                                 </span>
                               </div>
@@ -479,7 +507,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                                     type="button"
                                     title="Allotted Area & Certificate"
                                     onClick={() => onOpenZoneTerritory(cz)}
-                                    className="p-1 rounded hover:bg-white/10 text-sky-300 hover:text-sky-200 cursor-pointer"
+                                    className="p-1 rounded hover:bg-ground text-ink hover:text-ink cursor-pointer"
                                   >
                                     <FileText className="w-3.5 h-3.5" />
                                   </button>
@@ -492,7 +520,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                                       setEditingZoneId(cz.zone.id);
                                       setDraftZoneName(cz.zone.name);
                                     }}
-                                    className="p-1 rounded hover:bg-white/10 text-slate-300 hover:text-emerald-300 cursor-pointer"
+                                    className="p-1 rounded hover:bg-ground text-muted hover:text-brand-dark cursor-pointer"
                                   >
                                     <Pencil className="w-3 h-3" />
                                   </button>
@@ -502,7 +530,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                                     type="button"
                                     title="Delete Zone"
                                     onClick={() => onDeleteZone(cz.zone.id)}
-                                    className="p-1 rounded hover:bg-red-500/20 text-red-400 cursor-pointer"
+                                    className="p-1 rounded hover:bg-expired-tint text-expired cursor-pointer"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
                                   </button>
@@ -515,7 +543,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                                 <input
                                   value={draftZoneName}
                                   onChange={(e) => setDraftZoneName(e.target.value)}
-                                  className="flex-1 min-w-0 rounded-lg bg-slate-900 border border-emerald-400/50 px-2 py-1 text-[11px] text-white font-semibold"
+                                  className="flex-1 min-w-0 rounded-md bg-white border border-tint-line px-2 py-1 text-xs text-ink font-semibold"
                                   placeholder="Enter new Zone Name"
                                 />
                                 <button
@@ -524,20 +552,20 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                                     onRenameZone(cz.zone.id, draftZoneName);
                                     setEditingZoneId(null);
                                   }}
-                                  className="px-2 py-1 rounded-lg bg-emerald-500 text-slate-950 font-extrabold text-[10px] cursor-pointer"
+                                  className="px-2 py-1 rounded-md bg-brand text-white font-semibold text-xs cursor-pointer"
                                 >
                                   Save
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setEditingZoneId(null)}
-                                  className="px-1.5 py-1 rounded-lg bg-white/10 text-slate-300 text-[10px] cursor-pointer"
+                                  className="px-1.5 py-1 rounded-md bg-ground text-muted text-xs cursor-pointer"
                                 >
                                   ✕
                                 </button>
                               </div>
                             ) : (
-                              <div className="text-[11px] font-bold text-slate-200 truncate">
+                              <div className="text-xs font-semibold text-ink truncate">
                                 {cz.zone.name}
                               </div>
                             )}
@@ -545,21 +573,21 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                             {/* Individual Cities, Pincodes, Area & Population */}
                             <div className="space-y-1">
                               {cz.zone.cities.map((ct) => (
-                                <div key={ct.id} className="flex items-center justify-between gap-1.5 py-0.5 px-1 rounded hover:bg-white/10">
+                                <div key={ct.id} className="flex items-center justify-between gap-1.5 py-0.5 px-1 rounded hover:bg-ground">
                                   <button
                                     type="button"
                                     onClick={() => onSelectCity(ct.id)}
                                     className="flex-1 text-left min-w-0 cursor-pointer"
                                   >
                                     <div className="flex items-center justify-between gap-2">
-                                      <span className="text-[11px] font-semibold text-slate-100 truncate underline decoration-white/25">
+                                      <span className="text-xs font-semibold text-ink truncate underline decoration-white/25">
                                         {ct.name}
                                       </span>
-                                      <span className="text-[10.5px] font-mono text-slate-300 shrink-0">
+                                      <span className="text-xs tabular-nums text-muted shrink-0">
                                         {formatIN(ct.population)}
                                       </span>
                                     </div>
-                                    <div className="text-[9.5px] text-sky-300/85 truncate">
+                                    <div className="text-xs text-ink truncate">
                                       {ct.areaKm2} km² · PIN: {ct.pincodes.map((p) => p.code).join(', ')}
                                     </div>
                                   </button>
@@ -572,7 +600,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                                           onMoveCityBetweenZones(ct, cz.zone.id, e.target.value);
                                         }
                                       }}
-                                      className="rounded bg-slate-900 border border-sky-400/35 text-sky-300 text-[9.5px] font-bold px-1 py-0.5 cursor-pointer shrink-0 max-w-[74px]"
+                                      className="rounded bg-white border border-control text-ink text-xs font-semibold px-1 py-0.5 cursor-pointer shrink-0 max-w-[74px]"
                                     >
                                       <option value="">Move ▾</option>
                                       {districtZones
@@ -589,7 +617,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                                       type="button"
                                       title="Remove city from this zone"
                                       onClick={() => onRemoveCityFromZone(cz.zone.id, ct.id)}
-                                      className="p-0.5 text-slate-400 hover:text-red-400 cursor-pointer shrink-0"
+                                      className="p-0.5 text-muted hover:text-expired cursor-pointer shrink-0"
                                     >
                                       <X className="w-3 h-3" />
                                     </button>
@@ -606,7 +634,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                                   const city = freeCities.find((x) => x.id === e.target.value);
                                   if (city) onAddCityToZone(cz.zone.id, city);
                                 }}
-                                className="w-full rounded-lg bg-slate-900/90 border border-white/15 px-2 py-1 text-[10px] text-emerald-300 font-semibold cursor-pointer"
+                                className="w-full rounded-md bg-white border border-control px-2 py-1 text-xs text-brand font-semibold cursor-pointer"
                               >
                                 <option value="">+ Add unzoned city to Zone {zIdx + 1}...</option>
                                 {freeCities.map((fc) => (
@@ -622,12 +650,12 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                           <button
                             type="button"
                             onClick={() => onSelectZone(cz.zone.id)}
-                            className="text-right shrink-0 pl-2 border-l border-white/10 min-w-[82px] cursor-pointer hover:opacity-90"
+                            className="text-right shrink-0 pl-2 border-l border-line min-w-[82px] cursor-pointer hover:opacity-90"
                           >
-                            <div className="text-xs font-black text-white">{formatIN(cz.zone.population)}</div>
-                            <div className="text-[10px] font-bold text-emerald-400">{cz.populationSharePct}%</div>
-                            <div className="text-[9.5px] text-slate-300">{formatIN(cz.zone.areaKm2)} km²</div>
-                            <div className="text-[10px] text-slate-400 truncate max-w-[90px] mt-0.5">
+                            <div className="text-xs font-semibold text-ink">{formatIN(cz.zone.population)}</div>
+                            <div className="text-xs font-semibold text-brand">{cz.populationSharePct}%</div>
+                            <div className="text-xs text-muted">{formatIN(cz.zone.areaKm2)} km²</div>
+                            <div className="text-xs text-muted truncate max-w-[90px] mt-0.5">
                               {cz.zone.distributor ? cz.zone.distributor.firmName : 'Tap Zone'}
                             </div>
                           </button>
@@ -640,23 +668,23 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
 
               {/* Zone-wise Population Share Strip */}
               {districtZones.length > 0 && (
-                <div className="p-2.5 rounded-xl bg-white/5 border border-white/10 space-y-1.5">
-                  <div className="text-[11px] font-bold text-slate-300">Zone-wise Population Share</div>
+                <div className="p-2.5 rounded-md bg-white border border-line space-y-1.5">
+                  <div className="text-xs font-semibold text-muted">Zone-wise Population Share</div>
                   <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
                     {districtZones.map((cz, idx) => (
                       <button
                         type="button"
                         key={cz.zone.id}
                         onClick={() => onSelectZone(cz.zone.id)}
-                        className="rounded-lg p-1.5 text-center border border-white/10 bg-slate-900/80 hover:bg-slate-800 cursor-pointer"
+                        className="rounded-md p-1.5 text-center border border-line bg-white hover:bg-ground cursor-pointer"
                       >
                         <div
-                          className="text-[9.5px] font-black text-white rounded px-1 py-0.5"
+                          className="text-xs font-semibold text-ink rounded px-1 py-0.5"
                           style={{ background: ZONE_VISUAL_PALETTE[idx % ZONE_VISUAL_PALETTE.length] }}
                         >
                           Z{idx + 1}
                         </div>
-                        <div className="text-[11px] font-extrabold text-white mt-0.5">
+                        <div className="text-xs font-semibold text-ink mt-0.5">
                           {cz.populationSharePct}%
                         </div>
                       </button>
@@ -667,9 +695,9 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
 
               {/* Free / Unzoned Cities List (Precision Manual Zone Builder!) */}
               {freeCities.length > 0 && (
-                <div className="p-3 rounded-xl bg-sky-950/35 border border-sky-400/30 space-y-2">
+                <div className="p-3 rounded-md bg-ground border border-line space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-sky-300">
+                    <span className="font-semibold text-ink">
                       Unzoned Cities ({freeCities.length})
                     </span>
                     {canEdit && onCreateZoneFromCities && pickedFreeCityIds.length > 0 && (
@@ -682,7 +710,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                             setPickedFreeCityIds([]);
                           }
                         }}
-                        className="px-2.5 py-1 rounded-lg bg-emerald-500 text-slate-950 font-extrabold text-[10.5px] cursor-pointer"
+                        className="px-2.5 py-1 rounded-md bg-brand text-white font-semibold text-xs cursor-pointer"
                       >
                         + Group {pickedFreeCityIds.length} → New Zone
                       </button>
@@ -692,7 +720,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                     {freeCities.map((fc) => {
                       const checked = pickedFreeCityIds.includes(fc.id);
                       return (
-                        <div key={fc.id} className="flex items-center justify-between gap-2 p-1.5 rounded-lg bg-slate-900/80 border border-white/10">
+                        <div key={fc.id} className="flex items-center justify-between gap-2 p-1.5 rounded-md bg-white border border-line">
                           {canEdit && onCreateZoneFromCities && (
                             <input
                               type="checkbox"
@@ -702,7 +730,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                                   prev.includes(fc.id) ? prev.filter((x) => x !== fc.id) : [...prev, fc.id]
                                 )
                               }
-                              className="accent-emerald-500 cursor-pointer shrink-0"
+                              className="accent-brand cursor-pointer shrink-0"
                             />
                           )}
                           <button
@@ -711,10 +739,10 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                             className="flex-1 text-left min-w-0 cursor-pointer"
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <span className="font-semibold text-white truncate">{fc.name}</span>
-                              <span className="font-mono text-slate-300 shrink-0">{formatIN(fc.population)}</span>
+                              <span className="font-semibold text-ink truncate">{fc.name}</span>
+                              <span className="tabular-nums text-muted shrink-0">{formatIN(fc.population)}</span>
                             </div>
-                            <div className="text-[9.5px] text-sky-300/85 truncate">
+                            <div className="text-xs text-ink truncate">
                               {fc.areaKm2} km² · PIN: {fc.pincodes.map((p) => p.code).join(', ')}
                             </div>
                           </button>
@@ -732,28 +760,28 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
         {(level === 'city' || level === 'pincode') && selectedCity && !activeZone && (
           <div className="space-y-3">
             <div className="grid grid-cols-2 gap-2">
-              <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
-                <div className="text-slate-400">Population (2026 Est.)</div>
-                <div className="font-bold text-emerald-300 mt-0.5">{formatIN(selectedCity.population)}</div>
+              <div className="p-2.5 rounded-md bg-white border border-line">
+                <div className="text-muted">Population (2026 Est.)</div>
+                <div className="font-semibold text-brand mt-0.5">{formatIN(selectedCity.population)}</div>
                 {selectedCity.census2011Population && (
-                  <div className="text-[10px] text-slate-400 mt-0.5">
+                  <div className="text-xs text-muted mt-0.5">
                     Census 2011: {formatIN(selectedCity.census2011Population)}
                   </div>
                 )}
               </div>
-              <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
-                <div className="text-slate-400">Area</div>
-                <div className="font-bold text-white mt-0.5">{formatIN(selectedCity.areaKm2)} km²</div>
+              <div className="p-2.5 rounded-md bg-white border border-line">
+                <div className="text-muted">Area</div>
+                <div className="font-semibold text-ink mt-0.5">{formatIN(selectedCity.areaKm2)} km²</div>
               </div>
             </div>
 
-            <div className="p-3 rounded-xl bg-sky-950/40 border border-sky-400/30 space-y-2">
+            <div className="p-3 rounded-md bg-ground border border-line space-y-2">
               <div className="flex items-center justify-between">
-                <span className="font-bold text-sky-300">Pincodes & Villages ({selectedCity.pincodes.length})</span>
-                <span className="text-[10px] text-slate-400">Tap PIN to zoom</span>
+                <span className="font-semibold text-ink">Pincodes & Villages ({selectedCity.pincodes.length})</span>
+                <span className="text-xs text-muted">Tap PIN to zoom</span>
               </div>
               {selectedCity.pincodes.length === 0 ? (
-                <div className="text-[11px] text-slate-400">No pincodes mapped yet for this Taluka.</div>
+                <div className="text-xs text-muted">No pincodes mapped yet for this Taluka.</div>
               ) : (
                 <div className="flex flex-wrap gap-1.5">
                   {selectedCity.pincodes.map((p) => {
@@ -762,10 +790,10 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                       <button
                         key={p.code}
                         onClick={() => onSelectPincode(p.code)}
-                        className={`px-2.5 py-1 rounded-lg font-mono font-bold border transition cursor-pointer ${
+                        className={`px-2.5 py-1 rounded-md tabular-nums font-semibold border transition cursor-pointer ${
                           active
-                            ? 'bg-sky-400 text-slate-950 border-sky-300'
-                            : 'bg-slate-900 text-sky-300 border-sky-500/30 hover:bg-sky-500/20'
+                            ? 'bg-brand text-white border-line'
+                            : 'bg-white text-ink border-line hover:bg-ground'
                         }`}
                       >
                         PIN {p.code} ({p.villageCount || p.villages.length} villages)
@@ -776,13 +804,13 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
               )}
 
               {selectedPincode && (
-                <div className="pt-2 border-t border-white/10 space-y-1.5">
-                  <div className="text-slate-400">
-                    Key Villages / Areas in <b className="text-white">{selectedPincode.code}</b>:
+                <div className="pt-2 border-t border-line space-y-1.5">
+                  <div className="text-muted">
+                    Key Villages / Areas in <b className="text-ink">{selectedPincode.code}</b>:
                   </div>
                   <div className="flex flex-wrap gap-1">
                     {selectedPincode.villages.map((v) => (
-                      <span key={v} className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-200 border border-amber-500/30">
+                      <span key={v} className="px-2 py-0.5 rounded-md bg-ground text-ink border border-line">
                         {v}
                       </span>
                     ))}
@@ -791,13 +819,65 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
               )}
             </div>
 
+            {canEdit && selectedDistrict && onSplitCityIntoZones && (
+              <div className="p-3 rounded-md bg-ground border border-line space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-ink text-xs flex items-center gap-1.5">
+                    <Scissors className="w-3.5 h-3.5" /> Split {selectedCity.name} into Zones
+                  </span>
+                  <span className="text-xs text-ink tabular-nums">
+                    {selectedCity.pincodes.length} Pins
+                  </span>
+                </div>
+                <div className="text-xs text-muted">
+                  Divide <b className="text-ink">{selectedCity.name}</b> ({formatLakhs(selectedCity.population)} · {formatIN(selectedCity.areaKm2)} km²) into multiple zones so separate distributors can cover each area.
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[2, 3, 4, 5, 6].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => setCitySplitParts(n)}
+                      className={`px-2.5 py-1 rounded-md text-xs font-semibold border cursor-pointer transition ${
+                        citySplitParts === n
+                          ? 'bg-brand text-white border-line'
+                          : 'bg-white text-ink border-line hover:bg-ground'
+                      }`}
+                    >
+                      {n}Z
+                    </button>
+                  ))}
+                  <input
+                    type="number"
+                    min={2}
+                    max={24}
+                    value={citySplitParts}
+                    onChange={(e) => setCitySplitParts(Math.max(2, Math.min(24, Number(e.target.value) || 2)))}
+                    className="w-14 rounded-md bg-white border border-control px-2 py-1 text-xs font-semibold text-ink text-center"
+                    aria-label="Custom zone count"
+                  />
+                </div>
+                <div className="text-xs text-brand font-semibold">
+                  Approx per zone: ~{formatLakhs(Math.round(selectedCity.population / citySplitParts))} pop · ~{formatIN(Math.max(1, Math.round(selectedCity.areaKm2 / citySplitParts)))} km²
+                  {selectedCity.pincodes.length > 0 ? ` · ~${Math.max(1, Math.round(selectedCity.pincodes.length / citySplitParts))} PIN/zone` : ''}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onSplitCityIntoZones(selectedDistrict, selectedCity, citySplitParts)}
+                  className="w-full py-2.5 px-3 rounded-md bg-white hover:bg-ground text-ink font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer border border-control"
+                >
+                  <Scissors className="w-4 h-4" />
+                  Split {selectedCity.name} into {citySplitParts} Zones
+                </button>
+              </div>
+            )}
+
             {canEdit && selectedDistrict && onOpenZoneStudio && (
               <button
                 type="button"
                 onClick={() => onOpenZoneStudio(selectedDistrict)}
-                className="w-full py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                className="w-full py-2.5 px-3 rounded-md bg-brand hover:bg-brand-dark text-white font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                <Sparkles className="w-4 h-4" />
                 Include {selectedCity.name} in a Zone (Zone Studio)
               </button>
             )}
@@ -808,32 +888,32 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
         {(level === 'zone' || level === 'city' || level === 'pincode') && activeZone && (
           <>
             {/* Zone Call-Desk Script: Tell caller ALL cities, pincodes, villages & pop handled in this Zone */}
-            <div className="p-3 rounded-xl bg-emerald-950/50 border border-emerald-500/35 space-y-2">
+            <div className="p-3 rounded-md bg-tint border border-tint-line space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-emerald-300">
+                <div className="text-xs font-semibold text-brand">
                   Allotted Area ({activeZone.zone.cities.length} Cities · {formatIN(activeZone.zone.areaKm2)} km²)
                 </div>
                 {onOpenZoneTerritory && (
                   <button
                     type="button"
                     onClick={() => onOpenZoneTerritory(activeZone)}
-                    className="px-2.5 py-1 rounded-lg bg-emerald-500 text-slate-950 font-extrabold text-[10.5px] flex items-center gap-1 cursor-pointer hover:bg-emerald-400"
+                    className="px-2.5 py-1 rounded-md bg-brand text-white font-semibold text-xs flex items-center gap-1 cursor-pointer hover:bg-brand-dark"
                   >
                     <FileText className="w-3 h-3" /> Area Certificate
                   </button>
                 )}
               </div>
-              <div className="text-xs font-bold text-white leading-snug">
+              <div className="text-xs font-semibold text-ink leading-snug">
                 {selectedCity ? `${selectedCity.name} falls in ` : ''}
                 {activeZone.zone.name} ({activeZone.zone.id})
               </div>
-              <div className="space-y-1 pt-1 border-t border-white/10">
+              <div className="space-y-1 pt-1 border-t border-line">
                 {activeZone.zone.cities.map((c) => (
-                  <div key={c.id} className="text-[10.5px] text-slate-200 flex items-center justify-between gap-2">
+                  <div key={c.id} className="text-xs text-ink flex items-center justify-between gap-2">
                     <span className="truncate">
                       <b>{c.name}</b> · PIN {c.pincodes.map((p) => p.code).join(', ')}
                     </span>
-                    <span className="text-emerald-300 font-mono shrink-0">{formatIN(c.population)}</span>
+                    <span className="text-brand tabular-nums shrink-0">{formatIN(c.population)}</span>
                   </div>
                 ))}
               </div>
@@ -841,49 +921,49 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
 
             {/* Key Zone Stats */}
             <div className="grid grid-cols-3 gap-2">
-              <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
-                <div className="text-slate-400">Area</div>
-                <div className="font-bold text-white mt-0.5">{formatIN(activeZone.zone.areaKm2)} km²</div>
+              <div className="p-2.5 rounded-md bg-white border border-line">
+                <div className="text-muted">Area</div>
+                <div className="font-semibold text-ink mt-0.5">{formatIN(activeZone.zone.areaKm2)} km²</div>
               </div>
-              <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
-                <div className="text-slate-400">Population</div>
-                <div className="font-bold text-white mt-0.5">
+              <div className="p-2.5 rounded-md bg-white border border-line">
+                <div className="text-muted">Population</div>
+                <div className="font-semibold text-ink mt-0.5">
                   {formatLakhs(activeZone.zone.population)} ({activeZone.populationSharePct}%)
                 </div>
               </div>
-              <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
-                <div className="text-slate-400">Target MOQ</div>
-                <div className="font-bold text-white mt-0.5">{formatIN(activeZone.zone.targetPackets)} pkts</div>
+              <div className="p-2.5 rounded-md bg-white border border-line">
+                <div className="text-muted">Target MOQ</div>
+                <div className="font-semibold text-ink mt-0.5">{formatIN(activeZone.zone.targetPackets)} pkts</div>
               </div>
             </div>
 
             {/* Distributor & Validity Card */}
-            <div className="p-3.5 rounded-xl bg-white/5 border border-white/10 space-y-2.5">
+            <div className="p-3.5 rounded-md bg-white border border-line space-y-2.5">
               <div className="flex items-center justify-between">
-                <span className="font-bold text-white flex items-center gap-1.5">
-                  <Building2 className="w-4 h-4 text-emerald-400" />
+                <span className="font-semibold text-ink flex items-center gap-1.5">
+                  <Building2 className="w-4 h-4 text-brand" />
                   {activeZone.zone.distributor ? activeZone.zone.distributor.firmName : 'Zone Available (Vacant)'}
                 </span>
-                <span className="text-[11px] text-slate-400 flex items-center gap-1">
-                  <UserCheck className="w-3.5 h-3.5 text-emerald-400" />
+                <span className="text-xs text-muted flex items-center gap-1">
+                  <UserCheck className="w-3.5 h-3.5 text-brand" />
                   {activeZone.zone.managedBy}
                 </span>
               </div>
 
               {activeZone.zone.distributor && activeZone.zone.activeOrder ? (
                 <>
-                  <div className="text-slate-300 flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-muted flex flex-wrap items-center justify-between gap-2">
                     <span>Owner: <b>{activeZone.zone.distributor.ownerName}</b></span>
-                    <div className="flex items-center gap-2 font-mono text-[10.5px]">
+                    <div className="flex items-center gap-2 tabular-nums text-xs">
                       {activeZone.zone.distributor.panNumber && (
-                        <span className="px-1.5 py-0.5 rounded bg-white/10 text-sky-300">
+                        <span className="px-1.5 py-0.5 rounded bg-ground text-ink">
                           PAN: {activeZone.zone.distributor.panNumber}
                         </span>
                       )}
                       {activeZone.zone.distributor.phone && (
                         <a
                           href={`tel:${activeZone.zone.distributor.phone}`}
-                          className="text-emerald-400 hover:underline flex items-center gap-1"
+                          className="text-brand hover:underline flex items-center gap-1"
                         >
                           <Phone className="w-3 h-3" /> {activeZone.zone.distributor.phone}
                         </a>
@@ -893,15 +973,15 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
 
                   {/* Validity Progress Bar */}
                   <div className="space-y-1">
-                    <div className="flex justify-between text-[11px]">
-                      <span className="text-slate-400 flex items-center gap-1">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-muted flex items-center gap-1">
                         <Package className="w-3.5 h-3.5" /> {formatIN(activeZone.zone.activeOrder.packets)} packets ordered
                       </span>
-                      <span className={`font-bold ${STATUS_COLORS[activeZone.status].textClass}`}>
+                      <span className={`font-semibold ${STATUS_COLORS[activeZone.status].textClass}`}>
                         {activeZone.daysLeft} / {activeZone.totalDays} days left
                       </span>
                     </div>
-                    <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                    <div className="w-full h-2 rounded-full bg-ground overflow-hidden">
                       <div
                         className="h-full rounded-full transition-all"
                         style={{
@@ -910,7 +990,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                         }}
                       />
                     </div>
-                    <div className="flex justify-between text-[11px] text-slate-400">
+                    <div className="flex justify-between text-xs text-muted">
                       <span className="flex items-center gap-1">
                         <Calendar className="w-3 h-3" /> Start: {activeZone.zone.activeOrder.startDate}
                       </span>
@@ -923,7 +1003,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                     href={buildWhatsAppRenewalUrl(activeZone.zone, activeZone.daysLeft)}
                     target="_blank"
                     rel="noreferrer"
-                    className="w-full py-2 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 font-semibold flex items-center justify-center gap-2 transition"
+                    className="w-full py-2 px-3 rounded-md bg-tint hover:bg-tint-line border border-tint-line text-brand font-semibold flex items-center justify-center gap-2 transition"
                   >
                     <MessageCircle className="w-4 h-4" />
                     Send WhatsApp Renewal Reminder
@@ -934,7 +1014,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                   href={buildWhatsAppPitchUrl(activeZone.zone)}
                   target="_blank"
                   rel="noreferrer"
-                  className="w-full py-2 px-3 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-300 font-semibold flex items-center justify-center gap-2 transition"
+                  className="w-full py-2 px-3 rounded-md bg-white hover:bg-ground border border-control text-ink font-semibold flex items-center justify-center gap-2 transition"
                 >
                   <MessageCircle className="w-4 h-4" />
                   Share Complete Territory on WhatsApp
@@ -951,7 +1031,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                         activeZone.zone.distributor ? 'reorder' : 'appoint'
                       )
                     }
-                    className="flex-1 py-2 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold flex items-center justify-center gap-1.5 transition"
+                    className="flex-1 py-2 px-3 rounded-md bg-brand hover:bg-brand-dark text-white font-semibold flex items-center justify-center gap-1.5 transition"
                   >
                     <Plus className="w-4 h-4" />
                     {activeZone.zone.distributor ? 'Log Reorder / Edit' : 'Appoint Distributor'}
@@ -960,14 +1040,14 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                     <button
                       onClick={() => onRemoveDistributor(activeZone.zone.id)}
                       aria-label="Remove distributor"
-                      className="p-2 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/40 text-red-400 transition"
+                      className="p-2 rounded-md bg-expired-tint hover:bg-expired-tint border border-expired-line text-expired transition"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
                   )}
                 </div>
               ) : (
-                <div className="text-[11px] text-slate-400 bg-white/5 rounded-lg px-2.5 py-1.5 border border-white/10">
+                <div className="text-xs text-muted bg-white rounded-md px-2.5 py-1.5 border border-line">
                   Telecaller View-Only Mode — Contact Admin to appoint or edit distributors.
                 </div>
               )}
@@ -975,9 +1055,9 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
 
             {/* Step-by-Step Geography Drill-Down Inside Map */}
             <div className="space-y-2">
-              <div className="font-bold text-slate-200 flex items-center gap-1.5">
-                <MapPin className="w-3.5 h-3.5 text-emerald-400" />
-                Cities → Pincodes → Villages (Click to Fly on 3D Map)
+              <div className="font-semibold text-ink flex items-center gap-1.5">
+                <MapPin className="w-3.5 h-3.5 text-brand" />
+                Cities → Pincodes → Villages (Click to Fly on the map)
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {activeZone.zone.cities.map((c) => {
@@ -986,10 +1066,10 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                     <button
                       key={c.id}
                       onClick={() => onSelectCity(c.id)}
-                      className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition ${
+                      className={`px-2.5 py-1.5 rounded-md border text-xs font-semibold transition ${
                         active
-                          ? 'bg-emerald-500 text-slate-950 border-emerald-400'
-                          : 'bg-white/5 text-slate-200 border-white/10 hover:bg-white/10'
+                          ? 'bg-brand text-white border-brand'
+                          : 'bg-white text-ink border-control hover:bg-ground'
                       }`}
                     >
                       {c.name} ({formatLakhs(c.population)} · {c.areaKm2} km²)
@@ -999,10 +1079,10 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
               </div>
 
               {selectedCity && (
-                <div className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2">
+                <div className="p-3 rounded-md bg-white border border-line space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="font-bold text-white">{selectedCity.name}</span>
-                    <span className="text-slate-400">
+                    <span className="font-semibold text-ink">{selectedCity.name}</span>
+                    <span className="text-muted">
                       Pop: {formatIN(selectedCity.population)}
                       {selectedCity.census2011Population ? ` (C11: ${formatIN(selectedCity.census2011Population)})` : ''}
                     </span>
@@ -1014,10 +1094,10 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                         <button
                           key={p.code}
                           onClick={() => onSelectPincode(p.code)}
-                          className={`px-2.5 py-1 rounded-lg font-mono font-bold border transition ${
+                          className={`px-2.5 py-1 rounded-md tabular-nums font-semibold border transition ${
                             active
-                              ? 'bg-sky-400 text-slate-950 border-sky-300'
-                              : 'bg-slate-900 text-sky-300 border-sky-500/30 hover:bg-sky-500/20'
+                              ? 'bg-brand text-white border-line'
+                              : 'bg-white text-ink border-line hover:bg-ground'
                           }`}
                         >
                           PIN {p.code} ({p.villageCount || p.villages.length} villages)
@@ -1027,17 +1107,58 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                   </div>
 
                   {selectedPincode && (
-                    <div className="pt-2 border-t border-white/10 space-y-1.5">
-                      <div className="text-slate-400">
-                        Key Villages / Areas in <b className="text-white">{selectedPincode.code}</b> (Total ~{selectedPincode.villageCount || selectedPincode.villages.length}):
+                    <div className="pt-2 border-t border-line space-y-1.5">
+                      <div className="text-muted">
+                        Key Villages / Areas in <b className="text-ink">{selectedPincode.code}</b> (Total ~{selectedPincode.villageCount || selectedPincode.villages.length}):
                       </div>
                       <div className="flex flex-wrap gap-1">
                         {selectedPincode.villages.map((v) => (
-                          <span key={v} className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-200 border border-amber-500/30">
+                          <span key={v} className="px-2 py-0.5 rounded-md bg-ground text-ink border border-line">
                             {v}
                           </span>
                         ))}
                       </div>
+                    </div>
+                  )}
+
+                  {canEdit && selectedDistrict && onSplitCityIntoZones && baseCityId(selectedCity.id) === selectedCity.id && (
+                    <div className="pt-2.5 border-t border-line space-y-2">
+                      {activeZone.zone.distributor ? (
+                        <div className="text-xs text-ink">
+                          Active distributor ({activeZone.zone.distributor.firmName}) protects this zone. Remove distributor first if you want to split <b>{selectedCity.name}</b>.
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-ink flex items-center gap-1">
+                              <Scissors className="w-3.5 h-3.5" /> Split {selectedCity.name} into Zones
+                            </span>
+                            <div className="flex items-center gap-1">
+                              {[2, 3, 4, 5].map((n) => (
+                                <button
+                                  key={n}
+                                  type="button"
+                                  onClick={() => setCitySplitParts(n)}
+                                  className={`px-2 py-0.5 rounded-md text-xs font-semibold border cursor-pointer ${
+                                    citySplitParts === n
+                                      ? 'bg-brand text-white border-line'
+                                      : 'bg-white text-muted border-line'
+                                  }`}
+                                >
+                                  {n}Z
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onSplitCityIntoZones(selectedDistrict, selectedCity, citySplitParts)}
+                            className="w-full py-2 px-3 rounded-md bg-white hover:bg-ground text-ink font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer border border-control"
+                          >
+                            <Scissors className="w-3.5 h-3.5" /> Split {selectedCity.name} into {citySplitParts} Sub-Zones
+                          </button>
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1047,25 +1168,25 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
             {/* Distributor History / Reliability Guard */}
             {activeZone.zone.history.length > 0 && (
               <div className="space-y-1.5">
-                <div className="font-bold text-slate-300 flex items-center gap-1.5">
-                  <History className="w-3.5 h-3.5 text-amber-400" />
+                <div className="font-semibold text-muted flex items-center gap-1.5">
+                  <History className="w-3.5 h-3.5 text-ink" />
                   Distributor History & Reliability Log
                 </div>
                 {activeZone.zone.history.map((h) => (
-                  <div key={h.id} className="p-2.5 rounded-xl bg-white/5 border border-white/10 space-y-0.5">
+                  <div key={h.id} className="p-2.5 rounded-md bg-white border border-line space-y-0.5">
                     <div className="flex items-center justify-between">
-                      <span className="font-semibold text-white">{h.distributorName}</span>
-                      <span className={`text-[10px] uppercase font-bold px-1.5 py-0.5 rounded ${
-                        h.outcome === 'lapsed' ? 'bg-red-500/20 text-red-300' : 'bg-emerald-500/20 text-emerald-300'
+                      <span className="font-semibold text-ink">{h.distributorName}</span>
+                      <span className={`text-xs font-semibold px-1.5 py-0.5 rounded ${
+                        h.outcome === 'lapsed' ? 'bg-expired-tint text-expired' : 'bg-tint text-brand'
                       }`}>
                         {h.outcome}
                       </span>
                     </div>
-                    <div className="text-[11px] text-slate-400">
+                    <div className="text-xs text-muted">
                       {h.startDate} → {h.endDate} · {formatIN(h.totalPackets)} pkts
                     </div>
-                    <div className="text-[11px] text-slate-300 flex items-center gap-1">
-                      {h.outcome === 'lapsed' ? <AlertTriangle className="w-3 h-3 text-amber-400" /> : <CheckCircle2 className="w-3 h-3 text-emerald-400" />}
+                    <div className="text-xs text-muted flex items-center gap-1">
+                      {h.outcome === 'lapsed' ? <AlertTriangle className="w-3 h-3 text-soon" /> : <CheckCircle2 className="w-3 h-3 text-brand" />}
                       {h.note}
                     </div>
                   </div>

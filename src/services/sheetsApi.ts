@@ -1,11 +1,13 @@
 import type {
   ApprovedDevice,
+  DistributorInfo,
   DistrictAssignment,
   OrderRecord,
   UserAccount,
   ZoneRecord,
 } from '../types';
 import { getSeedDevices, SEED_ASSIGNMENTS, SEED_USERS, SEED_ZONES } from '../data/seedData';
+import { applyDistrictOwners, diffDays, normalizeSheetDate } from '../utils/zoneLogic';
 
 const DB_SCHEMA_VERSION = 'gazi_prod_v3';
 
@@ -13,6 +15,7 @@ export const DEFAULT_SUPERADMIN_RECOVERY_KEY = 'GAZI-OSAMA-2026';
 
 const STORAGE_KEYS = {
   API_URL: 'gazi_sheets_webapp_url_v1',
+  API_VERSION: 'gazi_sheets_api_version_v1',
   VERSION: 'gazi_db_version',
   USERS: 'gazi_users_v1',
   DEVICES: 'gazi_devices_v1',
@@ -47,7 +50,7 @@ export interface AppDbState {
 type BulkData = Pick<AppDbState, 'zones' | 'orders'>;
 
 const IDB_NAME = 'gazi_distribution';
-const IDB_STORE = 'bulk';
+export const IDB_STORE = 'bulk';
 const IDB_KEY = 'zones_orders';
 const IDB_OPEN_TIMEOUT_MS = 4000;
 
@@ -57,7 +60,7 @@ let pendingBulk: BulkData | null = null;
 let bulkWriteRunning = false;
 
 /** localStorage.setItem that reports failure instead of throwing (quota full, storage blocked). */
-function safeSetItem(key: string, value: string): boolean {
+export function safeSetItem(key: string, value: string): boolean {
   try {
     localStorage.setItem(key, value);
     return true;
@@ -67,7 +70,7 @@ function safeSetItem(key: string, value: string): boolean {
   }
 }
 
-function openBulkDb(): Promise<IDBDatabase> {
+export function openBulkDb(): Promise<IDBDatabase> {
   if (!idbPromise) {
     idbPromise = new Promise<IDBDatabase>((resolve, reject) => {
       const req = indexedDB.open(IDB_NAME, 1);
@@ -151,9 +154,35 @@ export async function initLocalDb(): Promise<void> {
   }
 }
 
+/** ORD-x and HIS-x saved together share x. */
+function pairKey(id: string): string {
+  return id.replace(/^(ORD|HIS)-/, '');
+}
+
+/** True when this history row records the same sale as this order. */
+export function isSameSale(
+  order: Pick<OrderRecord, 'id' | 'zoneId' | 'distributorName' | 'startDate' | 'packets'>,
+  h: ZoneRecord['history'][number]
+): boolean {
+  if (h.outcome === 'removed' || order.zoneId !== h.zoneId) return false;
+  return (
+    pairKey(order.id) === pairKey(h.id) ||
+    (order.distributorName === h.distributorName && order.startDate === h.startDate && order.packets === h.totalPackets)
+  );
+}
+
+/**
+ * Builds the order ledger. Every sale writes an order and a history row, so a history row only becomes
+ * an order when its own order is missing. A 'removed' row is an event, not a sale.
+ */
 export function deriveOrdersFromZones(zones: ZoneRecord[], existingOrders: OrderRecord[] = []): OrderRecord[] {
   const byId = new Map<string, OrderRecord>();
-  existingOrders.forEach((o) => byId.set(o.id, o));
+  const ordersByZone = new Map<string, OrderRecord[]>();
+  const add = (o: OrderRecord) => {
+    byId.set(o.id, o);
+    ordersByZone.set(o.zoneId, [...(ordersByZone.get(o.zoneId) || []), o]);
+  };
+  existingOrders.forEach(add);
 
   zones.forEach((z) => {
     const baseMeta = {
@@ -168,7 +197,7 @@ export function deriveOrdersFromZones(zones: ZoneRecord[], existingOrders: Order
     };
 
     if (z.activeOrder && !byId.has(z.activeOrder.id)) {
-      byId.set(z.activeOrder.id, {
+      add({
         ...z.activeOrder,
         ...baseMeta,
         orderType: z.activeOrder.orderType || (z.history.some((h) => h.outcome === 'renewed') ? 'renewal' : 'new'),
@@ -177,16 +206,10 @@ export function deriveOrdersFromZones(zones: ZoneRecord[], existingOrders: Order
     }
 
     (z.history || []).forEach((h) => {
-      if (byId.has(h.id)) return;
-      // Avoid duplicating if activeOrder already covers exact same startDate + distributorName + packets
-      const sameActive =
-        z.activeOrder &&
-        z.activeOrder.distributorName === h.distributorName &&
-        z.activeOrder.startDate === h.startDate &&
-        z.activeOrder.packets === h.totalPackets;
-      if (sameActive) return;
+      if (h.outcome === 'removed' || byId.has(h.id)) return;
+      if ((ordersByZone.get(z.id) || []).some((o) => isSameSale(o, h))) return;
 
-      byId.set(h.id, {
+      add({
         id: h.id,
         zoneId: z.id,
         zoneName: z.name,
@@ -197,25 +220,36 @@ export function deriveOrdersFromZones(zones: ZoneRecord[], existingOrders: Order
         distributorName: h.distributorName,
         panNumber: h.panNumber,
         packets: h.totalPackets,
-        validityDays: Math.max(
-          1,
-          Math.round(
-            (new Date(h.endDate + 'T00:00:00').getTime() - new Date(h.startDate + 'T00:00:00').getTime()) /
-              (1000 * 60 * 60 * 24)
-          ) || z.defaultValidityDays || 90
-        ),
+        validityDays: Math.max(1, diffDays(h.startDate, h.endDate) || z.defaultValidityDays || 90),
         startDate: h.startDate,
         endDate: h.endDate,
         managedBy: z.managedBy || 'Unassigned',
         createdAt: h.startDate,
         orderType: h.outcome === 'renewed' ? 'renewal' : 'new',
-        status: h.outcome === 'removed' ? 'cancelled' : 'delivered',
+        status: 'delivered',
         notes: h.note,
       });
     });
   });
 
   return Array.from(byId.values()).sort((a, b) => (b.createdAt || b.startDate).localeCompare(a.createdAt || a.startDate));
+}
+
+/** Past orders stay in the Sheet, so pick the one that belongs to the zone's current distributor. */
+export function pickActiveOrder(
+  zoneOrders: OrderRecord[],
+  distributor: DistributorInfo | null,
+  activeOrderId?: string
+): OrderRecord | null {
+  if (!distributor || zoneOrders.length === 0) return null;
+  const linked = activeOrderId ? zoneOrders.find((o) => o.id === activeOrderId) : undefined;
+  if (linked) return linked;
+  // The first version of the Sheet script deletes past orders, so whatever is left is the current one
+  if (getSheetApiVersion() < 2) return zoneOrders[zoneOrders.length - 1];
+  const firm = distributor.firmName.trim().toLowerCase();
+  return zoneOrders
+    .filter((o) => o.distributorName.trim().toLowerCase() === firm && o.status !== 'cancelled')
+    .reduce<OrderRecord | null>((best, o) => (!best || o.endDate >= best.endDate ? o : best), null);
 }
 
 export const DEFAULT_SHEETS_API_URL =
@@ -227,6 +261,11 @@ export function getSheetsApiUrl(): string {
 
 export function setSheetsApiUrl(url: string): void {
   localStorage.setItem(STORAGE_KEYS.API_URL, url.trim());
+}
+
+/** 1 = the first Sheet script (no order edits, PAN, status or dispatch ref). Learned from the last sync. */
+export function getSheetApiVersion(): number {
+  return Number(localStorage.getItem(STORAGE_KEYS.API_VERSION)) || 1;
 }
 
 export function resetLocalToSeedDb(existingDevices?: ApprovedDevice[]): AppDbState {
@@ -265,15 +304,22 @@ export function loadLocalDb(): AppDbState {
   const devRaw = localStorage.getItem(STORAGE_KEYS.DEVICES);
   const assignRaw = localStorage.getItem(STORAGE_KEYS.ASSIGNMENTS);
 
-  const zones: ZoneRecord[] = bulkCache?.zones || SEED_ZONES;
-  const savedOrders: OrderRecord[] = bulkCache?.orders || [];
+  const assignments: DistrictAssignment[] = assignRaw ? JSON.parse(assignRaw) : SEED_ASSIGNMENTS;
+  const zones: ZoneRecord[] = applyDistrictOwners(bulkCache?.zones || SEED_ZONES, assignments);
+  // Older versions also turned 'removed' events and already-counted sales into orders
+  const history = new Map(zones.flatMap((z) => z.history.map((h) => [h.id, h] as const)));
+  const allSaved: OrderRecord[] = bulkCache?.orders || [];
+  const savedOrders = allSaved.filter((o) => {
+    const h = history.get(o.id);
+    return !h || (h.outcome !== 'removed' && !allSaved.some((x) => x.id !== o.id && isSameSale(x, h)));
+  });
 
   const db: AppDbState = {
     users: usersRaw ? JSON.parse(usersRaw) : SEED_USERS,
     devices: devRaw ? JSON.parse(devRaw) : getSeedDevices(),
-    assignments: assignRaw ? JSON.parse(assignRaw) : SEED_ASSIGNMENTS,
+    assignments,
     zones,
-    orders: savedOrders.length > 0 ? savedOrders : deriveOrdersFromZones(zones),
+    orders: deriveOrdersFromZones(zones, savedOrders),
   };
 
   // Only write on boot when moving old localStorage data across
@@ -310,23 +356,78 @@ export async function syncFromGoogleSheets(apiUrl: string): Promise<Partial<AppD
     const res = await fetch(`${apiUrl}?action=bootstrap`);
     const data = await res.json();
     if (!data.ok) return { ok: false, error: data.error || 'Sync failed' };
+    safeSetItem(STORAGE_KEYS.API_VERSION, String(Number(data.apiVersion) || 1));
 
     const distMap = new Map<string, any>();
     (data.distributors || []).forEach((d: any) => distMap.set(String(d.zoneId), d));
 
-    const orderMap = new Map<string, any>();
-    (data.orders || []).forEach((o: any) => orderMap.set(String(o.zoneId), o));
+    const syncedOrders: OrderRecord[] = (data.orders || []).map((ord: any) => ({
+      id: String(ord.id),
+      zoneId: String(ord.zoneId),
+      distributorName: String(ord.distributorName),
+      ownerName: ord.ownerName ? String(ord.ownerName) : undefined,
+      panNumber: ord.panNumber ? String(ord.panNumber) : undefined,
+      gstNumber: ord.gstNumber ? String(ord.gstNumber) : undefined,
+      packets: Number(ord.packets) || 0,
+      validityDays: Number(ord.validityDays) || 90,
+      startDate: normalizeSheetDate(ord.startDate),
+      endDate: normalizeSheetDate(ord.endDate),
+      managedBy: String(ord.managedBy || 'Unassigned'),
+      createdAt: normalizeSheetDate(ord.createdAt || ord.startDate),
+      orderType: ord.orderType ? (String(ord.orderType) as OrderRecord['orderType']) : undefined,
+      status: ord.status ? (String(ord.status) as OrderRecord['status']) : undefined,
+      dispatchRef: ord.dispatchRef ? String(ord.dispatchRef) : undefined,
+      notes: ord.notes ? String(ord.notes) : undefined,
+    }));
 
-    const histMap = new Map<string, any[]>();
+    const ordersByZone = new Map<string, OrderRecord[]>();
+    syncedOrders.forEach((o) => {
+      const arr = ordersByZone.get(o.zoneId) || [];
+      arr.push(o);
+      ordersByZone.set(o.zoneId, arr);
+    });
+
+    const histMap = new Map<string, ZoneRecord['history']>();
     (data.history || []).forEach((h: any) => {
       const arr = histMap.get(String(h.zoneId)) || [];
-      arr.push(h);
+      // Rows are appended to the Sheet; the app shows the newest first
+      arr.unshift({
+        id: String(h.id),
+        zoneId: String(h.zoneId),
+        distributorName: String(h.distributorName),
+        phone: h.phone ? String(h.phone) : undefined,
+        panNumber: h.panNumber ? String(h.panNumber) : undefined,
+        startDate: normalizeSheetDate(h.startDate),
+        endDate: normalizeSheetDate(h.endDate),
+        totalPackets: Number(h.totalPackets) || 0,
+        outcome: String(h.outcome) as ZoneRecord['history'][number]['outcome'],
+        note: String(h.note || ''),
+      });
       histMap.set(String(h.zoneId), arr);
     });
 
-    const zones: ZoneRecord[] = (data.zones || []).map((z: any) => {
+    const assignments: DistrictAssignment[] = (data.assignments || []).map((a: any) => ({
+      districtId: String(a.districtId),
+      districtName: String(a.districtName),
+      stateId: String(a.stateId),
+      telecallerId: String(a.telecallerId),
+      telecallerName: String(a.telecallerName),
+      assignedAt: normalizeSheetDate(a.assignedAt),
+    }));
+
+    const sheetZones: ZoneRecord[] = (data.zones || []).map((z: any) => {
       const dist = distMap.get(String(z.id));
-      const ord = orderMap.get(String(z.id));
+      const distributor: DistributorInfo | null = dist
+        ? {
+            id: String(dist.id),
+            firmName: String(dist.firmName),
+            ownerName: String(dist.ownerName),
+            phone: dist.phone ? String(dist.phone) : undefined,
+            panNumber: dist.panNumber ? String(dist.panNumber) : undefined,
+            city: String(dist.city || ''),
+            gstNumber: dist.gstNumber ? String(dist.gstNumber) : undefined,
+          }
+        : null;
       return {
         id: String(z.id),
         stateId: String(z.stateId),
@@ -344,52 +445,25 @@ export async function syncFromGoogleSheets(apiUrl: string): Promise<Partial<AppD
         cities: z.citiesJson ? JSON.parse(z.citiesJson) : [],
         polygon: z.polygonJson ? JSON.parse(z.polygonJson) : undefined,
         center: z.centerJson ? JSON.parse(z.centerJson) : [78.96, 20.59],
-        distributor: dist
-          ? {
-              id: String(dist.id),
-              firmName: String(dist.firmName),
-              ownerName: String(dist.ownerName),
-              phone: dist.phone ? String(dist.phone) : undefined,
-              panNumber: dist.panNumber ? String(dist.panNumber) : undefined,
-              city: String(dist.city || ''),
-              gstNumber: dist.gstNumber ? String(dist.gstNumber) : undefined,
-            }
-          : null,
-        activeOrder: ord
-          ? {
-              id: String(ord.id),
-              zoneId: String(ord.zoneId),
-              distributorName: String(ord.distributorName),
-              packets: Number(ord.packets) || 0,
-              validityDays: Number(ord.validityDays) || 90,
-              startDate: String(ord.startDate).slice(0, 10),
-              endDate: String(ord.endDate).slice(0, 10),
-              managedBy: String(ord.managedBy),
-              createdAt: String(ord.createdAt),
-              orderType: ord.orderType ? String(ord.orderType) as OrderRecord['orderType'] : undefined,
-              status: ord.status ? String(ord.status) as OrderRecord['status'] : undefined,
-              dispatchRef: ord.dispatchRef ? String(ord.dispatchRef) : undefined,
-              notes: ord.notes ? String(ord.notes) : undefined,
-            }
-          : null,
+        distributor,
+        activeOrder: pickActiveOrder(
+          ordersByZone.get(String(z.id)) || [],
+          distributor,
+          dist?.activeOrderId ? String(dist.activeOrderId) : undefined
+        ),
         history: histMap.get(String(z.id)) || [],
       };
     });
 
-    const syncedOrders: OrderRecord[] = (data.orders || []).map((ord: any) => ({
-      id: String(ord.id),
-      zoneId: String(ord.zoneId),
-      distributorName: String(ord.distributorName),
-      packets: Number(ord.packets) || 0,
-      validityDays: Number(ord.validityDays) || 90,
-      startDate: String(ord.startDate).slice(0, 10),
-      endDate: String(ord.endDate).slice(0, 10),
-      managedBy: String(ord.managedBy || 'Unassigned'),
-      createdAt: String(ord.createdAt || ord.startDate).slice(0, 10),
-      orderType: ord.orderType ? (String(ord.orderType) as OrderRecord['orderType']) : undefined,
-      status: ord.status ? (String(ord.status) as OrderRecord['status']) : undefined,
-      dispatchRef: ord.dispatchRef ? String(ord.dispatchRef) : undefined,
-      notes: ord.notes ? String(ord.notes) : undefined,
+    const zones = applyDistrictOwners(sheetZones, assignments);
+
+    const users: UserAccount[] = (data.users || []).map((u: any) => ({
+      ...u,
+      id: String(u.id),
+      name: String(u.name),
+      username: String(u.username),
+      phone: String(u.phone || ''),
+      active: u.active === true || String(u.active).trim().toUpperCase() === 'TRUE',
     }));
 
     const devices: ApprovedDevice[] = (data.devices || []).map((d: any) => {
@@ -410,9 +484,9 @@ export async function syncFromGoogleSheets(apiUrl: string): Promise<Partial<AppD
 
     return {
       ok: true,
-      users: data.users,
+      users,
       devices,
-      assignments: data.assignments,
+      assignments,
       zones: zones.length > 0 ? zones : undefined,
       orders: zones.length > 0 ? deriveOrdersFromZones(zones, syncedOrders) : undefined,
     };
@@ -421,12 +495,46 @@ export async function syncFromGoogleSheets(apiUrl: string): Promise<Partial<AppD
   }
 }
 
+/**
+ * Applies a sync result, except for records in `unsaved` ("d:<districtId>", "u:<userId>", "v:<deviceId>"):
+ * those were edited here and the Sheet copy may not have the edit yet.
+ */
+export function mergeSyncedDb(prev: AppDbState, remote: Partial<AppDbState>, unsaved: Set<string>): AppDbState {
+  function pick<T>(local: T[], fresh: T[] | undefined, key: (item: T) => string): T[] {
+    if (!fresh) return local;
+    if (unsaved.size === 0) return fresh;
+    return [...fresh.filter((x) => !unsaved.has(key(x))), ...local.filter((x) => unsaved.has(key(x)))];
+  }
+  const districtOfZone = new Map<string, string>();
+  [...prev.zones, ...(remote.zones || [])].forEach((z) => districtOfZone.set(z.id, z.districtId));
+
+  const assignments = pick(prev.assignments, remote.assignments, (a) => `d:${a.districtId}`);
+  return {
+    users: pick(prev.users, remote.users?.length ? remote.users : undefined, (u) => `u:${u.id}`),
+    devices: pick(prev.devices, remote.devices?.length ? remote.devices : undefined, (d) => `v:${d.deviceId}`),
+    assignments,
+    zones: applyDistrictOwners(pick(prev.zones, remote.zones, (z) => `d:${z.districtId}`), assignments),
+    orders: pick(prev.orders, remote.orders, (o) => `d:${districtOfZone.get(o.zoneId) || o.districtId || ''}`),
+  };
+}
+
+export interface SheetResult {
+  ok: boolean;
+  error?: string;
+  code?: string;
+  user?: UserAccount;
+  /** The Sheet gave no usable answer (offline, timeout, busy): the same request can simply be sent again. */
+  unreachable?: boolean;
+}
+
+export const UNKNOWN_ACTION_ERROR = 'Unknown POST action';
+
 export async function pushToGoogleSheets(
   action: string,
   actorRole: string,
   actorDeviceId: string,
   payload: unknown
-): Promise<{ ok: boolean; error?: string; code?: string; user?: UserAccount }> {
+): Promise<SheetResult> {
   const apiUrl = getSheetsApiUrl();
   if (!apiUrl) return { ok: true }; // Local mode active
 
@@ -436,9 +544,11 @@ export async function pushToGoogleSheets(
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify({ action, actorRole, actorDeviceId, payload }),
     });
-    return await res.json();
+    const data = (await res.json()) as SheetResult;
+    return data.code === 'BUSY' ? { ...data, unreachable: true } : data;
   } catch (err) {
-    return { ok: false, error: String(err) };
+    console.warn(`Google Sheet did not answer (${action})`, err);
+    return { ok: false, unreachable: true, error: 'Could not reach the Google Sheet. Check the internet connection.' };
   }
 }
 
@@ -446,16 +556,22 @@ export async function syncDistrictZonesToSheets(
   actorRole: string,
   actorDeviceId: string,
   districtId: string,
-  zones: ZoneRecord[]
-): Promise<{ ok: boolean; error?: string }> {
+  zones: ZoneRecord[],
+  removedZoneIds: string[] = []
+): Promise<SheetResult> {
   const res = await pushToGoogleSheets('replaceDistrictZones', actorRole, actorDeviceId, {
     districtId,
     zones,
   });
-  // Backwards-compatible fallback if Apps Script Web App has not been re-deployed yet
-  if (!res.ok && res.error === 'Unknown POST action') {
+  // Fallback for the first Sheet script, which can only save or delete one zone at a time
+  if (!res.ok && res.error === UNKNOWN_ACTION_ERROR) {
     for (const z of zones) {
-      await pushToGoogleSheets('saveZone', actorRole, actorDeviceId, z);
+      const saved = await pushToGoogleSheets('saveZone', actorRole, actorDeviceId, z);
+      if (!saved.ok) return saved;
+    }
+    for (const zoneId of removedZoneIds) {
+      const removed = await pushToGoogleSheets('deleteZone', actorRole, actorDeviceId, { zoneId });
+      if (!removed.ok) return removed;
     }
     return { ok: true };
   }

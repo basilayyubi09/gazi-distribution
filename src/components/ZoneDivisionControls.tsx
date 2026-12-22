@@ -5,6 +5,9 @@ import {
   formatLakhs,
   getZoneCountForTargetPop,
   MAX_ZONES_PER_DISTRICT,
+  DEFAULT_ZONE_TARGET_POP,
+  districtPopLabel,
+  isJoinedDistrict,
 } from '../utils/zoneLogic';
 
 interface ZoneDivisionControlsProps {
@@ -37,9 +40,9 @@ export const ZoneDivisionControls: React.FC<ZoneDivisionControlsProps> = ({
   primaryLabel,
   primaryClassName,
 }) => {
-  const [customTargetPop, setCustomTargetPop] = useState<string>('600000');
+  const [customTargetPop, setCustomTargetPop] = useState<string>(String(DEFAULT_ZONE_TARGET_POP));
   const approxPopPerZone = Math.round(district.population / Math.max(1, zoneCount));
-  const rawFromCustom = Math.round(district.population / Math.max(5000, Number(customTargetPop) || 600000));
+  const rawFromCustom = Math.round(district.population / Math.max(5000, Number(customTargetPop) || DEFAULT_ZONE_TARGET_POP));
   const isMicroSplit = district.cities.length > 0 && zoneCount > district.cities.length;
   const isCappedNotice = rawFromCustom > MAX_ZONES_PER_DISTRICT && zoneCount === MAX_ZONES_PER_DISTRICT;
 
@@ -49,13 +52,21 @@ export const ZoneDivisionControls: React.FC<ZoneDivisionControlsProps> = ({
     onChangeZoneCount(getZoneCountForTargetPop(district, safePop));
   };
 
+  if (isJoinedDistrict(district)) {
+    return (
+      <p className="p-2.5 rounded-md bg-soon-tint border border-soon-line text-xs text-soon">
+        {district.name} has too few people for its own zone. {districtPopLabel(district)}: change it there.
+      </p>
+    );
+  }
+
   return (
     <div className="space-y-2">
       {/* Target Population Slabs (10k to 10L+) */}
       <div className="space-y-1.5">
-        <div className="flex items-center justify-between gap-2 text-[10.5px]">
-          <span className="text-slate-300 font-semibold">Target Pop / Zone (10k–10L+):</span>
-          <span className="text-emerald-300 font-mono font-bold">
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span className="text-muted font-semibold">Target Pop / Zone (10k–10L+):</span>
+          <span className="text-brand tabular-nums font-semibold">
             ~{approxPopPerZone >= 100000 ? formatLakhs(approxPopPerZone) : formatIN(approxPopPerZone)} / Zone
           </span>
         </div>
@@ -68,10 +79,10 @@ export const ZoneDivisionControls: React.FC<ZoneDivisionControlsProps> = ({
                 key={p.label}
                 type="button"
                 onClick={() => applyTargetPop(p.value)}
-                className={`px-2 py-1 rounded-lg text-[10px] font-extrabold border cursor-pointer transition ${
+                className={`px-2 py-1 rounded-md text-xs font-semibold border cursor-pointer transition ${
                   active
-                    ? 'bg-emerald-500 text-slate-950 border-emerald-400'
-                    : 'bg-slate-900/90 text-slate-200 border-white/15 hover:bg-white/10'
+                    ? 'bg-brand text-white border-brand'
+                    : 'bg-white text-ink border-line hover:bg-ground'
                 }`}
               >
                 {p.label}
@@ -92,18 +103,18 @@ export const ZoneDivisionControls: React.FC<ZoneDivisionControlsProps> = ({
             }}
             title="Custom population per zone"
             placeholder="Custom pop"
-            className="w-20 rounded-lg bg-slate-950 border border-white/20 px-2 py-1 text-[10.5px] text-white font-mono"
+            className="w-20 rounded-md bg-white border border-control px-2 py-1 text-xs text-ink tabular-nums"
           />
         </div>
       </div>
 
       {/* Editable Zone Count (- / number / +) + Action Button */}
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1 bg-slate-950 rounded-xl p-1 border border-white/15">
+        <div className="flex items-center gap-1 bg-white rounded-md p-1 border border-line">
           <button
             type="button"
             onClick={() => onChangeZoneCount(Math.max(1, zoneCount - 1))}
-            className={`${compact ? 'w-7 h-7 text-sm' : 'w-8 h-8 text-sm'} rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold cursor-pointer`}
+            className={`${compact ? 'w-7 h-7 text-sm' : 'w-8 h-8 text-sm'} rounded-md bg-white hover:bg-ground text-ink font-semibold cursor-pointer`}
           >
             -
           </button>
@@ -118,13 +129,13 @@ export const ZoneDivisionControls: React.FC<ZoneDivisionControlsProps> = ({
                 onChangeZoneCount(Math.max(1, Math.min(MAX_ZONES_PER_DISTRICT, Math.round(v))));
               }
             }}
-            className="w-12 text-center bg-transparent text-white font-extrabold text-xs focus:outline-none"
+            className="w-12 text-center bg-transparent text-ink font-semibold text-xs focus:outline-none"
           />
-          <span className="text-[10.5px] text-slate-400 pr-1">Z</span>
+          <span className="text-xs text-muted pr-1">Z</span>
           <button
             type="button"
             onClick={() => onChangeZoneCount(Math.min(MAX_ZONES_PER_DISTRICT, zoneCount + 1))}
-            className={`${compact ? 'w-7 h-7 text-sm' : 'w-8 h-8 text-sm'} rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold cursor-pointer`}
+            className={`${compact ? 'w-7 h-7 text-sm' : 'w-8 h-8 text-sm'} rounded-md bg-white hover:bg-ground text-ink font-semibold cursor-pointer`}
           >
             +
           </button>
@@ -134,7 +145,7 @@ export const ZoneDivisionControls: React.FC<ZoneDivisionControlsProps> = ({
           onClick={() => onGenerate(Math.max(5000, Number(customTargetPop) || approxPopPerZone), zoneCount)}
           className={
             primaryClassName ||
-            'flex-1 py-2.5 px-3 rounded-xl bg-emerald-500 text-slate-950 font-extrabold hover:bg-emerald-400 transition cursor-pointer'
+            'flex-1 py-2.5 px-3 rounded-md bg-brand text-white font-semibold hover:bg-brand-dark transition cursor-pointer'
           }
         >
           {primaryLabel || (hasExistingZones ? `Regroup (${zoneCount}Z)` : `Create ${zoneCount} Zones`)}
@@ -142,15 +153,15 @@ export const ZoneDivisionControls: React.FC<ZoneDivisionControlsProps> = ({
       </div>
 
       {/* Mode Hint */}
-      <div className="text-[10px] leading-snug text-slate-400">
+      <div className="text-xs leading-snug text-muted">
         {isMicroSplit ? (
-          <span className="text-sky-300 font-semibold">
+          <span className="text-ink font-semibold">
             Micro-Split Mode: Large Talukas auto-divide by Pincodes &amp; Villages into {zoneCount} Zones.
             {isCappedNotice ? ` (Max ${MAX_ZONES_PER_DISTRICT} zones/district for smooth map performance)` : ''}
           </span>
         ) : (
           <span>
-            Taluka Mode: Keeps all {district.cities.length} Talukas whole. Go above {district.cities.length}Z (or pick 10k–3L) to split into Pincodes/Villages.
+            Keeps every Zone at 4–7 lakh people where possible. Talukas stay whole; only a Taluka too big for one Zone is split.
           </span>
         )}
       </div>

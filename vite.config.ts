@@ -10,15 +10,15 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['gazi-logo.jpg', 'icon-192.png', 'icon-512.png'],
+      includeAssets: ['gazi-logo.jpg', 'gazi-logo-wide.png', 'icon-192.png', 'icon-512.png'],
       manifest: {
         name: 'GAZI WELLNESS PVT LTD — Distribution Command Center',
         short_name: 'Gazi Wellness',
         description: 'All-India 3D Territory, Distributor & Renewal Management System for GAZI WELLNESS PVT LTD',
         start_url: './',
         scope: './',
-        theme_color: '#059669',
-        background_color: '#06110e',
+        theme_color: '#ffffff',
+        background_color: '#ffffff',
         display: 'standalone',
         icons: [
           {
@@ -36,6 +36,7 @@ export default defineConfig({
         ]
       },
       workbox: {
+        globPatterns: ['**/*.{js,css,html,woff2}'],
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024
       }
     })

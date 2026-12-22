@@ -4,7 +4,7 @@ export type ZoneStatus = 'green' | 'orange' | 'red' | 'available' | 'plain';
 
 export type MapLevel = 'india' | 'state' | 'district' | 'zone' | 'city' | 'pincode';
 
-export type MapTheme = 'satellite' | 'dark' | 'terrain';
+export type MapTheme = 'plain' | 'satellite' | 'terrain';
 
 export interface UserAccount {
   id: string;
@@ -134,6 +134,10 @@ export interface DistrictRecord {
   bbox?: [number, number, number, number];
   managedBy: string; // Telecaller assigned to this district
   cities: CityGeo[];
+  /** Districts divided together with this one, because one of them has too few people for its own zone */
+  zoneGroup?: string[];
+  /** Districts whose zones hold some or all of this district's Talukas */
+  sharedWith?: string[];
 }
 
 export interface StateRecord {

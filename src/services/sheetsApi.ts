@@ -42,6 +42,115 @@ export interface AppDbState {
   orders: OrderRecord[];
 }
 
+// Zones and orders are several MB once many districts are zoned, which is more than
+// localStorage allows (~5 MB). They live in IndexedDB; only small records stay in localStorage.
+type BulkData = Pick<AppDbState, 'zones' | 'orders'>;
+
+const IDB_NAME = 'gazi_distribution';
+const IDB_STORE = 'bulk';
+const IDB_KEY = 'zones_orders';
+const IDB_OPEN_TIMEOUT_MS = 4000;
+
+let bulkCache: BulkData | null = null;
+let idbPromise: Promise<IDBDatabase> | null = null;
+let pendingBulk: BulkData | null = null;
+let bulkWriteRunning = false;
+
+/** localStorage.setItem that reports failure instead of throwing (quota full, storage blocked). */
+function safeSetItem(key: string, value: string): boolean {
+  try {
+    localStorage.setItem(key, value);
+    return true;
+  } catch (err) {
+    console.warn(`Could not save ${key} on this device`, err);
+    return false;
+  }
+}
+
+function openBulkDb(): Promise<IDBDatabase> {
+  if (!idbPromise) {
+    idbPromise = new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore(IDB_STORE);
+      req.onsuccess = () => {
+        // Browsers may close an idle connection; reopen on next use
+        req.result.onclose = () => {
+          idbPromise = null;
+        };
+        resolve(req.result);
+      };
+      req.onerror = () => reject(req.error);
+    });
+    idbPromise.catch(() => {
+      idbPromise = null;
+    });
+  }
+  return idbPromise;
+}
+
+async function readBulk(): Promise<BulkData | null> {
+  const idb = await openBulkDb();
+  return new Promise((resolve, reject) => {
+    const req = idb.transaction(IDB_STORE, 'readonly').objectStore(IDB_STORE).get(IDB_KEY);
+    req.onsuccess = () => resolve(req.result || null);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function writeBulk(data: BulkData): Promise<void> {
+  const idb = await openBulkDb();
+  return new Promise((resolve, reject) => {
+    const tx = idb.transaction(IDB_STORE, 'readwrite');
+    tx.objectStore(IDB_STORE).put(data, IDB_KEY);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+/** Writes one snapshot at a time; if several saves queue up, only the newest is written. */
+async function flushBulk(): Promise<void> {
+  if (bulkWriteRunning) return;
+  bulkWriteRunning = true;
+  try {
+    while (pendingBulk) {
+      const data = pendingBulk;
+      pendingBulk = null;
+      try {
+        await writeBulk(data);
+        // Old copies are only removed once the new copy is safely stored
+        localStorage.removeItem(STORAGE_KEYS.ZONES);
+        localStorage.removeItem(STORAGE_KEYS.ORDERS);
+      } catch (err) {
+        console.warn('IndexedDB save failed, trying localStorage', err);
+        safeSetItem(STORAGE_KEYS.ZONES, JSON.stringify(data.zones));
+        safeSetItem(STORAGE_KEYS.ORDERS, JSON.stringify(data.orders));
+      }
+    }
+  } finally {
+    bulkWriteRunning = false;
+  }
+}
+
+/** Call once before the first render so loadLocalDb() can stay synchronous. Never rejects. */
+export async function initLocalDb(): Promise<void> {
+  try {
+    // Data saved by older app versions (moved to IndexedDB by loadLocalDb)
+    const zonesRaw = localStorage.getItem(STORAGE_KEYS.ZONES);
+    if (zonesRaw) {
+      const ordersRaw = localStorage.getItem(STORAGE_KEYS.ORDERS);
+      bulkCache = { zones: JSON.parse(zonesRaw), orders: ordersRaw ? JSON.parse(ordersRaw) : [] };
+      return;
+    }
+    bulkCache = await Promise.race([
+      readBulk(),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), IDB_OPEN_TIMEOUT_MS)),
+    ]);
+  } catch (err) {
+    console.warn('Could not read saved zones on this device', err);
+  }
+}
+
 export function deriveOrdersFromZones(zones: ZoneRecord[], existingOrders: OrderRecord[] = []): OrderRecord[] {
   const byId = new Map<string, OrderRecord>();
   existingOrders.forEach((o) => byId.set(o.id, o));
@@ -141,7 +250,7 @@ export function resetLocalToSeedDb(existingDevices?: ApprovedDevice[]): AppDbSta
     zones: SEED_ZONES,
     orders: deriveOrdersFromZones(SEED_ZONES),
   };
-  localStorage.setItem(STORAGE_KEYS.VERSION, DB_SCHEMA_VERSION);
+  safeSetItem(STORAGE_KEYS.VERSION, DB_SCHEMA_VERSION);
   saveLocalDb(db);
   return db;
 }
@@ -155,30 +264,31 @@ export function loadLocalDb(): AppDbState {
   const usersRaw = localStorage.getItem(STORAGE_KEYS.USERS);
   const devRaw = localStorage.getItem(STORAGE_KEYS.DEVICES);
   const assignRaw = localStorage.getItem(STORAGE_KEYS.ASSIGNMENTS);
-  const zonesRaw = localStorage.getItem(STORAGE_KEYS.ZONES);
-  const ordersRaw = localStorage.getItem(STORAGE_KEYS.ORDERS);
 
-  const zones: ZoneRecord[] = zonesRaw ? JSON.parse(zonesRaw) : SEED_ZONES;
-  const parsedOrders: OrderRecord[] = ordersRaw ? JSON.parse(ordersRaw) : [];
+  const zones: ZoneRecord[] = bulkCache?.zones || SEED_ZONES;
+  const savedOrders: OrderRecord[] = bulkCache?.orders || [];
 
   const db: AppDbState = {
     users: usersRaw ? JSON.parse(usersRaw) : SEED_USERS,
     devices: devRaw ? JSON.parse(devRaw) : getSeedDevices(),
     assignments: assignRaw ? JSON.parse(assignRaw) : SEED_ASSIGNMENTS,
     zones,
-    orders: parsedOrders.length > 0 ? parsedOrders : deriveOrdersFromZones(zones),
+    orders: savedOrders.length > 0 ? savedOrders : deriveOrdersFromZones(zones),
   };
 
-  saveLocalDb(db);
+  // Only write on boot when moving old localStorage data across
+  if (localStorage.getItem(STORAGE_KEYS.ZONES)) saveLocalDb(db);
   return db;
 }
 
+/** Never throws: this runs inside React state updates, where an error would blank the whole app. */
 export function saveLocalDb(db: AppDbState): void {
-  localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(db.users));
-  localStorage.setItem(STORAGE_KEYS.DEVICES, JSON.stringify(db.devices));
-  localStorage.setItem(STORAGE_KEYS.ASSIGNMENTS, JSON.stringify(db.assignments));
-  localStorage.setItem(STORAGE_KEYS.ZONES, JSON.stringify(db.zones));
-  localStorage.setItem(STORAGE_KEYS.ORDERS, JSON.stringify(db.orders || []));
+  safeSetItem(STORAGE_KEYS.USERS, JSON.stringify(db.users));
+  safeSetItem(STORAGE_KEYS.DEVICES, JSON.stringify(db.devices));
+  safeSetItem(STORAGE_KEYS.ASSIGNMENTS, JSON.stringify(db.assignments));
+  bulkCache = { zones: db.zones, orders: db.orders || [] };
+  pendingBulk = bulkCache;
+  void flushBulk();
 }
 
 export function getSavedSessionUser(): UserAccount | null {
@@ -188,7 +298,7 @@ export function getSavedSessionUser(): UserAccount | null {
 
 export function saveSessionUser(user: UserAccount | null): void {
   if (user) {
-    localStorage.setItem(STORAGE_KEYS.SESSION_USER, JSON.stringify(user));
+    safeSetItem(STORAGE_KEYS.SESSION_USER, JSON.stringify(user));
   } else {
     localStorage.removeItem(STORAGE_KEYS.SESSION_USER);
   }

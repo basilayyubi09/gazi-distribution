@@ -54,6 +54,15 @@ export const STATUS_COLORS: Record<
   },
 };
 
+/** Strong colours that stay clear over the satellite photo; also the dots of the map's legend */
+export const MAP_STATUS_COLORS: Record<ZoneStatus, string> = {
+  green: '#10b981',
+  orange: '#f59e0b',
+  red: '#ef4444',
+  available: '#0ea5e9',
+  plain: '#64748b',
+};
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 

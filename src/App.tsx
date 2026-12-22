@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ArrowLeft,
   ChevronRight,
@@ -91,6 +91,7 @@ import {
   recalcZoneTotals,
   splitCityIntoZones,
   thinRing,
+  MAP_STATUS_COLORS,
   STATUS_COLORS,
   todayISO,
 } from './utils/zoneLogic';
@@ -110,13 +111,15 @@ interface CatalogData {
 
 export function App() {
   const [catalog, setCatalog] = useState<CatalogData | null>(null);
+  const catalogRef = useRef(catalog);
+  catalogRef.current = catalog;
   const [db, setDb] = useState<AppDbState>(() => loadLocalDb());
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(() => getSavedSessionUser());
   const [deviceId] = useState(() => getOrCreateDeviceId());
   const [deviceLabel] = useState(() => detectDeviceLabel());
 
   // Map & Navigation state
-  const [theme, setTheme] = useState<MapTheme>('plain');
+  const [theme, setTheme] = useState<MapTheme>('satellite');
   const [showPlaceLabels, setShowPlaceLabels] = useState(true);
   const [level, setLevel] = useState<MapLevel>('india');
   const [stateId, setStateId] = useState<string | null>(null);
@@ -169,7 +172,10 @@ export function App() {
     );
     if (!sheetHasNewUsers) return { ok: false, error: 'This Google Sheet has no Super Admin account.' };
     setDb((prev) => {
-      const next = mergeSyncedDb(prev, res, getUnsavedKeys(startedAt));
+      const merged = mergeSyncedDb(prev, res, getUnsavedKeys(startedAt));
+      // Populations are refreshed here, so the map is not drawn a second time for them
+      const known = catalogRef.current?.districts;
+      const next = known ? { ...merged, zones: refreshZonePopulations(merged.zones, known) } : merged;
       saveLocalDb(next);
       return next;
     });
@@ -1928,7 +1934,7 @@ export function App() {
                   active ? 'ring-2 ring-ink ' + m.pillClass : m.pillClass + ' opacity-90 hover:opacity-100'
                 }`}
               >
-                <span className={`w-2 h-2 rounded-full`} style={{ background: m.hex }} />
+                <span className={`w-2 h-2 rounded-full`} style={{ background: MAP_STATUS_COLORS[k] }} />
                 <span>{summaryCounts[k]}</span>
                 <span className="hidden sm:inline">{m.short}</span>
               </button>
@@ -2019,9 +2025,9 @@ export function App() {
       {/* FLOATING HUD 3: BOTTOM-RIGHT MAP STYLE SWITCHER */}
       <div className="fixed bottom-28 right-3 z-20 panel rounded-md p-1 flex flex-col gap-1 text-xs">
         {([
-          { id: 'plain', label: 'Plain', icon: MapIcon },
           { id: 'satellite', label: 'Satellite', icon: Compass },
           { id: 'terrain', label: 'Streets', icon: Layers },
+          { id: 'plain', label: 'Plain', icon: MapIcon },
         ] as const).map((item) => {
           const Icon = item.icon;
           const active = theme === item.id;

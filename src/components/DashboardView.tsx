@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -60,6 +60,9 @@ import {
   setSheetsApiUrl,
   setSuperAdminRecoveryKey,
 } from '../services/sheetsApi';
+
+/** Long lists show this many rows at a time: thousands of cards at once freeze the page */
+const LIST_STEP = 40;
 
 interface DashboardViewProps {
   role: UserRole;
@@ -147,6 +150,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<ZoneStatus | 'all'>('all');
   const [stateFilter, setStateFilter] = useState('');
   const [query, setQuery] = useState('');
+  const [shownDistricts, setShownDistricts] = useState(LIST_STEP);
+  const [shownZones, setShownZones] = useState(LIST_STEP);
+  // A new search or filter starts again from the top of the list
+  useEffect(() => setShownZones(LIST_STEP), [query, statusFilter, stateFilter]);
 
   // Multi-zone count per distributor (by phone or normalized firmName)
   const distZoneCountMap = useMemo(() => {
@@ -248,6 +255,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   // District Summary Rows for Overview Table
   const districtOverviewRows = useMemo(() => {
+    const districtById = new Map(districts.map((d) => [d.id, d]));
     const map = new Map<
       string,
       {
@@ -262,7 +270,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       }
     >();
     computedZones.forEach((cz) => {
-      const dist = districts.find((d) => d.id === cz.zone.districtId);
+      const dist = districtById.get(cz.zone.districtId);
       if (!dist) return;
       let row = map.get(dist.id);
       if (!row) {
@@ -320,8 +328,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         );
       })
       .sort((a, b) => {
-        const rank: Record<ZoneStatus, number> = { red: 0, orange: 1, available: 2, green: 3, plain: 4 };
-        return rank[a.status] - rank[b.status];
+        // Empty zones come last: there are thousands, and the list opens with its first rows only
+        const rank: Record<ZoneStatus, number> = { red: 0, orange: 1, green: 2, available: 3, plain: 4 };
+        const placeOf = (cz: ZoneComputed) => (cz.status === 'available' && cz.zone.distributor ? 2.5 : rank[cz.status]);
+        return placeOf(a) - placeOf(b);
       });
   }, [computedZones, statusFilter, stateFilter, query]);
 
@@ -534,7 +544,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line">
-                    {districtOverviewRows.map((row) => (
+                    {districtOverviewRows.slice(0, shownDistricts).map((row) => (
                       <tr key={row.district.id} className="hover:bg-ground">
                         <td className="py-2.5 pr-3">
                           <div className="font-semibold text-ink">{row.district.name}</div>
@@ -589,6 +599,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </tbody>
                 </table>
               </div>
+              {districtOverviewRows.length > shownDistricts && (
+                <button
+                  type="button"
+                  onClick={() => setShownDistricts((n) => n + LIST_STEP)}
+                  className="w-full py-2.5 rounded-md bg-white hover:bg-ground border border-control text-ink text-xs font-semibold cursor-pointer"
+                >
+                  Show more districts ({formatIN(shownDistricts)} of {formatIN(districtOverviewRows.length)} shown)
+                </button>
+              )}
             </div>
 
             {/* Telecaller Workload & Urgent Red Renewals side-by-side */}
@@ -723,7 +742,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {filteredZones.map((cz) => {
+              {filteredZones.slice(0, shownZones).map((cz) => {
                 const m = STATUS_COLORS[cz.status];
                 const isEditingRules = rulesZoneId === cz.zone.id;
                 const distKey = cz.zone.distributor
@@ -993,6 +1012,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 );
               })}
             </div>
+
+            {filteredZones.length > shownZones && (
+              <button
+                type="button"
+                onClick={() => setShownZones((n) => n + LIST_STEP)}
+                className="w-full py-2.5 rounded-md bg-white hover:bg-ground border border-control text-ink text-xs font-semibold cursor-pointer"
+              >
+                Show more zones ({formatIN(shownZones)} of {formatIN(filteredZones.length)} shown)
+              </button>
+            )}
 
             {filteredZones.length === 0 && (
               <div className="p-5 rounded-md border border-line bg-white space-y-3 text-xs">

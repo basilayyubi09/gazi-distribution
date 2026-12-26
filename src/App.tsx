@@ -69,11 +69,9 @@ import {
   applyDistrictOwners,
   applySharedZones,
   autoSuggestZonesForDistrict,
-  autoSuggestZonesForGroup,
   DEFAULT_ZONE_TARGET_POP,
   districtPopLabel,
   isJoinedDistrict,
-  homeDistrictId,
   refreshZonePopulations,
   buildZoneFromCities,
   computeZoneMetrics,
@@ -90,9 +88,11 @@ import {
   rebalanceDistrictZonePolygons,
   recalcZoneTotals,
   splitCityIntoZones,
+  baseCityId,
   thinRing,
   MAP_STATUS_COLORS,
   STATUS_COLORS,
+  validityLabel,
   todayISO,
 } from './utils/zoneLogic';
 
@@ -245,6 +245,7 @@ export function App() {
       green: computedZones.filter((c) => c.status === 'green').length,
       orange: computedZones.filter((c) => c.status === 'orange').length,
       red: computedZones.filter((c) => c.status === 'red').length,
+      expired: computedZones.filter((c) => c.status === 'expired').length,
       available: computedZones.filter((c) => c.status === 'available').length,
       plain: districts.filter((d) => d.cities.length > 0 && !zonedDistrictIds.has(d.id)).length,
     };
@@ -321,7 +322,7 @@ export function App() {
       for (const ct of cz.zone.cities) {
         const allZoneCities = cz.zone.cities.map((c) => c.name).join(', ');
         const statusStr = cz.zone.distributor
-          ? `${cz.zone.distributor.firmName} (${cz.daysLeft}d left)`
+          ? `${cz.zone.distributor.firmName} (${validityLabel(cz)})`
           : 'AVAILABLE (Open)';
         if (ct.name.toLowerCase().includes(q)) {
           hits.push({
@@ -601,44 +602,9 @@ export function App() {
     return true;
   };
 
-  /** Divides a district with few people together with its neighbours. False: nothing to do, divide it alone. */
-  const divideDistrictGroup = async (district: DistrictRecord): Promise<boolean> => {
-    const group = (catalog?.districts || []).filter((d) => district.zoneGroup?.includes(d.id));
-    const isShared = (d: DistrictRecord) => Boolean(d.sharedWith) || d.cities.some((c) => homeDistrictId(c.id) !== d.id);
-    // Once the neighbours share zones, the normal regroup works on the combined area
-    if (group.length < 2 || (isShared(district) && district.cities.length > 0)) return false;
-    if (isShared(district)) {
-      showToast(`${district.name} is already covered by the zones of ${district.sharedWith?.join(', ')}.`);
-      return true;
-    }
-    const oldZones = db.zones.filter((z) => district.zoneGroup?.includes(z.districtId));
-    const others = group.filter((d) => d.id !== district.id && oldZones.some((z) => z.districtId === d.id));
-    const names = group.map((d) => d.name).join(', ');
-    if (oldZones.some((z) => z.distributor)) {
-      showToast(`${names} must be divided together, but a zone there has a distributor. Divided ${district.name} alone.`);
-      return false;
-    }
-    if (
-      others.length > 0 &&
-      !window.confirm(`${district.name} is divided together with its neighbours (${names}). Their present zones will be replaced. Continue?`)
-    ) {
-      return true;
-    }
-    const owner = (id: string) => db.assignments.find((a) => a.districtId === id)?.telecallerName || 'Unassigned';
-    const next = autoSuggestZonesForGroup(group, owner);
-    for (const d of group) {
-      const own = next.filter((z) => z.districtId === d.id);
-      if (own.length === 0 && !oldZones.some((z) => z.districtId === d.id)) continue;
-      await handlePublishDistrictZones(d, own, `Saved ${next.length} zones for ${names}.`);
-    }
-    return true;
-  };
-
   const handleAutoSuggestZones = async (district: DistrictRecord, targetPop: number, overrideCount?: number) => {
     if (!currentUser || currentUser.role === 'telecaller') return;
     const owner = db.assignments.find((a) => a.districtId === district.id)?.telecallerName || 'Unassigned';
-    const isDefault = targetPop === DEFAULT_ZONE_TARGET_POP && (!overrideCount || overrideCount === getRecommendedZoneCount(district));
-    if (isDefault && district.zoneGroup && (await divideDistrictGroup(district))) return;
     const districtRing = await fetchDistrictRing(district);
     const prevDistZones = db.zones.filter((z) => z.districtId === district.id);
 
@@ -675,7 +641,7 @@ export function App() {
     if (!currentUser || currentUser.role === 'telecaller') return;
     const existing = db.zones.filter((z) => z.districtId === district.id);
     const protectedZone = existing.find(
-      (z) => z.distributor && z.cities.some((c) => c.id === city.id || c.name.toLowerCase() === city.name.toLowerCase())
+      (z) => z.distributor && z.cities.some((c) => baseCityId(c.id) === city.id || c.name.toLowerCase() === city.name.toLowerCase())
     );
     if (protectedZone) {
       showToast(`Remove active distributor (${protectedZone.distributor?.firmName}) before splitting ${city.name}.`);
@@ -687,7 +653,8 @@ export function App() {
 
     const cleanedExisting = existing
       .map((z, idx) => {
-        const remaining = z.cities.filter((c) => c.id !== city.id);
+        // Areas of this Taluka that are already in other zones are divided again with it
+        const remaining = z.cities.filter((c) => c.id !== city.id && baseCityId(c.id) !== city.id);
         if (remaining.length === z.cities.length) return z;
         if (remaining.length === 0) return null;
         return recalcZoneTotals({ ...z, cities: remaining }, idx);
@@ -1881,7 +1848,7 @@ export function App() {
             <div className="flex items-center gap-2">
               <span className="tabular-nums font-semibold text-ink">{selectedZone.zone.id}</span>
               <span className={`px-2 py-0.5 rounded-md text-xs font-semibold ${STATUS_COLORS[selectedZone.status].badgeClass}`}>
-                {selectedZone.zone.distributor ? `${selectedZone.daysLeft}d left` : 'AVAILABLE'}
+                {selectedZone.zone.distributor ? validityLabel(selectedZone) : 'AVAILABLE'}
               </span>
             </div>
             <div className="font-semibold text-ink truncate mt-0.5">
@@ -1923,7 +1890,7 @@ export function App() {
       <>
       <div className={`fixed bottom-3 left-2.5 right-14 ${inspectorOpen ? 'md:right-[415px]' : ''} z-20 flex items-center gap-1.5 overflow-x-auto thin-scroll pointer-events-none [&>*]:pointer-events-auto`}>
         <div className="panel rounded-md p-1 sm:p-1.5 flex items-center gap-1 text-xs shrink-0">
-          {(['green', 'orange', 'red', 'available', 'plain'] as ZoneStatus[]).map((k) => {
+          {(['green', 'orange', 'red', 'expired', 'available', 'plain'] as ZoneStatus[]).map((k) => {
             const m = STATUS_COLORS[k];
             const active = filterStatus === k;
             return (
@@ -2178,7 +2145,6 @@ export function App() {
           isDistrictAssigned={db.assignments.some((a) => a.districtId === studioDistrict.id)}
           onClose={() => setStudioDistrict(null)}
           onSaveDistrictZones={handlePublishDistrictZones}
-          onDivideWithNeighbours={divideDistrictGroup}
         />
       )}
 

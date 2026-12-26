@@ -70,12 +70,17 @@ export interface TalukaShapes {
 
 /** The boundary of each Taluka; parts of one split Taluka each get their own piece of it */
 export function shapeTalukas(cities: CityGeo[], features: any[], districtName: string, fallbackRing: Ring): TalukaShapes {
+  const byArea = new Map<string, any>();
   const byLgd = new Map<number, any>();
   const byCensus = new Map<string, any>();
   const byDistrictAndName = new Map<string, any>();
   const byName = new Map<string, any>();
   features.forEach((f) => {
     const p = f.properties || {};
+    if (p.areaId) {
+      byArea.set(String(p.areaId), f);
+      return;
+    }
     if (p.subdtLgd) byLgd.set(Number(p.subdtLgd), f);
     if (p.sdtcode11 && !byCensus.has(String(p.sdtcode11))) byCensus.set(String(p.sdtcode11), f);
     const dn = normGeoName(p.dtname);
@@ -84,6 +89,9 @@ export function shapeTalukas(cities: CityGeo[], features: any[], districtName: s
     if (sn && !byName.has(sn)) byName.set(sn, f);
   });
   const find = (c: CityGeo) => {
+    // A part of an area is cut from that area
+    const area = byArea.get(c.id) || byArea.get(c.id.replace(/-S\d+$/, ''));
+    if (area) return area;
     const name = normGeoName(c.name);
     return (
       (c.subdtLgd && byLgd.get(Number(c.subdtLgd))) ||
@@ -103,7 +111,7 @@ export function shapeTalukas(cities: CityGeo[], features: any[], districtName: s
     geomById.set(c.id, geom);
     const ring = getOuterRing(geom);
     if (ring && ring.length >= 4) ringById.set(c.id, ring);
-    if (baseCityId(c.id) !== c.id) partsByGeom.set(geom, [...(partsByGeom.get(geom) || []), c]);
+    if (baseCityId(c.id) !== c.id && !byArea.has(c.id)) partsByGeom.set(geom, [...(partsByGeom.get(geom) || []), c]);
   });
   const hasReal = geomById.size > 0;
 

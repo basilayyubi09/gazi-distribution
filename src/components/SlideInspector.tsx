@@ -39,6 +39,7 @@ import {
   isJoinedDistrict,
   isCityDuplicateOrCovered,
   STATUS_COLORS,
+  validityLabel,
   ZONE_VISUAL_PALETTE,
 } from '../utils/zoneLogic';
 import { ZoneDivisionControls } from './ZoneDivisionControls';
@@ -427,9 +428,9 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                 </div>
                 <div className="grid grid-cols-1 gap-1 max-h-48 overflow-y-auto thin-scroll">
                   {selectedDistrict.cities.map((taluka) => {
-                    const covering = districtZones.find((cz) =>
-                      isCityDuplicateOrCovered(taluka, cz.zone.cities)
-                    );
+                    // A big Taluka can lie in more than one zone
+                    const covers = districtZones.filter((cz) => isCityDuplicateOrCovered(taluka, cz.zone.cities));
+                    const covering = covers[0];
                     return (
                       <button
                         type="button"
@@ -450,6 +451,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                         {covering ? (
                           <span className={`px-1.5 py-0.5 rounded text-xs font-semibold shrink-0 ${STATUS_COLORS[covering.status].badgeClass}`}>
                             {covering.zone.id.split('-').pop()}
+                            {covers.length > 1 ? ` +${covers.length - 1}` : ''}
                           </span>
                         ) : (
                           <span className="px-1.5 py-0.5 rounded text-xs font-semibold bg-ground text-ink shrink-0">
@@ -498,7 +500,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                                   ZONE {zIdx + 1}
                                 </button>
                                 <span className={`text-xs font-semibold px-2 py-0.5 rounded-md ${m.badgeClass}`}>
-                                  {cz.zone.distributor ? `${cz.daysLeft}d` : 'AVAILABLE'}
+                                  {cz.zone.distributor ? validityLabel(cz) : 'AVAILABLE'}
                                 </span>
                               </div>
                               <div className="flex items-center gap-0.5 shrink-0">
@@ -978,7 +980,9 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                         <Package className="w-3.5 h-3.5" /> {formatIN(activeZone.zone.activeOrder.packets)} packets ordered
                       </span>
                       <span className={`font-semibold ${STATUS_COLORS[activeZone.status].textClass}`}>
-                        {activeZone.daysLeft} / {activeZone.totalDays} days left
+                        {activeZone.status === 'expired'
+                          ? validityLabel(activeZone)
+                          : `${activeZone.daysLeft} / ${activeZone.totalDays} days left`}
                       </span>
                     </div>
                     <div className="w-full h-2 rounded-full bg-ground overflow-hidden">
@@ -1194,6 +1198,17 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
               </div>
             )}
           </>
+        )}
+
+        {(level === 'state' || level === 'district') && (
+          <p className="pt-3 border-t border-line text-xs leading-snug text-muted">
+            Area lines inside big Talukas are estimates, except in Mumbai, Ahmedabad, Bengaluru, Chennai, Hyderabad and Kolkata,
+            where they follow pincodes. Sources:{' '}
+            <a className="underline" href="https://www.worldpop.org" target="_blank" rel="noreferrer">WorldPop</a> (CC BY 4.0),{' '}
+            <a className="underline" href="https://www.geonames.org" target="_blank" rel="noreferrer">GeoNames</a> (CC BY 4.0),{' '}
+            <a className="underline" href="https://github.com/datameet" target="_blank" rel="noreferrer">DataMeet</a> pincode
+            boundaries (CC BY-SA 2.5 IN), changed for this app.
+          </p>
         )}
       </div>
     </aside>

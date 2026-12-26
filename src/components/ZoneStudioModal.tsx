@@ -45,8 +45,6 @@ interface ZoneStudioModalProps {
   /** The assigned telecaller owns every zone, so the zone itself cannot have another one. */
   isDistrictAssigned: boolean;
   onClose: () => void;
-  /** Divides a district with few people together with its neighbours; false when it can be divided alone */
-  onDivideWithNeighbours?: (district: DistrictRecord) => Promise<boolean>;
   /** Resolves to false when the zones were refused (the reason is shown to the user). */
   onSaveDistrictZones: (district: DistrictRecord, nextZones: ZoneRecord[]) => Promise<boolean>;
 }
@@ -59,7 +57,6 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
   defaultTelecaller,
   isDistrictAssigned,
   onClose,
-  onDivideWithNeighbours,
   onSaveDistrictZones,
 }) => {
   const [draftZones, setDraftZones] = useState<ZoneRecord[]>(() =>
@@ -222,15 +219,6 @@ export const ZoneStudioModal: React.FC<ZoneStudioModalProps> = ({
   if (!district || !effectiveDistrict || !audit) return null;
 
   const handleAutoRegroup = async (targetPop = DEFAULT_ZONE_TARGET_POP, countOverride = autoCount) => {
-    if (
-      district.zoneGroup &&
-      targetPop === DEFAULT_ZONE_TARGET_POP &&
-      countOverride === getRecommendedZoneCount(district) &&
-      (await onDivideWithNeighbours?.(district))
-    ) {
-      onClose();
-      return;
-    }
     const generated = autoSuggestZonesForDistrict(
       effectiveDistrict,
       targetPop,

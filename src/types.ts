@@ -1,6 +1,6 @@
 export type UserRole = 'super_admin' | 'admin' | 'telecaller';
 
-export type ZoneStatus = 'green' | 'orange' | 'red' | 'available' | 'plain';
+export type ZoneStatus = 'green' | 'orange' | 'red' | 'expired' | 'available' | 'plain';
 
 export type MapLevel = 'india' | 'state' | 'district' | 'zone' | 'city' | 'pincode';
 
@@ -134,8 +134,10 @@ export interface DistrictRecord {
   bbox?: [number, number, number, number];
   managedBy: string; // Telecaller assigned to this district
   cities: CityGeo[];
-  /** Districts divided together with this one, because one of them has too few people for its own zone */
-  zoneGroup?: string[];
+  /** Pincodes and neighbourhoods of the big Talukas, by Taluka id. Zones are joined from these, never cut */
+  areas?: Record<string, CityGeo[]>;
+  /** Which Talukas and areas touch each other: every pair once, ids without the district's own id in front */
+  near?: Record<string, string[]>;
   /** Districts whose zones hold some or all of this district's Talukas */
   sharedWith?: string[];
 }

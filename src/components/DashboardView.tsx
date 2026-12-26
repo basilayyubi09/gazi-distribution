@@ -47,6 +47,8 @@ import {
   districtPopLabel,
   getRecommendedZoneCount,
   STATUS_COLORS,
+  activePacketsOf,
+  validityLabel,
   makeIdStamp,
   todayISO,
 } from '../utils/zoneLogic';
@@ -235,9 +237,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const green = computedZones.filter((c) => c.status === 'green');
     const orange = computedZones.filter((c) => c.status === 'orange');
     const redList = computedZones.filter((c) => c.status === 'red');
+    const expired = computedZones.filter((c) => c.status === 'expired');
     const available = computedZones.filter((c) => c.status === 'available');
     const urgent7 = redList.filter((c) => c.daysLeft <= 7);
-    const totalActivePackets = computedZones.reduce((s, c) => s + (c.zone.activeOrder?.packets || 0), 0);
+    const totalActivePackets = computedZones.reduce((s, c) => s + activePacketsOf(c), 0);
     const atRiskPackets = redList.reduce((s, c) => s + (c.zone.activeOrder?.packets || c.zone.targetPackets), 0);
     const zonedDistrictCount = new Set(computedZones.map((c) => c.zone.districtId)).size;
     return {
@@ -245,6 +248,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       orange: orange.length,
       red: redList.length,
       urgent7: urgent7.length,
+      expired: expired.length,
       available: available.length,
       activeCount: green.length + orange.length + redList.length,
       totalActivePackets,
@@ -264,6 +268,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         green: number;
         orange: number;
         red: number;
+        expired: number;
         available: number;
         packets: number;
         managedBy: string;
@@ -280,6 +285,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           green: 0,
           orange: 0,
           red: 0,
+          expired: 0,
           available: 0,
           packets: 0,
           managedBy:
@@ -291,10 +297,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       if (cz.status === 'green') row.green++;
       else if (cz.status === 'orange') row.orange++;
       else if (cz.status === 'red') row.red++;
+      else if (cz.status === 'expired') row.expired++;
       else if (cz.status === 'available') row.available++;
-      row.packets += cz.zone.activeOrder?.packets || 0;
+      row.packets += activePacketsOf(cz);
     });
-    return Array.from(map.values()).sort((a, b) => b.red - a.red || b.zones.length - a.zones.length);
+    return Array.from(map.values()).sort((a, b) => b.expired - a.expired || b.red - a.red || b.zones.length - a.zones.length);
   }, [computedZones, districts, assignments]);
 
   const filteredZones = useMemo(() => {
@@ -329,9 +336,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       })
       .sort((a, b) => {
         // Empty zones come last: there are thousands, and the list opens with its first rows only
-        const rank: Record<ZoneStatus, number> = { red: 0, orange: 1, green: 2, available: 3, plain: 4 };
-        const placeOf = (cz: ZoneComputed) => (cz.status === 'available' && cz.zone.distributor ? 2.5 : rank[cz.status]);
-        return placeOf(a) - placeOf(b);
+        const rank: Record<ZoneStatus, number> = { expired: 0, red: 1, orange: 2, green: 3, available: 4, plain: 5 };
+        return rank[a.status] - rank[b.status];
       });
   }, [computedZones, statusFilter, stateFilter, query]);
 
@@ -405,8 +411,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         {/* 5 Clickable KPI Cards */}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
           {[
+            { key: 'expired' as const, label: 'Expired', count: counts.expired, bg: 'bg-expired-tint border-expired-line text-expired-dark' },
             { key: 'red' as const, label: 'Red (≤15d Alert)', count: counts.red, bg: 'bg-expired-tint border-expired-line text-expired' },
             { key: 'orange' as const, label: 'Orange (Midway)', count: counts.orange, bg: 'bg-soon-tint border-soon-line text-soon' },
             { key: 'available' as const, label: 'Available (Open)', count: counts.available, bg: 'bg-ground border-line text-ink' },
@@ -537,7 +544,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <tr className="border-b border-line text-xs text-muted">
                       <th className="py-2 pr-3">District</th>
                       <th className="py-2 px-2">Zones</th>
-                      <th className="py-2 px-2">G / O / R / Open</th>
+                      <th className="py-2 px-2">Green / Orange / Red / Expired / Open</th>
                       <th className="py-2 px-2">Active Packets</th>
                       <th className="py-2 px-2">Telecaller</th>
                       <th className="py-2 pl-2 text-right">Actions</th>
@@ -557,6 +564,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           <span className="text-brand">{row.green}</span> /{' '}
                           <span className="text-soon">{row.orange}</span> /{' '}
                           <span className="text-expired">{row.red}</span> /{' '}
+                          <span className="text-expired-dark">{row.expired}</span> /{' '}
                           <span className="text-ink">{row.available}</span>
                         </td>
                         <td className="py-2.5 px-2 font-semibold text-brand">
@@ -621,7 +629,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       (c) => c.zone.managedBy.toLowerCase() === t.name.toLowerCase()
                     );
                     const tcRed = tcZones.filter((c) => c.status === 'red').length;
-                    const tcActivePkts = tcZones.reduce((s, c) => s + (c.zone.activeOrder?.packets || 0), 0);
+                    const tcActivePkts = tcZones.reduce((s, c) => s + activePacketsOf(c), 0);
                     return (
                       <div key={t.id} className="p-3 rounded-md bg-white border border-line space-y-1">
                         <div className="flex items-center justify-between">
@@ -646,20 +654,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <div className="p-4 rounded-md bg-white border border-expired-line space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-semibold text-expired flex items-center gap-1.5">
-                    <AlertTriangle className="w-4 h-4" /> Urgent Renewal Follow-Ups ({counts.red + counts.orange})
+                    <AlertTriangle className="w-4 h-4" /> Urgent Renewal Follow-Ups ({counts.expired + counts.red + counts.orange})
                   </h3>
                   <span className="text-xs text-muted">{counts.urgent7} expiring in ≤7d</span>
                 </div>
                 <div className="space-y-2 max-h-72 overflow-y-auto thin-scroll">
                   {computedZones
-                    .filter((c) => c.status === 'red' || c.status === 'orange')
+                    .filter((c) => c.status === 'expired' || c.status === 'red' || c.status === 'orange')
                     .sort((a, b) => a.daysLeft - b.daysLeft)
                     .map((cz) => (
                       <div key={cz.zone.id} className="p-2.5 rounded-md bg-white border border-line flex items-center justify-between gap-2">
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
                             <span className={`px-1.5 py-0.5 rounded text-xs font-semibold ${STATUS_COLORS[cz.status].badgeClass}`}>
-                              {cz.daysLeft}d left
+                              {validityLabel(cz)}
                             </span>
                             <span className="font-semibold text-ink truncate">{cz.zone.distributor?.firmName}</span>
                           </div>
@@ -733,7 +741,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     ({formatLakhs(match.zone.population)} · {formatIN(match.zone.areaKm2)} km²) —{' '}
                     <b className={STATUS_COLORS[match.status].textClass}>
                       {match.zone.distributor
-                        ? `${match.zone.distributor.firmName} (${match.daysLeft}d left)`
+                        ? `${match.zone.distributor.firmName} (${validityLabel(match)})`
                         : 'AVAILABLE (Open)'}
                     </b>
                   </div>
@@ -758,7 +766,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="tabular-nums font-semibold text-brand">{cz.zone.id}</span>
                             <span className={`px-2 py-0.5 rounded-md text-xs font-semibold ${m.badgeClass}`}>
-                              {cz.zone.distributor ? `${cz.daysLeft}d left` : 'AVAILABLE'}
+                              {cz.zone.distributor ? validityLabel(cz) : 'AVAILABLE'}
                             </span>
                             {multiZoneCount > 1 && (
                               <span className="px-2 py-0.5 rounded-md text-xs font-semibold bg-ground text-ink border border-line">
@@ -952,7 +960,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       </div>
                     ) : (
                       <div className="text-muted text-xs">
-                        Vacant Zone · Target MOQ: <b className="text-ink">{formatIN(cz.zone.targetPackets)} pkts</b> / {cz.zone.defaultValidityDays}d
+                        {cz.zone.distributor ? 'No active order' : 'Vacant Zone'} · Target MOQ: <b className="text-ink">{formatIN(cz.zone.targetPackets)} pkts</b> / {cz.zone.defaultValidityDays}d
                       </div>
                     )}
 

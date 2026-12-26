@@ -7,6 +7,7 @@ import type {
   ZoneStatus,
 } from '../types';
 import { downloadFormattedExcel } from './excelExport';
+import { groupUnitsIntoZones } from './zoneGrouping';
 
 export const STATUS_COLORS: Record<
   ZoneStatus,
@@ -36,6 +37,14 @@ export const STATUS_COLORS: Record<
     badgeClass: 'bg-expired text-white',
     textClass: 'text-expired',
   },
+  expired: {
+    hex: '#8F1E18',
+    label: 'Expired (Needs Renewal)',
+    short: 'Expired',
+    pillClass: 'bg-expired-tint text-expired-dark border-expired-line',
+    badgeClass: 'bg-expired-dark text-white',
+    textClass: 'text-expired-dark',
+  },
   available: {
     hex: '#C9D4D9',
     label: 'Available (Vacant)',
@@ -59,6 +68,7 @@ export const MAP_STATUS_COLORS: Record<ZoneStatus, string> = {
   green: '#10b981',
   orange: '#f59e0b',
   red: '#ef4444',
+  expired: '#7f1d1d',
   available: '#0ea5e9',
   plain: '#64748b',
 };
@@ -129,7 +139,8 @@ export function computeZoneMetrics(zone: ZoneRecord, districtPopulation: number)
   if (!zone.distributor || !zone.activeOrder) {
     return {
       zone,
-      status: 'available',
+      // A zone that still has a distributor is not open for someone else
+      status: zone.distributor ? 'expired' : 'available',
       daysLeft: 0,
       totalDays: zone.defaultValidityDays || 90,
       elapsedPct: 0,
@@ -141,11 +152,11 @@ export function computeZoneMetrics(zone: ZoneRecord, districtPopulation: number)
   const totalDays = Math.max(1, zone.activeOrder.validityDays || zone.defaultValidityDays || 90);
   const daysLeft = diffDays(todayISO(), zone.activeOrder.endDate);
 
-  // Auto-expire if past deadline
-  if (daysLeft <= 0) {
+  // Past the end date, or no readable end date. daysLeft stays 0; validityLabel says how long ago it ended.
+  if (!(daysLeft > 0)) {
     return {
       zone,
-      status: 'available',
+      status: 'expired',
       daysLeft: 0,
       totalDays,
       elapsedPct: 100,
@@ -175,6 +186,23 @@ export function computeZoneMetrics(zone: ZoneRecord, districtPopulation: number)
     populationSharePct: popShare,
   };
 }
+
+/** What a person needs to know about a zone's validity, in words. */
+export function validityLabel(cz: Pick<ZoneComputed, 'zone'>): string {
+  const { distributor, activeOrder } = cz.zone;
+  if (!distributor) return 'Available';
+  if (!activeOrder) return 'No active order';
+  const days = diffDays(todayISO(), activeOrder.endDate);
+  if (Number.isNaN(days)) return 'No end date';
+  if (days === 0) return 'Ended today';
+  const n = Math.abs(days);
+  const unit = n === 1 ? 'day' : 'days';
+  return days > 0 ? `${n} ${unit} left` : `Expired ${n} ${unit} ago`;
+}
+
+/** Packets of orders that are still running */
+export const activePacketsOf = (cz: ZoneComputed): number =>
+  cz.status === 'expired' ? 0 : cz.zone.activeOrder?.packets || 0;
 
 /**
  * Sutherland-Hodgman polygon clipper: clips a GeoJSON ring strictly inside a [minX, minY, maxX, maxY] box
@@ -490,169 +518,14 @@ export function getBalancedZoneCount(population: number): number {
   return Math.min(MAX_ZONES_PER_DISTRICT, Math.max(fewest, Math.min(most, Math.round(population / DEFAULT_ZONE_TARGET_POP))));
 }
 
-/** The Taluka id behind a split part ("…-T3-S2" -> "…-T3") */
-export const baseCityId = (id: string) => id.replace(/-S\d+$/, '');
+/** The Taluka id behind a natural area or an older split part ("…-T3-A2", "…-T3-S2" -> "…-T3") */
+export const baseCityId = (id: string) => id.replace(/(-[SA]\d+)+$/, '');
+
+/** A natural area of a big Taluka: a pincode or a block of neighbourhoods with its own real outline */
+export const isNaturalArea = (id: string) => /-A\d+(-S\d+)*$/.test(id);
 
 /** The district a Taluka or part lies in ("TG-MULU-20-T3-S2" -> "TG-MULU-20") */
 export const homeDistrictId = (cityId: string) => cityId.replace(/-T\d+(x\d+)?(-.*)?$/, '');
-
-/** A Taluka, or a rectangular part of one */
-interface AreaPiece {
-  city: CityGeo;
-  share: number;
-  pop: number;
-  pins: CityGeo['pincodes'];
-  x0: number;
-  x1: number;
-  y0: number;
-  y1: number;
-}
-
-const ZONE_CUT_AXES: [number, number][] = [
-  [1, 0],
-  [0, 1],
-  [1, 1],
-  [1, -1],
-];
-
-/**
- * Divides areas into `count` compact groups whose population stays between `min` and `max`.
- * Cuts the district in two again and again, between whole Talukas where possible.
- * A Taluka is split only when no cut between whole Talukas can keep both sides inside the range.
- */
-function divideAreasEvenly(cities: CityGeo[], count: number, min: number, max: number): AreaPiece[][] {
-  const start: AreaPiece[] = cities.map((city) => {
-    const half = Math.sqrt(Math.max(1, city.areaKm2)) / 222;
-    return {
-      city,
-      share: 1,
-      pop: city.population,
-      pins: city.pincodes || [],
-      x0: city.lng - half,
-      x1: city.lng + half,
-      y0: city.lat - half,
-      y1: city.lat + half,
-    };
-  });
-  const sumPop = (ps: AreaPiece[]) => ps.reduce((s, p) => s + p.pop, 0);
-  // How spread out a group is, weighted by people
-  const spread = (ps: AreaPiece[]) => {
-    const total = sumPop(ps) || 1;
-    const cx = ps.reduce((s, p) => s + p.pop * (p.x0 + p.x1), 0) / 2 / total;
-    const cy = ps.reduce((s, p) => s + p.pop * (p.y0 + p.y1), 0) / 2 / total;
-    return ps.reduce((s, p) => s + p.pop * (((p.x0 + p.x1) / 2 - cx) ** 2 + ((p.y0 + p.y1) / 2 - cy) ** 2), 0);
-  };
-
-  const splitPiece = (p: AreaPiece, axis: [number, number], leftMin: number, leftMax: number): [AreaPiece, AreaPiece] => {
-    const alongX = axis[0] !== 0 && (axis[1] === 0 || p.x1 - p.x0 >= p.y1 - p.y0);
-    const upward = alongX || axis[1] > 0;
-    const pins = [...p.pins].sort((a, b) => (alongX ? a.lng - b.lng : upward ? a.lat - b.lat : b.lat - a.lat));
-    const weights = pins.map((pin) => Math.max(1, pin.villageCount || pin.villages?.length || 1));
-    const totalWeight = weights.reduce((s, w) => s + w, 0);
-    const ideal = (leftMin + leftMax) / 2 / p.pop;
-    // Cut between two pincodes when that keeps the population in range, else by an even share
-    let pinCut = 0;
-    let pinShare = 0;
-    let used = 0;
-    let bestGap = Infinity;
-    for (let i = 0; i < pins.length - 1; i++) {
-      used += weights[i];
-      const gap = Math.abs(used / totalWeight - ideal);
-      if (gap < bestGap) {
-        bestGap = gap;
-        pinCut = i + 1;
-        pinShare = used / totalWeight;
-      }
-    }
-    const pinPop = pinShare * p.pop;
-    const f = pinCut > 0 && pinPop >= leftMin && pinPop <= leftMax ? pinShare : ideal;
-    const leftPop = Math.round(p.pop * f);
-    const left: AreaPiece = { ...p, share: p.share * f, pop: leftPop, pins: pinCut > 0 ? pins.slice(0, pinCut) : pins };
-    const right: AreaPiece = { ...p, share: p.share * (1 - f), pop: p.pop - leftPop, pins: pinCut > 0 ? pins.slice(pinCut) : pins };
-    if (alongX) {
-      left.x1 = right.x0 = p.x0 + (p.x1 - p.x0) * f;
-    } else if (upward) {
-      left.y1 = right.y0 = p.y0 + (p.y1 - p.y0) * f;
-    } else {
-      left.y0 = right.y1 = p.y1 - (p.y1 - p.y0) * f;
-    }
-    return [left, right];
-  };
-
-  // Zones that reach over a district border cost as much as a split Taluka
-  const isMixed = (ps: AreaPiece[]) => (ps.some((p) => homeDistrictId(p.city.id) !== homeDistrictId(ps[0].city.id)) ? 1 : 0);
-
-  interface Division {
-    groups: AreaPiece[][];
-    splits: number;
-    spread: number;
-  }
-
-  const divide = (pieces: AreaPiece[], n: number): Division => {
-    if (n <= 1) return { groups: [pieces], splits: isMixed(pieces), spread: spread(pieces) };
-    const total = sumPop(pieces);
-    const options: { left: AreaPiece[]; right: AreaPiece[]; a: number; splits: number; cost: number }[] = [];
-    const sizes = n <= 4 ? Array.from({ length: n - 1 }, (_, i) => i + 1) : [Math.floor(n / 2), Math.ceil(n / 2)];
-
-    ZONE_CUT_AXES.forEach((axis) => {
-      const at = (p: AreaPiece) => ((p.x0 + p.x1) * axis[0] + (p.y0 + p.y1) * axis[1]) / 2;
-      const sorted = [...pieces].sort((p, q) => at(p) - at(q));
-      new Set(sizes).forEach((a) => {
-        const b = n - a;
-        const low = Math.max(min * a, total - max * b);
-        const high = Math.min(max * a, total - min * b);
-        const ideal = Math.min(high, Math.max(low, (total * a) / n));
-        let before = 0;
-        let crossing = -1;
-        let popBefore = 0;
-        sorted.forEach((p, i) => {
-          const after = before + p.pop;
-          if (after >= low && after <= high && i < sorted.length - 1) {
-            const left = sorted.slice(0, i + 1);
-            const right = sorted.slice(i + 1);
-            options.push({ left, right, a, splits: 0, cost: spread(left) + spread(right) });
-          }
-          if (crossing < 0 && after > ideal) {
-            crossing = i;
-            popBefore = before;
-          }
-          before = after;
-        });
-        if (crossing < 0) crossing = sorted.length - 1;
-        const p = sorted[crossing];
-        const leftMin = Math.max(low - popBefore, 1);
-        const leftMax = Math.min(high - popBefore, p.pop - 1);
-        if (p.pop > 2 && leftMin <= leftMax) {
-          const want = Math.min(leftMax, Math.max(leftMin, ideal - popBefore));
-          const room = Math.min(want - leftMin, leftMax - want);
-          const [l, r] = splitPiece(p, axis, want - room, want + room);
-          const left = [...sorted.slice(0, crossing), l];
-          const right = [r, ...sorted.slice(crossing + 1)];
-          options.push({ left, right, a, splits: 1, cost: spread(left) + spread(right) });
-        }
-      });
-    });
-
-    // Fewest split Talukas first, then the most compact
-    options.sort((p, q) => p.splits - q.splits || p.cost - q.cost);
-    const whole = options.filter((o) => o.splits === 0).slice(0, n <= 4 ? 5 : 2);
-    const cut = options.filter((o) => o.splits === 1).slice(0, n <= 4 ? 3 : 1);
-    let best: Division | null = null;
-    [...whole, ...cut].forEach((o) => {
-      const l = divide(o.left, o.a);
-      const r = divide(o.right, n - o.a);
-      const d: Division = {
-        groups: [...l.groups, ...r.groups],
-        splits: o.splits + l.splits + r.splits,
-        spread: l.spread + r.spread,
-      };
-      if (!best || d.splits < best.splits || (d.splits === best.splits && d.spread < best.spread)) best = d;
-    });
-    return best || { groups: [pieces, ...Array.from({ length: n - 1 }, () => [])], splits: 0, spread: 0 };
-  };
-
-  return divide(start, count).groups;
-}
 
 /** Cuts a Taluka's real boundary among its split parts, each on the side where the part lies */
 export function splitRingAmongParts(ring: [number, number][], parts: CityGeo[]): [number, number][][] {
@@ -685,42 +558,6 @@ export function splitRingAmongParts(ring: [number, number][], parts: CityGeo[]):
     return [x, y];
   });
   return partitionPolygonVoronoi(ring, seeds).map((piece) => (piece.length >= 4 ? piece : ring));
-}
-
-/** Turns divided pieces back into City records; split Talukas become "-S1", "-S2"… like Split City does */
-function piecesToCities(groups: AreaPiece[][]): CityGeo[][] {
-  const merged = groups.map((group) => {
-    const byCity = new Map<string, AreaPiece[]>();
-    group.forEach((p) => byCity.set(p.city.id, [...(byCity.get(p.city.id) || []), p]));
-    return [...byCity.values()];
-  });
-  const partCount = new Map<string, number>();
-  merged.forEach((group) => group.forEach((ps) => partCount.set(ps[0].city.id, (partCount.get(ps[0].city.id) || 0) + 1)));
-  const nextPart = new Map<string, number>();
-
-  return merged.map((group) =>
-    group.map((ps) => {
-      const city = ps[0].city;
-      if (partCount.get(city.id) === 1) return { ...city };
-      const part = (nextPart.get(city.id) || 0) + 1;
-      nextPart.set(city.id, part);
-      const pop = ps.reduce((s, p) => s + p.pop, 0);
-      const share = ps.reduce((s, p) => s + p.share, 0);
-      const pins = [...new Map(ps.flatMap((p) => p.pins).map((pin) => [pin.code, pin])).values()];
-      const tag = pins.length > 0 ? ` (${pins.slice(0, 2).map((p) => p.code).join(', ')}${pins.length > 2 ? '…' : ''})` : '';
-      return {
-        ...city,
-        id: `${city.id}-S${part}`,
-        name: `${city.name} — Part ${part}${tag}`,
-        population: pop,
-        census2011Population: city.census2011Population ? Math.round(city.census2011Population * share) : undefined,
-        areaKm2: Math.max(1, Math.round(city.areaKm2 * share)),
-        lat: Number((ps.reduce((s, p) => s + p.pop * (p.y0 + p.y1), 0) / 2 / Math.max(1, pop)).toFixed(5)),
-        lng: Number((ps.reduce((s, p) => s + p.pop * (p.x0 + p.x1), 0) / 2 / Math.max(1, pop)).toFixed(5)),
-        pincodes: pins,
-      };
-    })
-  );
 }
 
 /**
@@ -826,152 +663,12 @@ export function isCityDuplicateOrCovered(candidate: CityGeo, existingCities: Cit
   const cTokens = getNormalizedCityTokens(candidate.name);
   return existingCities.some((ec) => {
     if (ec.id === candidate.id || ec.id.startsWith(`${candidate.id}-`)) return true;
+    // An area can carry the name of another Taluka: only its id counts
+    if (isNaturalArea(ec.id) || isNaturalArea(candidate.id)) return false;
     const eTokens = getNormalizedCityTokens(ec.name);
     if (cTokens.some((ct) => eTokens.includes(ct))) return true;
     return false;
   });
-}
-
-/**
- * Expands a district's Taluka list down to Pincode -> Village -> Sector sub-units
- * whenever the user wants MORE zones than the district has Talukas (e.g. >14 in Pune, or 10k-10L slabs).
- */
-export function expandCityPoolForZoneCount(district: DistrictRecord, targetCount: number): CityGeo[] {
-  const baseCities = (district.cities || []).map((c) => ({ ...c }));
-  if (baseCities.length === 0 || targetCount <= baseCities.length) {
-    return baseCities;
-  }
-
-  const units: CityGeo[] = baseCities;
-  let guard = 0;
-  const maxSteps = targetCount * 3;
-
-  while (units.length < targetCount && guard++ < maxSteps) {
-    const needed = targetCount - units.length;
-
-    // 1. Prefer splitting the highest-population multi-pincode Taluka into individual Pincodes
-    let pinIdx = -1;
-    let bestPinPop = -1;
-    for (let i = 0; i < units.length; i++) {
-      if (units[i].pincodes.length > 1 && units[i].population > bestPinPop) {
-        bestPinPop = units[i].population;
-        pinIdx = i;
-      }
-    }
-    if (pinIdx >= 0) {
-      const parent = units.splice(pinIdx, 1)[0];
-      const totalWeights = parent.pincodes.reduce((s, p) => s + Math.max(1, p.villageCount || p.villages.length || 1), 0);
-      let remPop = parent.population;
-      let remArea = parent.areaKm2;
-      parent.pincodes.forEach((pin, idx) => {
-        const isLast = idx === parent.pincodes.length - 1;
-        const w = Math.max(1, pin.villageCount || pin.villages.length || 1);
-        const popShare = isLast ? Math.max(1000, remPop) : Math.max(1000, Math.round((parent.population * w) / totalWeights));
-        const areaShare = isLast ? Math.max(2, remArea) : Math.max(2, Math.round((parent.areaKm2 * w) / totalWeights));
-        remPop -= popShare;
-        remArea -= areaShare;
-        const leadVillage = pin.villages[0] ? ` · ${pin.villages[0]}` : '';
-        units.push({
-          id: `${parent.id}-P${pin.code}-${idx + 1}`,
-          name: `${parent.name} — ${pin.code}${leadVillage}`,
-          population: popShare,
-          areaKm2: areaShare,
-          lat: pin.lat || parent.lat,
-          lng: pin.lng || parent.lng,
-          pincodes: [pin],
-        });
-      });
-      continue;
-    }
-
-    // 2. Otherwise split the highest-population unit whose pincode has multiple villages into Village clusters
-    let vilIdx = -1;
-    let bestVilPop = -1;
-    for (let i = 0; i < units.length; i++) {
-      const vLen = units[i].pincodes[0]?.villages?.length || 0;
-      if (vLen > 1 && units[i].population > bestVilPop) {
-        bestVilPop = units[i].population;
-        vilIdx = i;
-      }
-    }
-    if (vilIdx >= 0) {
-      const parent = units.splice(vilIdx, 1)[0];
-      const pin = parent.pincodes[0];
-      const vList = pin.villages;
-      const chunksCount = Math.min(vList.length, needed + 1, 6);
-      const chunkSize = Math.ceil(vList.length / chunksCount);
-      let remPop = parent.population;
-      let remArea = parent.areaKm2;
-      const baseName = parent.name.split(' — ')[0];
-      let created = 0;
-      for (let c = 0; c < chunksCount; c++) {
-        const subVillages = vList.slice(c * chunkSize, (c + 1) * chunkSize);
-        if (subVillages.length === 0) continue;
-        created++;
-        const isLast = (c + 1) * chunkSize >= vList.length || c === chunksCount - 1;
-        const popShare = isLast ? Math.max(1000, remPop) : Math.max(1000, Math.round((parent.population * subVillages.length) / vList.length));
-        const areaShare = isLast ? Math.max(1, remArea) : Math.max(1, Math.round((parent.areaKm2 * subVillages.length) / vList.length));
-        remPop -= popShare;
-        remArea -= areaShare;
-        const angle = (c * 2 * Math.PI) / chunksCount;
-        const offsetLat = Number((parent.lat + Math.sin(angle) * 0.014).toFixed(4));
-        const offsetLng = Number((parent.lng + Math.cos(angle) * 0.014).toFixed(4));
-        units.push({
-          id: `${parent.id}-V${created}`,
-          name: `${baseName} — ${subVillages[0]} (${pin.code})`.replace(/\(([^)]+)\)/, '$1'),
-          population: popShare,
-          areaKm2: areaShare,
-          lat: offsetLat,
-          lng: offsetLng,
-          pincodes: [
-            {
-              ...pin,
-              lat: offsetLat,
-              lng: offsetLng,
-              villageCount: subVillages.length,
-              villages: subVillages,
-            },
-          ],
-        });
-      }
-      continue;
-    }
-
-    // 3. Final urban/micro-sector split (for dense 10k-50k target pops on high-density cities)
-    let secIdx = 0;
-    for (let i = 1; i < units.length; i++) {
-      if (units[i].population > units[secIdx].population) secIdx = i;
-    }
-    const parent = units.splice(secIdx, 1)[0];
-    if (parent.population < 4000) {
-      units.push(parent);
-      break;
-    }
-    const ways = Math.min(4, needed + 1);
-    let remPop = parent.population;
-    let remArea = parent.areaKm2;
-    for (let w = 0; w < ways; w++) {
-      const isLast = w === ways - 1;
-      const popShare = isLast ? Math.max(1000, remPop) : Math.max(1000, Math.round(parent.population / ways));
-      const areaShare = isLast ? Math.max(1, remArea) : Math.max(1, Math.round(parent.areaKm2 / ways));
-      remPop -= popShare;
-      remArea -= areaShare;
-      const angle = (w * 2 * Math.PI) / ways + 0.4;
-      const lat = Number((parent.lat + Math.sin(angle) * 0.009).toFixed(4));
-      const lng = Number((parent.lng + Math.cos(angle) * 0.009).toFixed(4));
-      units.push({
-        id: `${parent.id}-S${w + 1}`,
-        name: `${parent.name} — Sec ${w + 1}`,
-        population: popShare,
-        areaKm2: areaShare,
-        lat,
-        lng,
-        pincodes: parent.pincodes.map((p) => ({ ...p, lat, lng })),
-      });
-    }
-  }
-
-  return units;
 }
 
 /** Keeps a zone outline small enough for one Sheet cell (50,000 characters); big district borders have thousands of points */
@@ -981,6 +678,121 @@ export function thinRing(ring: [number, number][], maxPoints = 600): [number, nu
   return [...ring.slice(0, -1).filter((_, i) => i % step === 0), ring[ring.length - 1]];
 }
 
+/** The areas zones are built from: whole Talukas, and for a big Taluka its pincodes and neighbourhoods */
+export function getDistrictUnits(district: DistrictRecord): CityGeo[] {
+  return (district.cities || [])
+    // A zone never holds land of another district
+    .filter((c) => !/-T\d/.test(c.id) || homeDistrictId(c.id) === district.id)
+    .flatMap((c) => district.areas?.[c.id] || [c])
+    .map((c) => ({ ...c }));
+}
+
+/** Which areas touch, by full id and in both directions */
+export function getDistrictNear(district: DistrictRecord): Record<string, string[]> {
+  const full = (id: string) => (/^T\d/.test(id) ? `${district.id}-${id}` : id);
+  const out: Record<string, string[]> = {};
+  Object.entries(district.near || {}).forEach(([a, list]) =>
+    list.forEach((b) => {
+      (out[full(a)] ??= []).push(full(b));
+      (out[full(b)] ??= []).push(full(a));
+    })
+  );
+  return out;
+}
+
+/** For zones smaller than the areas: cuts an area into parts with equal numbers of people, spread around its middle */
+function cutUnitsForSmallZones(units: CityGeo[], near: Record<string, string[]>, average: number) {
+  const partsOf = new Map<string, CityGeo[]>();
+  units.forEach((u) => {
+    const n = Math.max(1, Math.min(60, Math.ceil(u.population / (average * 0.28))));
+    if (n === 1) {
+      partsOf.set(u.id, [u]);
+      return;
+    }
+    const radius = Math.sqrt(u.areaKm2 / Math.PI) / 111;
+    const share = (total: number, k: number) => Math.round((total * (k + 1)) / n) - Math.round((total * k) / n);
+    partsOf.set(
+      u.id,
+      Array.from({ length: n }, (_, k) => {
+        const angle = k * 2.39996;
+        const far = radius * 0.85 * Math.sqrt((k + 0.5) / n);
+        return {
+          ...u,
+          id: `${u.id}-S${k + 1}`,
+          name: `${shortAreaName(u.name)} — Part ${k + 1}`,
+          population: share(u.population, k),
+          census2011Population: u.census2011Population ? share(u.census2011Population, k) : undefined,
+          areaKm2: Math.max(0.1, Number((u.areaKm2 / n).toFixed(1))),
+          lng: Number((u.lng + far * Math.cos(angle)).toFixed(4)),
+          lat: Number((u.lat + far * Math.sin(angle)).toFixed(4)),
+        };
+      })
+    );
+  });
+  const apart = (a: CityGeo, b: CityGeo) => Math.hypot(a.lng - b.lng, a.lat - b.lat);
+  const out: Record<string, string[]> = {};
+  partsOf.forEach((parts, id) => {
+    const around = (near[id] || []).flatMap((other) => partsOf.get(other) || []);
+    parts.forEach((p) => {
+      const inside = parts.filter((q) => q !== p).sort((a, b) => apart(a, p) - apart(b, p)).slice(0, 3);
+      const beside = around.filter((q) => parts.every((x) => apart(x, q) >= apart(p, q)));
+      out[p.id] = [...inside, ...beside].map((q) => q.id);
+    });
+  });
+  return { units: [...partsOf.values()].flat(), near: out };
+}
+
+/** Joins areas into `count` connected zones; a Taluka whose areas all landed in one zone is written as the whole Taluka */
+function groupAreas(district: DistrictRecord, allUnits: CityGeo[], count: number, min: number, max: number, mayCut = true): CityGeo[][] {
+  const people = allUnits.reduce((s, u) => s + u.population, 0);
+  const districtNear = getDistrictNear(district);
+  // Zones of 4-7 lakh are only joined. Much smaller ones need parts of an area
+  const isSmall = mayCut && people / count < 300000 && allUnits.some((u) => u.population > (people / count) * 0.4);
+  const { units, near } = isSmall
+    ? cutUnitsForSmallZones(allUnits, districtNear, people / count)
+    : { units: allUnits, near: districtNear };
+  const byId = new Map(units.map((u) => [u.id, u]));
+  const zoneOf = groupUnitsIntoZones(
+    units.map((u) => ({
+      id: u.id,
+      parent: baseCityId(u.id),
+      pop: u.population,
+      lng: u.lng,
+      lat: u.lat,
+      areaKm2: u.areaKm2,
+      near: (near[u.id] || []).filter((id) => byId.has(id)),
+    })),
+    count,
+    min,
+    max
+  );
+  const groups: CityGeo[][] = Array.from({ length: count }, () => []);
+  units.forEach((u, i) => groups[zoneOf[i]].push(u));
+  const wholeById = new Map((district.cities || []).map((c) => [c.id, c]));
+  const unitById = new Map(allUnits.map((u) => [u.id, u]));
+  const partCount = new Map<string, number>();
+  const unitOf = (id: string) => (unitById.has(id) ? id : id.replace(/-S\d+$/, ''));
+  units.forEach((u) => partCount.set(unitOf(u.id), (partCount.get(unitOf(u.id)) || 0) + 1));
+  return groups.map((parts) => {
+    // All parts of one area in one zone: write the area itself
+    const group = [...new Set(parts.map((c) => unitOf(c.id)))].flatMap((id) => {
+      const mine = parts.filter((c) => unitOf(c.id) === id);
+      return mine.length === partCount.get(id) ? [unitById.get(id)!] : mine;
+    });
+    const out: CityGeo[] = [];
+    new Set(group.map((c) => baseCityId(c.id))).forEach((root) => {
+      const mine = group.filter((c) => baseCityId(c.id) === root);
+      const whole = wholeById.get(root);
+      const all = district.areas?.[root];
+      out.push(...(whole && all && all.every((a) => mine.some((c) => c.id === a.id)) ? [{ ...whole }] : mine));
+    });
+    return out;
+  });
+}
+
+/** "Andheri East (400069)" -> "Andheri East" */
+const shortAreaName = (name: string) => name.replace(/\s*\(\d{6}.*?\)$/, '').replace(/( part)? \d+$/, '').split(' / ')[0];
+
 export function autoSuggestZonesForDistrict(
   district: DistrictRecord,
   targetPopPerZone: number = DEFAULT_ZONE_TARGET_POP,
@@ -988,26 +800,25 @@ export function autoSuggestZonesForDistrict(
   districtRing?: [number, number][],
   overrideCount?: number
 ): ZoneRecord[] {
+  const units = getDistrictUnits(district);
+  const totalPop = units.reduce((s, c) => s + c.population, 0);
   const count = overrideCount
     ? Math.max(1, Math.min(MAX_ZONES_PER_DISTRICT, overrideCount))
-    : getRecommendedZoneCount(district, targetPopPerZone);
+    : getRecommendedZoneCount({ ...district, population: totalPop || district.population }, targetPopPerZone);
   const ring = districtRing && districtRing.length >= 4 ? districtRing : buildDistrictFallbackRing(district);
-  const baseCities = district.cities || [];
-  const totalPop = baseCities.reduce((s, c) => s + c.population, 0);
   const average = totalPop / count;
 
   let groupedCities: CityGeo[][] = Array.from({ length: count }, () => []);
   if (count === 1) {
-    groupedCities = [baseCities.map((c) => ({ ...c }))];
+    groupedCities = groupAreas(district, units, 1, 0, Infinity);
   } else if (totalPop > 0) {
     // 4-7 lakh whenever the zone count allows it, else close to the average the user asked for
     const inRange = average >= ZONE_MIN_POP && average <= ZONE_MAX_POP;
     // A 7-8 lakh district cannot have two zones of 4 lakh: keep its two halves nearly equal
     const tolerance = average > 350000 && average < ZONE_MIN_POP ? 0.08 : 0.25;
-    // Small custom zones start from pincodes and villages instead of whole Talukas
-    const pool = average < 300000 ? expandCityPoolForZoneCount(district, count) : baseCities;
-    const divided = divideAreasEvenly(
-      pool,
+    groupedCities = groupAreas(
+      district,
+      units,
       count,
       inRange ? ZONE_MIN_POP : average * (1 - tolerance),
       inRange ? ZONE_MAX_POP : average * (1 + tolerance)
@@ -1015,13 +826,12 @@ export function autoSuggestZonesForDistrict(
     // Main town's zone first, then the others by distance from it
     const distKey = normalizeCityKey(district.name);
     const hq =
-      pool.find((c) => normalizeCityKey(c.name) === distKey) ||
-      [...pool].sort((a, b) => b.population - a.population)[0];
-    const distance = (group: AreaPiece[]) =>
-      Math.min(...group.map((p) => Math.hypot((p.x0 + p.x1) / 2 - hq.lng, (p.y0 + p.y1) / 2 - hq.lat)));
-    divided.sort((a, b) => distance(a) - distance(b));
-    groupedCities = piecesToCities(divided).map((group) =>
-      group.sort((a, b) => Number(baseCityId(b.id) === hq.id) - Number(baseCityId(a.id) === hq.id) || b.population - a.population)
+      units.find((c) => normalizeCityKey(c.name) === distKey) ||
+      [...units].sort((a, b) => b.population - a.population)[0];
+    const distance = (group: CityGeo[]) => Math.min(...group.map((c) => Math.hypot(c.lng - hq.lng, c.lat - hq.lat)));
+    groupedCities.sort((a, b) => distance(a) - distance(b));
+    groupedCities.forEach((group) =>
+      group.sort((a, b) => Number(b.id === hq.id) - Number(a.id === hq.id) || b.population - a.population)
     );
   }
 
@@ -1072,12 +882,13 @@ export function autoSuggestZonesForDistrict(
         ? Math.max(2, assignedCities.reduce((s, c) => s + c.areaKm2, 0))
         : Math.max(2, Math.round(district.areaKm2 / count));
 
+    const placeNames = [...new Set(zoneCities.map((ct) => shortAreaName(ct.name)))];
     const labelSuffix =
       i === 0 && zoneCities.length >= 2 && normalizeCityKey(zoneCities[0].name) === normalizeCityKey(district.name)
         ? `${zoneCities[0].name} & Around`
-        : zoneCities.length > 3
-          ? `${zoneCities.slice(0, 2).map((ct) => ct.name).join(' & ')} +${zoneCities.length - 2} more`
-          : zoneCities.map((ct) => ct.name).join(' & ');
+        : placeNames.length > 3
+          ? `${placeNames.slice(0, 2).join(' & ')} +${placeNames.length - 2} more`
+          : placeNames.join(' & ');
 
     zones.push({
       id: makeZoneId(district, i + 1),
@@ -1105,54 +916,6 @@ export function autoSuggestZonesForDistrict(
   return zones;
 }
 
-/**
- * Divides neighbouring districts together, so that a district with too few people shares a zone with the next one.
- * Each zone belongs to the district where most of its people live; the result can leave a small district without own zones.
- */
-export function autoSuggestZonesForGroup(
-  group: DistrictRecord[],
-  ownerOf: (districtId: string) => string = () => 'Unassigned'
-): ZoneRecord[] {
-  const boxes = group.map((d) => d.bbox).filter((b): b is [number, number, number, number] => Boolean(b));
-  const largest = [...group].sort((a, b) => b.population - a.population)[0];
-  const together: DistrictRecord = {
-    ...largest,
-    population: group.reduce((s, d) => s + d.population, 0),
-    areaKm2: group.reduce((s, d) => s + d.areaKm2, 0),
-    cities: group.flatMap((d) => d.cities),
-    bbox:
-      boxes.length > 0
-        ? [
-            Math.min(...boxes.map((b) => b[0])),
-            Math.min(...boxes.map((b) => b[1])),
-            Math.max(...boxes.map((b) => b[2])),
-            Math.max(...boxes.map((b) => b[3])),
-          ]
-        : undefined,
-  };
-  const used = new Map<string, number>();
-  return autoSuggestZonesForDistrict(together).map((z) => {
-    const people = new Map<string, number>();
-    z.cities.forEach((c) => people.set(homeDistrictId(c.id), (people.get(homeDistrictId(c.id)) || 0) + c.population));
-    const members = [...people.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .map(([id]) => group.find((d) => d.id === id))
-      .filter((d): d is DistrictRecord => Boolean(d));
-    const host = members[0] || largest;
-    const num = (used.get(host.id) || 0) + 1;
-    used.set(host.id, num);
-    const label = members.length > 1 ? members.map((d) => d.name).join(' + ') : z.name.replace(/^Zone \d+ · /, '');
-    return {
-      ...z,
-      id: makeZoneId(host, num),
-      name: `Zone ${num} · ${label}`,
-      districtId: host.id,
-      districtName: host.name,
-      managedBy: ownerOf(host.id),
-    };
-  });
-}
-
 /** A joined district has no people of its own to show: say where its Talukas are instead */
 export const isJoinedDistrict = (d: DistrictRecord) => d.cities.length === 0 && Boolean(d.sharedWith);
 export const districtPopLabel = (d: DistrictRecord) =>
@@ -1167,13 +930,16 @@ export function refreshZonePopulations(zones: ZoneRecord[], districts: DistrictR
   const plainName = (name: string) => name.split(' — ')[0].trim().toLowerCase();
   const byId = new Map<string, CityGeo>();
   const byName = new Map<string, CityGeo>();
-  districts.forEach((d) =>
+  districts.forEach((d) => {
     d.cities.forEach((c) => {
       byId.set(c.id, c);
       byName.set(`${d.id}|${plainName(c.name)}`, c);
-    })
-  );
+    });
+    Object.values(d.areas || {}).forEach((list) => list.forEach((a) => byId.set(a.id, a)));
+  });
   const recordOf = (c: CityGeo) => {
+    // An area has its own figures; its name may be the same as another Taluka's
+    if (isNaturalArea(c.id)) return undefined;
     const root = rootOf(c.id);
     if (!root) return undefined;
     const same = byId.get(root);
@@ -1193,6 +959,11 @@ export function refreshZonePopulations(zones: ZoneRecord[], districts: DistrictR
   const next = zones.map((z) => {
     let changed = false;
     const cities = z.cities.map((c) => {
+      const area = isNaturalArea(c.id) ? byId.get(c.id) : undefined;
+      if (area && area.population !== c.population) {
+        changed = true;
+        return { ...c, population: area.population, census2011Population: area.census2011Population };
+      }
       const rec = recordOf(c);
       if (!rec) return c;
       let share = 1;
@@ -1228,7 +999,7 @@ export function refreshZonePopulations(zones: ZoneRecord[], districts: DistrictR
 export function applySharedZones(districts: DistrictRecord[], zones: ZoneRecord[]): DistrictRecord[] {
   const known = new Set(districts.map((d) => d.id));
   const shared = new Set<string>();
-  const rootId = (id: string) => id.replace(/(-S\d+)+$/, '');
+  const rootId = baseCityId;
   zones.forEach((z) =>
     z.cities.forEach((c) => {
       const home = homeDistrictId(c.id);
@@ -1295,13 +1066,17 @@ export function preserveDistributorsOnRegroup(
   toKeep.forEach((oz) => {
     const cityIds = new Set(oz.cities.map((c) => baseCityId(c.id)));
     const cityNames = new Set(oz.cities.map((c) => c.name.toLowerCase()));
+    const exactIds = new Set(oz.cities.map((c) => c.id));
     let bestIdx = -1;
     let bestPop = -1;
     nextZones.forEach((nz, idx) => {
       if (matchByIndex.has(idx)) return;
       const shared = nz.cities.filter((c) => cityIds.has(baseCityId(c.id)) || cityNames.has(c.name.toLowerCase()));
       if (shared.length === 0) return;
-      const pop = shared.reduce((s, c) => s + c.population, 0);
+      const exact = shared.filter((c) => exactIds.has(c.id)).reduce((s, c) => s + c.population, 0);
+      // Parts of one big Taluka: the same areas count most, then the nearest zone
+      const km = oz.center && nz.center ? Math.hypot(oz.center[0] - nz.center[0], oz.center[1] - nz.center[1]) * 111 : 0;
+      const pop = exact * 100 + shared.reduce((s, c) => s + c.population, 0) / (1 + km / 5);
       if (pop > bestPop) {
         bestPop = pop;
         bestIdx = idx;
@@ -1355,6 +1130,17 @@ export interface DistrictZoneAudit {
   activeDistributorCount: number;
 }
 
+/** Talukas no zone has yet; of a Taluka that is only partly in zones, its left-over areas */
+export function getUncoveredCities(district: DistrictRecord, zonedCities: CityGeo[]): CityGeo[] {
+  const ids = new Set(zonedCities.map((c) => c.id));
+  return district.cities.flatMap((c) => {
+    const areas = district.areas?.[c.id];
+    const isUsed = (a: CityGeo) => ids.has(a.id) || zonedCities.some((z) => z.id.startsWith(`${a.id}-`));
+    if (!ids.has(c.id) && areas?.some(isUsed)) return areas.filter((a) => !isUsed(a));
+    return isCityDuplicateOrCovered(c, zonedCities) ? [] : [c];
+  });
+}
+
 export function auditDistrictZones(
   district: DistrictRecord,
   zones: ZoneRecord[]
@@ -1365,7 +1151,8 @@ export function auditDistrictZones(
     const seenInZone = new Set<string>();
     z.cities.forEach((c) => {
       zonedCities.push(c);
-      const key = normalizeCityKey(c.name) || c.id.toLowerCase();
+      // Two areas may share a name; Talukas are compared by name because older ids differ
+      const key = isNaturalArea(c.id) ? c.id : normalizeCityKey(c.name) || c.id.toLowerCase();
       if (!seenInZone.has(key)) {
         seenInZone.add(key);
         assignedCounts.set(key, (assignedCounts.get(key) || 0) + 1);
@@ -1374,12 +1161,13 @@ export function auditDistrictZones(
   });
 
   const duplicateCityNames: string[] = [];
+  const nameOfArea = new Map(zonedCities.filter((c) => isNaturalArea(c.id)).map((c) => [c.id, c.name]));
   assignedCounts.forEach((count, name) => {
-    if (count > 1) duplicateCityNames.push(name);
+    if (count > 1) duplicateCityNames.push(nameOfArea.get(name) || name);
   });
 
-  const uncoveredCities = district.cities.filter((c) => !isCityDuplicateOrCovered(c, zonedCities));
-  const coveredCitiesCount = district.cities.length - uncoveredCities.length;
+  const uncoveredCities = getUncoveredCities(district, zonedCities);
+  const coveredCitiesCount = district.cities.length - new Set(uncoveredCities.map((c) => baseCityId(c.id))).size;
   const coveragePct =
     district.cities.length > 0
       ? Math.round((coveredCitiesCount / district.cities.length) * 100)
@@ -1461,6 +1249,16 @@ export function splitCityIntoZones(
   districtRing?: [number, number][]
 ): ZoneRecord[] {
   const count = Math.max(2, Math.min(24, Math.round(parts)));
+  // A big Taluka is divided along its real pincodes and neighbourhoods
+  const areas = district.areas?.[city.id];
+  if (areas) {
+    const pop = areas.reduce((s, a) => s + a.population, 0) / count;
+    const first = getNextZoneNumber(existingZones.filter((z) => !z.cities.some((c) => c.id === city.id)));
+    return groupAreas(district, areas.map((a) => ({ ...a })), count, pop * 0.8, pop * 1.2, areas.length < count).map((cities, i) => {
+      const zone = buildZoneFromCities(district, cities, existingZones, managedByOverride || district.managedBy || 'Unassigned', districtRing);
+      return { ...zone, id: makeZoneId(district, first + i) };
+    });
+  }
   const span = Math.max(0.06, Math.min(0.2, Math.sqrt(Math.max(10, city.areaKm2)) / 220));
   const cityRing: [number, number][] = [
     [city.lng - span, city.lat - span],
@@ -1630,8 +1428,11 @@ export function buildWhatsAppRenewalUrl(zone: ZoneRecord, daysLeft: number): str
     `Assalamu Alaikum ${zone.distributor?.ownerName || 'Partner'},\n\n` +
     `This is a reminder from *GAZI WELLNESS PVT LTD* regarding your distributorship for *${zone.id} (${zone.name}, ${zone.districtName})*.\n` +
     `• Current Order: ${formatIN(zone.activeOrder?.packets || 0)} packets\n` +
-    `• Validity Remaining: *${daysLeft} days* (Expires: ${zone.activeOrder?.endDate})\n\n` +
-    `Please place your repeat order of ${formatIN(zone.targetPackets)} packets before ${zone.activeOrder?.endDate} to keep your exclusive zone active.`;
+    (daysLeft > 0
+      ? `• Validity Remaining: *${daysLeft} days* (Expires: ${zone.activeOrder?.endDate})\n\n` +
+        `Please place your repeat order of ${formatIN(zone.targetPackets)} packets before ${zone.activeOrder?.endDate} to keep your exclusive zone active.`
+      : `• Validity: *${zone.activeOrder?.endDate ? `Ended on ${zone.activeOrder.endDate}` : 'Not active'}*\n\n` +
+        `Please place your repeat order of ${formatIN(zone.targetPackets)} packets to make your exclusive zone active again.`);
   return `https://wa.me/${fullPhone}?text=${encodeURIComponent(msg)}`;
 }
 
@@ -1669,7 +1470,7 @@ export function buildZoneTerritoryReportText(
   computed: ZoneComputed,
   districtCities?: CityGeo[]
 ): string {
-  const { zone, daysLeft, populationSharePct } = computed;
+  const { zone, populationSharePct } = computed;
   const counts = getZoneTerritoryCounts(zone);
   const excluded = getExcludedDistrictTalukas(zone, districtCities);
   const isAppointed = Boolean(zone.distributor && zone.activeOrder);
@@ -1682,7 +1483,7 @@ export function buildZoneTerritoryReportText(
     ? `• *Distributor:* ${zone.distributor!.firmName} (${zone.distributor!.ownerName})\n` +
       (zone.distributor!.panNumber ? `• *PAN:* ${zone.distributor!.panNumber}\n` : '') +
       (zone.distributor!.gstNumber ? `• *GST:* ${zone.distributor!.gstNumber}\n` : '') +
-      `• *Order & Validity:* ${formatIN(zone.activeOrder!.packets)} pkts | ${zone.activeOrder!.startDate} to ${zone.activeOrder!.endDate} (${daysLeft}d left)\n`
+      `• *Order & Validity:* ${formatIN(zone.activeOrder!.packets)} pkts | ${zone.activeOrder!.startDate} to ${zone.activeOrder!.endDate} (${validityLabel(computed)})\n`
     : `• *Status:* AVAILABLE (Open for Appointment)\n` +
       `• *Target MOQ:* ${formatIN(zone.targetPackets)} packets / ${zone.defaultValidityDays} days\n`;
 

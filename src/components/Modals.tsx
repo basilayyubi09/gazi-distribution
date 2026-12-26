@@ -19,6 +19,7 @@ import {
   getZoneTerritoryCounts,
   isCityDuplicateOrCovered,
   STATUS_COLORS,
+  validityLabel,
   todayISO,
   ZONE_VISUAL_PALETTE,
 } from '../utils/zoneLogic';
@@ -738,7 +739,7 @@ interface PosterModalProps {
 }
 
 /** Every zone colour is light enough for dark text, except red */
-const textOn = (hex: string) => (hex === STATUS_COLORS.red.hex ? '#ffffff' : '#22303A');
+const textOn = (hex: string) => (hex === STATUS_COLORS.red.hex || hex === STATUS_COLORS.expired.hex ? '#ffffff' : '#22303A');
 
 // Canvas text falls back to another font until these are loaded
 const fontsReady = Promise.all(['400', '600'].map((w) => document.fonts.load(`${w} 16px "Anek Latin"`))).catch(() => undefined);
@@ -1098,7 +1099,7 @@ export const PosterModal: React.FC<PosterModalProps> = ({ district, stateSlug, z
       ctx.fillStyle = '#57666E';
       ctx.font = '600 11px "Anek Latin", sans-serif';
       ctx.fillText(
-        cz.zone.distributor ? `${cz.zone.distributor.firmName.slice(0, 15)} (${cz.daysLeft}d)` : 'AVAILABLE',
+        cz.zone.distributor ? `${cz.zone.distributor.firmName.slice(0, 15)} (${cz.status === 'expired' ? 'expired' : `${cz.daysLeft}d`})` : 'AVAILABLE',
         tx + 566 + (tw - 578) / 2,
         cursorY + dynamicRowH / 2 + 30
       );
@@ -1540,6 +1541,8 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
     const ribbonLabel = isAppointed
       ? status === 'red'
         ? `RENEWAL DUE • ${daysLeft}D LEFT`
+        : status === 'expired'
+        ? validityLabel(effectiveComputed).toUpperCase()
         : `ACTIVE AUTHORIZED • ${daysLeft}D LEFT`
       : 'AVAILABLE FOR ALLOTMENT';
     ctx.fillStyle = ribbonColor;
@@ -1999,7 +2002,7 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
   }, [viewTab, drawCertificate]);
 
   if (!effectiveComputed) return null;
-  const { zone, daysLeft, populationSharePct, status } = effectiveComputed;
+  const { zone, populationSharePct, status } = effectiveComputed;
   const counts = getZoneTerritoryCounts(zone);
   const excludedTalukas = getExcludedDistrictTalukas(zone, district?.cities);
   const fullText = buildZoneTerritoryReportText(effectiveComputed, district?.cities);
@@ -2112,7 +2115,9 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="tabular-nums font-semibold text-brand">{zone.id}</span>
                 <span className={`px-2 py-0.5 rounded-md text-xs font-semibold ${STATUS_COLORS[status].badgeClass}`}>
-                  {zone.distributor ? `ACTIVE · ${daysLeft}d left` : 'AVAILABLE ZONE'}
+                  {zone.distributor
+                    ? `${status === 'expired' ? '' : 'ACTIVE · '}${validityLabel(effectiveComputed)}`
+                    : 'AVAILABLE ZONE'}
                 </span>
               </div>
               <h3 className="text-sm sm:text-lg font-semibold text-ink mt-0.5 truncate">

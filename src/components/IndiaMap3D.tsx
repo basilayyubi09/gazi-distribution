@@ -17,10 +17,12 @@ import {
   computePolygonCentroid,
   formatIN,
   formatLakhs,
+  getUncoveredCities,
   isCityDuplicateOrCovered,
   MAP_STATUS_COLORS,
   districtPopLabel,
   homeDistrictId,
+  isNaturalArea,
   isJoinedDistrict,
 } from '../utils/zoneLogic';
 import { loadTalukaFeatures, shapeTalukas, zoneLabelPoint } from '../utils/talukaShapes';
@@ -266,6 +268,8 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
       if (list.length > 0) {
         if (filterStatus !== 'all') {
           status = list.some((z) => z.status === filterStatus) ? filterStatus : 'plain';
+        } else if (list.some((z) => z.status === 'expired')) {
+          status = 'expired';
         } else if (list.some((z) => z.status === 'red')) {
           status = 'red';
         } else if (list.some((z) => z.status === 'orange')) {
@@ -285,6 +289,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
     states.forEach((s) => {
       const set = sBuckets.get(s.id);
       if (!set || set.size === 0) sStatus.set(s.id, 'plain');
+      else if (set.has('expired')) sStatus.set(s.id, 'expired');
       else if (set.has('red')) sStatus.set(s.id, 'red');
       else if (set.has('orange')) sStatus.set(s.id, 'orange');
       else if (set.has('green')) sStatus.set(s.id, 'green');
@@ -339,12 +344,12 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
       }
 
       const clickableLayers = [
+        'zone-labels-layer',
         'pincode-dots',
         'pincode-labels-layer',
         'city-dots',
         'city-labels-layer',
         'city-poly-fill',
-        'zone-labels-layer',
         'zone-fill',
         'dist-labels-layer',
         'dist-fill',
@@ -372,6 +377,8 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
         for (const layerId of clickableLayers) {
           const hit = hits.find((h) => h.layer.id === layerId);
           if (!hit) continue;
+          // While towns are being picked, a zone's name must not take the tap
+          if (layerId === 'zone-labels-layer' && cityBuilderModeRef.current) continue;
           const p = hit.properties || {};
           if (layerId === 'pincode-dots' || layerId === 'pincode-labels-layer') {
             if (p.pincode) callbacksRef.current.onSelectPincode(String(p.pincode), p.cityId ? String(p.cityId) : undefined);
@@ -818,11 +825,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             cityZoneMap.set(c.id, list);
           });
         });
-        selectedDistrict.cities.forEach((c) => {
-          if (!isCityDuplicateOrCovered(c, zonedCitiesList)) {
-            allCitiesMap.set(c.id, c);
-          }
-        });
+        getUncoveredCities(selectedDistrict, zonedCitiesList).forEach((c) => allCitiesMap.set(c.id, c));
         const allDistrictCities = Array.from(allCitiesMap.values());
 
         // Real LGD sub-district boundaries, the same as in the poster, certificate and Zone Studio
@@ -1079,6 +1082,23 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
           const pinPointFeatures: any[] = [];
           const seenPincodes = new Set<string>();
 
+          // One label per zone with the people of the WHOLE zone; its Talukas and areas only show their own name and people
+          const zoneTotals: any[] = zoneFeatures.map((f) => {
+            const { zone, status, daysLeft } = f._cz as ZoneComputed;
+            const num = Number(zone.id.match(/Z(\d+)$/i)?.[1] || 1);
+            const state = !zone.distributor ? 'OPEN' : status === 'expired' ? 'expired' : `${daysLeft}d`;
+            const who = zone.managedBy && zone.managedBy !== 'Unassigned' ? ` · ${zone.managedBy}` : '';
+            return {
+              type: 'Feature',
+              geometry: { type: 'Point', coordinates: f._centroid },
+              properties: {
+                zoneId: zone.id,
+                label: `ZONE ${num} · ${state}\n${formatLakhs(zone.population)} people\n${formatIN(zone.areaKm2)} km²${who}`,
+                shortLabel: `ZONE ${num}\n${formatLakhs(zone.population)}\n${formatIN(zone.areaKm2)} km²`,
+              },
+            };
+          });
+
           allDistrictCities.forEach((city) => {
             const zonesForCity = cityZoneMap.get(city.id) || [];
             const primaryZone = zonesForCity[0];
@@ -1098,8 +1118,9 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
                 : distOwner;
             const tcShort = zoneMgr !== 'Unassigned' ? ` · ${zoneMgr}` : '';
             const zBadge = primaryZone
-              ? ` · Z${Number(zNum || 1)}${primaryZone.zone.distributor ? ` (${primaryZone.daysLeft}d)` : ' OPEN'}`
+              ? ` · Z${Number(zNum || 1)}`
               : '';
+            const isWholeZone = primaryZone?.zone.cities.length === 1;
 
             cityPointFeatures.push({
               type: 'Feature',
@@ -1109,10 +1130,15 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
                 dotColor,
                 strokeColor: isPicked ? '#a7f3d0' : OUTLINE,
                 radius: isPicked ? 7 : 4.5,
-                label: `${isPicked ? '✓ ' : ''}${city.name}${zBadge}\n${formatLakhs(city.population)} · ${formatIN(city.areaKm2)} km²${tcShort}`,
+                label: `${isPicked ? '✓ ' : ''}${city.name}${zBadge}${
+                  // The zone's own label already gives these figures when the zone is this one place
+                  isWholeZone ? '' : `\n${formatLakhs(city.population)}${primaryZone ? '' : ` · ${formatIN(city.areaKm2)} km²${tcShort}`}`
+                }`,
               },
             });
 
+            // An area carries its pincode in its own name
+            if (isNaturalArea(city.id)) return;
             city.pincodes.forEach((pin, pIdx) => {
               if (seenPincodes.has(pin.code)) return;
               seenPincodes.add(pin.code);
@@ -1218,6 +1244,36 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             try {
               map.moveLayer('basemap-hybrid-labels', topVector);
             } catch {}
+          }
+
+          // The zone names lie on top, so they are placed first and smaller names give way
+          if (zoneTotals.length > 0) {
+            map.addSource('zone-labels-src', {
+              type: 'geojson',
+              data: { type: 'FeatureCollection', features: zoneTotals },
+            });
+            map.addLayer({
+              id: 'zone-labels-layer',
+              type: 'symbol',
+              source: 'zone-labels-src',
+              layout: {
+                // Many zones or a phone: the short text, so that every zone's people fit; zooming in gives the rest
+                'text-field': (zoneTotals.length > 8 || window.innerWidth < 700
+                  ? ['step', ['zoom'], ['get', 'shortLabel'], 12, ['get', 'label']]
+                  : ['get', 'label']) as any,
+                'text-size': zoneTotals.length > 8 ? 11 : 12,
+                'text-font': ['Open Sans Semibold'],
+                'text-variable-anchor': ['center', 'top', 'bottom', 'left', 'right'],
+                'text-radial-offset': 0.4,
+                'text-line-height': 1.05,
+                'text-padding': 0,
+              },
+              paint: {
+                'text-color': VILLAGE_LABEL,
+                'text-halo-color': LABEL_HALO,
+                'text-halo-width': 2.2,
+              },
+            });
           }
 
           const bbox = selectedDistrict.bbox;
@@ -1471,7 +1527,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
               geometry: { type: 'Point', coordinates: [cCenterLng, cCenterLat + 0.032 + idx * 0.024] },
               properties: {
                 zoneId: cz.zone.id,
-                label: `${cz.zone.name} (${cz.zone.distributor ? `${cz.zone.distributor.firmName} · ${cz.daysLeft}d` : 'AVAILABLE'})\nBy ${cz.zone.managedBy} · ${formatLakhs(cz.zone.population)} · ${formatIN(cz.zone.areaKm2)} km²`,
+                label: `${cz.zone.name} (${cz.zone.distributor ? `${cz.zone.distributor.firmName} · ${cz.status === 'expired' ? 'expired' : `${cz.daysLeft}d`}` : 'AVAILABLE'})\nBy ${cz.zone.managedBy} · ${formatLakhs(cz.zone.population)} · ${formatIN(cz.zone.areaKm2)} km²`,
               },
             }));
             map.addSource('zone-labels-src', {

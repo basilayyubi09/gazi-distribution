@@ -156,12 +156,12 @@ export const ZoneDivisionControls: React.FC<ZoneDivisionControlsProps> = ({
       <div className="text-xs leading-snug text-muted">
         {isMicroSplit ? (
           <span className="text-ink font-semibold">
-            Micro-Split Mode: Large Talukas auto-divide by Pincodes &amp; Villages into {zoneCount} Zones.
+            Small zones: Talukas are divided along their pincodes and villages into {zoneCount} Zones.
             {isCappedNotice ? ` (Max ${MAX_ZONES_PER_DISTRICT} zones/district for smooth map performance)` : ''}
           </span>
         ) : (
           <span>
-            Keeps every Zone at 4–7 lakh people where possible. Talukas stay whole; only a Taluka too big for one Zone is split.
+            Joins neighbouring towns, villages and pincodes into compact Zones of 4–7 lakh people where possible. A Zone never crosses the district.
           </span>
         )}
       </div>

@@ -242,7 +242,8 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
       const greenZones = activeZones.filter((cz) => cz.status === 'green');
       const orangeZones = activeZones.filter((cz) => cz.status === 'orange');
       const redZones = activeZones.filter((cz) => cz.status === 'red');
-      const emptyZones = tcZones.filter((cz) => !cz.zone.distributor || cz.daysLeft <= 0);
+      const emptyZones = tcZones.filter((cz) => !cz.zone.distributor);
+      const expiredNow = tcZones.filter((cz) => cz.status === 'expired').length;
       const lapsedOrExpiredCount = tcZones.reduce(
         (sum, cz) =>
           sum +
@@ -278,6 +279,7 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
         orangeCount: orangeZones.length,
         redCount: redZones.length,
         emptyZones,
+        expiredNow,
         lapsedOrExpiredCount,
         newAppointments,
         renewals,
@@ -1270,7 +1272,9 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
                   <div className="p-2.5 rounded-md bg-white border border-line">
                     <div className="text-xs text-muted">Expired / Lapsed</div>
                     <div className="text-base font-semibold text-muted">{card.lapsedOrExpiredCount}</div>
-                    <div className="text-xs text-muted">Historical churn</div>
+                    <div className={`text-xs ${card.expiredNow > 0 ? 'text-expired font-semibold' : 'text-muted'}`}>
+                      {card.expiredNow} expired now
+                    </div>
                   </div>
                   <button
                     type="button"
@@ -1290,7 +1294,7 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
                       Vacant / Empty Zones Assigned to {card.telecaller.name} ({card.emptyZones.length}):
                     </div>
                     {card.emptyZones.length === 0 ? (
-                      <div className="text-brand">All zones assigned to {card.telecaller.name} currently have active distributors!</div>
+                      <div className="text-brand">All zones assigned to {card.telecaller.name} have a distributor.</div>
                     ) : (
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                         {card.emptyZones.map((ez) => (

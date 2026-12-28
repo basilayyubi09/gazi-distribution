@@ -1675,7 +1675,7 @@ export function App() {
       </header>
 
       {/* MOBILE BACK BUTTON WHEN DRILLED IN (Always accessible on 1-tap!) */}
-      {viewMode === 'map' && level !== 'india' && (
+      {viewMode === 'map' && level !== 'india' && !mobileSearchOpen && (
         <div className="sm:hidden fixed top-14 left-2.5 z-20 flex items-center gap-1.5">
           <button
             onClick={handleBack}
@@ -1843,27 +1843,27 @@ export function App() {
 
       {/* COMPACT ZONE DISTRIBUTOR BANNER WHEN INSIDE A ZONE (Never blocks map!) */}
       {viewMode === 'map' && level === 'zone' && selectedZone && !inspectorOpen && (
-        <div className="fixed bottom-16 left-2.5 right-14 sm:right-auto sm:max-w-lg z-20 panel rounded-md px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs border border-line">
+        <div className="fixed bottom-16 left-2.5 right-16 sm:right-auto sm:max-w-xl z-20 panel rounded-md p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-6 text-xs border border-line">
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="tabular-nums font-semibold text-ink">{selectedZone.zone.id}</span>
-              <span className={`px-2 py-0.5 rounded-md text-xs font-semibold ${STATUS_COLORS[selectedZone.status].badgeClass}`}>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <span className="tabular-nums text-muted whitespace-nowrap">{selectedZone.zone.id}</span>
+              <span className={`px-2 py-0.5 rounded-md whitespace-nowrap text-xs font-semibold ${STATUS_COLORS[selectedZone.status].badgeClass}`}>
                 {selectedZone.zone.distributor ? validityLabel(selectedZone) : 'AVAILABLE'}
               </span>
             </div>
-            <div className="font-semibold text-ink truncate mt-0.5">
+            <div className="text-sm font-semibold text-ink truncate mt-1.5">
               {selectedZone.zone.distributor
                 ? `${selectedZone.zone.distributor.firmName} · ${formatIN(selectedZone.zone.activeOrder?.packets || 0)} pkts`
                 : `${selectedZone.zone.name} (Vacant)`}
             </div>
             <div className="text-xs text-muted">
-              Managed By: <b>{selectedZone.zone.managedBy}</b> · Pop: {formatLakhs(selectedZone.zone.population)}
+              {selectedZone.zone.managedBy} · {formatLakhs(selectedZone.zone.population)} people
             </div>
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 [&>*]:flex-1 [&>*]:justify-center">
             <button
               onClick={() => setTerritoryZone(selectedZone)}
-              className="px-2.5 py-2 rounded-md bg-white hover:bg-ground text-ink font-semibold flex items-center gap-1 cursor-pointer border border-control"
+              className="px-3 py-2 whitespace-nowrap rounded-md bg-white hover:bg-ground text-ink font-semibold flex items-center gap-1 cursor-pointer border border-control"
             >
               <FileText className="w-3.5 h-3.5" />
               <span>Area Sheet</span>

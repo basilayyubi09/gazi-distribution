@@ -54,23 +54,23 @@ export const ZoneDivisionControls: React.FC<ZoneDivisionControlsProps> = ({
 
   if (isJoinedDistrict(district)) {
     return (
-      <p className="p-2.5 rounded-md bg-soon-tint border border-soon-line text-xs text-soon">
+      <p className="p-4 rounded-md bg-soon-tint border border-soon-line text-xs text-soon">
         {district.name} has too few people for its own zone. {districtPopLabel(district)}: change it there.
       </p>
     );
   }
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-4">
       {/* Target Population Slabs (10k to 10L+) */}
-      <div className="space-y-1.5">
+      <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-2 text-xs">
-          <span className="text-muted font-semibold">Target Pop / Zone (10k–10L+):</span>
+          <span className="text-muted font-semibold">People per zone</span>
           <span className="text-brand tabular-nums font-semibold">
             ~{approxPopPerZone >= 100000 ? formatLakhs(approxPopPerZone) : formatIN(approxPopPerZone)} / Zone
           </span>
         </div>
-        <div className="flex flex-wrap items-center gap-1">
+        <div className="flex flex-wrap items-center gap-2">
           {POP_PRESETS.map((p) => {
             const presetCount = getZoneCountForTargetPop(district, p.value);
             const active = zoneCount === presetCount && Number(customTargetPop) === p.value;
@@ -79,7 +79,7 @@ export const ZoneDivisionControls: React.FC<ZoneDivisionControlsProps> = ({
                 key={p.label}
                 type="button"
                 onClick={() => applyTargetPop(p.value)}
-                className={`px-2 py-1 rounded-md text-xs font-semibold border cursor-pointer transition ${
+                className={`px-3 py-2 rounded-md text-xs font-semibold border cursor-pointer transition ${
                   active
                     ? 'bg-brand text-white border-brand'
                     : 'bg-white text-ink border-line hover:bg-ground'
@@ -103,14 +103,14 @@ export const ZoneDivisionControls: React.FC<ZoneDivisionControlsProps> = ({
             }}
             title="Custom population per zone"
             placeholder="Custom pop"
-            className="w-20 rounded-md bg-white border border-control px-2 py-1 text-xs text-ink tabular-nums"
+            className="w-28 rounded-md bg-white border border-control px-3 py-2 text-xs text-ink tabular-nums"
           />
         </div>
       </div>
 
       {/* Editable Zone Count (- / number / +) + Action Button */}
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1 bg-white rounded-md p-1 border border-line">
+        <div className="flex items-center gap-2 bg-white rounded-md p-1 border border-line">
           <button
             type="button"
             onClick={() => onChangeZoneCount(Math.max(1, zoneCount - 1))}

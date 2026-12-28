@@ -519,7 +519,7 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
             profileOnly: mode !== 'appoint' && editTab === 'profile',
           });
         }}
-        className="w-full max-w-lg panel rounded-md p-4 sm:p-5 space-y-4 border border-line text-xs my-auto max-h-[92vh] overflow-y-auto thin-scroll"
+        className="w-full max-w-2xl panel rounded-md p-5 sm:p-6 space-y-6 border border-line text-xs my-auto max-h-[92vh] overflow-y-auto thin-scroll"
       >
         <div className="flex items-center justify-between">
           <div>
@@ -538,11 +538,11 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
         </div>
 
         {mode !== 'appoint' && zone.zone.distributor && (
-          <div className="flex gap-1.5 bg-white p-1 rounded-md border border-line">
+          <div className="flex gap-2 bg-white p-1 rounded-md border border-line">
             <button
               type="button"
               onClick={() => setEditTab('order')}
-              className={`flex-1 py-1.5 rounded-md font-semibold cursor-pointer ${
+              className={`flex-1 py-2 rounded-md font-semibold cursor-pointer ${
                 editTab === 'order' ? 'bg-brand text-white' : 'text-muted'
               }`}
             >
@@ -551,7 +551,7 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
             <button
               type="button"
               onClick={() => setEditTab('profile')}
-              className={`flex-1 py-1.5 rounded-md font-semibold cursor-pointer ${
+              className={`flex-1 py-2 rounded-md font-semibold cursor-pointer ${
                 editTab === 'profile' ? 'bg-brand text-white' : 'text-muted'
               }`}
             >
@@ -562,15 +562,15 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="block text-muted mb-1">Firm / Agency Name *</label>
+            <label className="block text-muted mb-1.5">Firm / Agency Name *</label>
             <input value={firmName} onChange={(e) => setFirmName(e.target.value)} required className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink" />
           </div>
           <div>
-            <label className="block text-muted mb-1">Owner / Contact Name *</label>
+            <label className="block text-muted mb-1.5">Owner / Contact Name *</label>
             <input value={ownerName} onChange={(e) => setOwnerName(e.target.value)} required className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink" />
           </div>
           <div>
-            <label className="block text-muted mb-1">Mobile Number (WhatsApp)</label>
+            <label className="block text-muted mb-1.5">Mobile Number (WhatsApp)</label>
             <input
               type="tel"
               inputMode="tel"
@@ -583,7 +583,7 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
             />
           </div>
           <div>
-            <label className="block text-muted mb-1">PAN Card (Optional)</label>
+            <label className="block text-muted mb-1.5">PAN Card (Optional)</label>
             <input
               value={panNumber}
               onChange={(e) => setPanNumber(e.target.value.toUpperCase())}
@@ -593,23 +593,23 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
             />
           </div>
           <div>
-            <label className="block text-muted mb-1">City</label>
+            <label className="block text-muted mb-1.5">City</label>
             <input value={city} onChange={(e) => setCity(e.target.value)} className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink" />
           </div>
           {editTab === 'order' && (
             <>
               <div>
-                <label className="block text-muted mb-1">Total Talbina Packets *</label>
+                <label className="block text-muted mb-1.5">Total Talbina Packets *</label>
                 <input type="number" min={100} value={packets} onChange={(e) => setPackets(Number(e.target.value))} required className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink font-semibold" />
               </div>
               <div>
-                <label className="block text-muted mb-1">Validity Duration (Days) *</label>
+                <label className="block text-muted mb-1.5">Validity Duration (Days) *</label>
                 <input type="number" min={7} value={validityDays} onChange={(e) => setValidityDays(Number(e.target.value))} required className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink font-semibold" />
               </div>
             </>
           )}
           <div>
-            <label className="block text-muted mb-1">Managed By (Telecaller)</label>
+            <label className="block text-muted mb-1.5">Managed By (Telecaller)</label>
             <select value={managedBy} onChange={(e) => setManagedBy(e.target.value)} className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink">
               {telecallers.map((t) => (
                 <option key={t.id} value={t.name}>{t.name}</option>
@@ -618,13 +618,13 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
             </select>
           </div>
           <div>
-            <label className="block text-muted mb-1">GST Number (Optional)</label>
+            <label className="block text-muted mb-1.5">GST Number (Optional)</label>
             <input value={gstNumber} onChange={(e) => setGstNumber(e.target.value)} className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink" />
           </div>
         </div>
 
         {editTab === 'order' && candidateExtraZones.length > 0 && (
-          <div className="p-3 rounded-md bg-white border border-line space-y-2">
+          <div className="p-3 rounded-md bg-white border border-line space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <div className="text-xs font-semibold text-ink">
@@ -638,14 +638,14 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowOtherDistrictZones((v) => !v)}
-                  className="px-2 py-1 rounded-md bg-white hover:bg-ground text-xs text-ink font-semibold cursor-pointer shrink-0 border border-control"
+                  className="px-3 py-2 rounded-md bg-white hover:bg-ground text-xs text-ink font-semibold cursor-pointer shrink-0 border border-control"
                 >
                   {showOtherDistrictZones ? 'Same District Only' : '+ Nearby Districts'}
                 </button>
               )}
             </div>
 
-            <div className="max-h-36 overflow-y-auto thin-scroll grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+            <div className="max-h-36 overflow-y-auto thin-scroll grid grid-cols-1 sm:grid-cols-2 gap-3">
               {candidateExtraZones.map((cz) => {
                 const checked = extraZoneIds.includes(cz.zone.id);
                 const occupied = Boolean(cz.zone.distributor);
@@ -689,7 +689,7 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
             </div>
 
             {extraZoneIds.length > 0 && (
-              <div className="px-2.5 py-1.5 rounded-md bg-tint border border-tint-line text-xs text-brand font-semibold flex flex-wrap items-center justify-between gap-2">
+              <div className="px-3 py-2 rounded-md bg-tint border border-tint-line text-xs text-brand font-semibold flex flex-wrap items-center justify-between gap-2">
                 <span>
                   Combined: <b>{totalSelectedZones} Zones</b> · {formatLakhs(zone.zone.population + selectedExtraPop)} Pop
                 </span>
@@ -702,7 +702,7 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
         )}
 
         {editTab === 'order' && mode === 'reorder' && zone.daysLeft > 0 && (
-          <label className="flex items-center gap-2 p-2.5 rounded-md bg-white border border-line cursor-pointer">
+          <label className="flex items-center gap-2 p-4 rounded-md bg-white border border-line cursor-pointer">
             <input type="checkbox" checked={extendExisting} onChange={(e) => setExtendExisting(e.target.checked)} className="accent-brand" />
             <span className="text-ink">
               Extend from existing End Date ({zone.zone.activeOrder?.endDate}) instead of resetting from today
@@ -2095,10 +2095,10 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-ink/50 flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto">
-      <div className="w-full max-w-5xl bg-white border border-line rounded-md p-4 sm:p-6 space-y-4 text-xs my-auto max-h-[94vh] overflow-y-auto thin-scroll">
+      <div className="w-full max-w-5xl bg-white border border-line rounded-md p-4 sm:p-6 space-y-6 text-xs my-auto max-h-[94vh] overflow-y-auto thin-scroll">
         {/* Top Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-start gap-2.5 min-w-0">
+          <div className="flex items-start gap-4 min-w-0">
             <button
               type="button"
               onClick={() => {
@@ -2106,7 +2106,7 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
                 else onClose();
               }}
               aria-label="Back"
-              className="mt-0.5 px-2.5 py-1.5 rounded-md bg-white hover:bg-ground text-ink font-semibold flex items-center gap-1 cursor-pointer shrink-0 border border-control"
+              className="mt-0.5 px-3 py-2 rounded-md bg-white hover:bg-ground text-ink font-semibold flex items-center gap-2 cursor-pointer shrink-0 border border-control"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>{viewTab === 'certificate' ? 'Back' : 'Close'}</span>
@@ -2120,16 +2120,16 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
                     : 'AVAILABLE ZONE'}
                 </span>
               </div>
-              <h3 className="text-sm sm:text-lg font-semibold text-ink mt-0.5 truncate">
-                {zone.name} — Complete Allotted Area & Population
+              <h3 className="text-base sm:text-lg leading-snug font-semibold text-ink mt-1.5">
+                {zone.name}
               </h3>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handleCopy}
-              className="px-3 py-2 rounded-md bg-white hover:bg-ground text-ink font-semibold flex items-center gap-1.5 cursor-pointer border border-control"
+              className="px-3 py-2 rounded-md bg-white hover:bg-ground text-ink font-semibold flex items-center gap-2 cursor-pointer border border-control"
             >
               {copied ? <Check className="w-4 h-4 text-brand" /> : <Copy className="w-4 h-4" />}
               <span>{copied ? 'Copied!' : 'Copy Full List'}</span>
@@ -2138,7 +2138,7 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
               href={buildWhatsAppAllotmentUrl(effectiveComputed, district?.cities)}
               target="_blank"
               rel="noreferrer"
-              className="px-3 py-2 rounded-md bg-tint hover:bg-tint-line border border-tint-line text-brand font-semibold flex items-center gap-1.5"
+              className="px-3 py-2 rounded-md bg-tint hover:bg-tint-line border border-tint-line text-brand font-semibold flex items-center gap-2"
             >
               <MessageCircle className="w-4 h-4" /> Send on WhatsApp
             </a>
@@ -2148,7 +2148,7 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
                 setViewTab('certificate');
                 requestAnimationFrame(() => downloadPng());
               }}
-              className="px-3.5 py-2 rounded-md bg-brand hover:bg-brand-dark text-white font-semibold flex items-center gap-1.5 cursor-pointer"
+              className="px-3.5 py-2 rounded-md bg-brand hover:bg-brand-dark text-white font-semibold flex items-center gap-2 cursor-pointer"
             >
               <Download className="w-4 h-4" /> Download PNG
             </button>
@@ -2160,15 +2160,15 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
 
         {/* Multi-Zone Scope Switcher when Distributor holds 2+ Zones */}
         {allottedZones.length > 1 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-md bg-ground border border-line">
+          <div className="flex flex-wrap items-center justify-between gap-2 p-4 rounded-md bg-ground border border-line">
             <span className="text-xs font-semibold text-ink">
               Multi-Zone Distributor ({allottedZones.length} Allotted Zones):
             </span>
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => setScopeMode('all')}
-                className={`px-3 py-1 rounded-md font-semibold cursor-pointer transition ${
+                className={`px-3 py-2 rounded-md font-semibold cursor-pointer transition ${
                   scopeMode === 'all' ? 'bg-brand text-white' : 'bg-white text-ink hover:bg-ground'
                 }`}
               >
@@ -2177,7 +2177,7 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
               <button
                 type="button"
                 onClick={() => setScopeMode('single')}
-                className={`px-3 py-1 rounded-md font-semibold cursor-pointer transition ${
+                className={`px-3 py-2 rounded-md font-semibold cursor-pointer transition ${
                   scopeMode === 'single' ? 'bg-brand text-white' : 'bg-white text-ink hover:bg-ground'
                 }`}
               >
@@ -2192,20 +2192,20 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
           <button
             type="button"
             onClick={() => setViewTab('details')}
-            className={`px-3.5 py-1.5 rounded-md font-semibold cursor-pointer ${
+            className={`px-3.5 py-2 rounded-md font-semibold cursor-pointer ${
               viewTab === 'details' ? 'bg-brand text-white' : 'bg-ground text-muted'
             }`}
           >
-            1. Complete Area, Pincodes & Villages ({counts.citiesCount} Cities)
+            Area, pincodes and villages
           </button>
           <button
             type="button"
             onClick={() => setViewTab('certificate')}
-            className={`px-3.5 py-1.5 rounded-md font-semibold cursor-pointer ${
+            className={`px-3.5 py-2 rounded-md font-semibold cursor-pointer ${
               viewTab === 'certificate' ? 'bg-brand text-white' : 'bg-ground text-muted'
             }`}
           >
-            2. Territory Certificate Map (PNG Preview)
+            Territory Certificate Map
           </button>
         </div>
 
@@ -2213,14 +2213,14 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
           <div className="space-y-4">
             {/* Multi-Zone Breakdown Strip */}
             {scopeMode === 'all' && allottedZones.length > 1 && (
-              <div className="p-3 rounded-md bg-white border border-line space-y-2">
+              <div className="p-3 rounded-md bg-white border border-line space-y-3">
                 <div className="text-xs font-semibold text-ink">
                   Included Zones in This Combined Certificate ({allottedZones.length} Zones)
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   {allottedZones.map((az) => (
-                    <div key={az.zone.id} className="p-2.5 rounded-md bg-white border border-line">
-                      <div className="flex items-center justify-between gap-1">
+                    <div key={az.zone.id} className="p-4 rounded-md bg-white border border-line">
+                      <div className="flex items-center justify-between gap-2">
                         <span className="tabular-nums font-semibold text-brand">{az.zone.id}</span>
                         <span className="text-xs font-semibold text-ink">
                           {formatIN(az.zone.activeOrder?.packets || az.zone.targetPackets)} pkts
@@ -2237,7 +2237,7 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
             )}
 
             {/* Call-Desk Spoken Script Box */}
-            <div className="p-3.5 rounded-md bg-tint border border-tint-line space-y-2">
+            <div className="p-5 rounded-md bg-tint border border-tint-line space-y-3">
               <div className="text-xs font-semibold text-brand">
                 What to Tell {zone.distributor ? zone.distributor.firmName : 'Customer / Distributor'} on Call
               </div>
@@ -2251,7 +2251,7 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
 
               {/* Master Pincode Copy Bar + Quick Area Inclusion Checker */}
               <div className="pt-2 border-t border-tint-line flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs font-semibold text-ink mr-1">Master Pincodes:</span>
                   {counts.allPincodes.map((pc) => (
                     <span key={pc} className="px-2 py-0.5 rounded bg-ground border border-line tabular-nums font-semibold text-ink text-xs">
@@ -2262,7 +2262,7 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
                 <button
                   type="button"
                   onClick={handleCopyPins}
-                  className="px-2.5 py-1 rounded-md bg-white hover:bg-ground border border-control text-ink font-semibold text-xs cursor-pointer shrink-0"
+                  className="px-3 py-2 rounded-md bg-white hover:bg-ground border border-control text-ink font-semibold text-xs cursor-pointer shrink-0"
                 >
                   {copiedPins ? '✓ Pincodes Copied' : 'Copy Only Pincodes'}
                 </button>
@@ -2270,7 +2270,7 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
             </div>
 
             {/* Instant Verification: Check if a Village / Pincode / Town falls inside this Zone */}
-            <div className="p-3 rounded-md bg-white border border-line space-y-2">
+            <div className="p-3 rounded-md bg-white border border-line space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                 <div className="relative flex-1">
                   <Search className="w-3.5 h-3.5 text-muted absolute left-3 top-2.5" />
@@ -2283,7 +2283,7 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
                 </div>
                 {areaCheckResult && (
                   <div
-                    className={`px-3 py-1.5 rounded-md border text-xs font-semibold ${
+                    className={`px-3 py-2 rounded-md border text-xs font-semibold ${
                       areaCheckResult.included
                         ? 'bg-tint border-tint-line text-brand'
                         : 'bg-expired-tint border-expired-line text-expired'
@@ -2299,7 +2299,7 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
               </div>
 
               {excludedTalukas.length > 0 && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                   <div className="p-2 rounded-md bg-tint border border-tint-line">
                     <span className="font-semibold text-brand">✓ INCLUDED TALUKAS ({zone.cities.length}): </span>
                     <span className="text-ink">{zone.cities.map((c) => c.name).join(', ')}</span>
@@ -2313,7 +2313,7 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
             </div>
 
             {/* Summary KPIs */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
               <div className="p-3 rounded-md bg-white border border-line">
                 <div className="text-muted">{zone.distributor ? 'Allotted Distributor' : 'Status'}</div>
                 <div className="font-semibold text-ink mt-0.5 truncate">
@@ -2343,12 +2343,12 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
             </div>
 
             {/* City -> Pincode -> Villages Complete Tree */}
-            <div className="space-y-2.5">
+            <div className="space-y-4">
               <div className="font-semibold text-ink">
                 Complete Breakdown of All {counts.citiesCount} Cities, {counts.pincodesCount} Pincodes & ~{formatIN(counts.villagesCount)} Villages:
               </div>
               {zone.cities.map((ct, idx) => (
-                <div key={ct.id} className="p-3.5 rounded-md bg-white border border-line space-y-2">
+                <div key={ct.id} className="p-5 rounded-md bg-white border border-line space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <span
@@ -2364,16 +2364,16 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
                       <span className="text-muted font-semibold">{formatIN(ct.areaKm2)} km²</span>
                     </div>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {ct.pincodes.map((pin) => (
-                      <div key={pin.code} className="p-2.5 rounded-md bg-white border border-line space-y-1">
+                      <div key={pin.code} className="p-4 rounded-md bg-white border border-line space-y-1">
                         <div className="flex items-center justify-between">
                           <span className="tabular-nums font-semibold text-ink">PIN {pin.code}</span>
                           <span className="text-xs text-ink font-semibold">
                             ~{pin.villageCount || pin.villages.length} Villages
                           </span>
                         </div>
-                        <div className="flex flex-wrap gap-1">
+                        <div className="flex flex-wrap gap-2">
                           {pin.villages.map((v) => (
                             <span key={v} className="px-1.5 py-0.5 rounded bg-ground text-ink text-xs">
                               {v}
@@ -2394,12 +2394,12 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
           <div className="rounded-md overflow-hidden border border-line bg-ground">
             <canvas ref={canvasRef} className="w-full h-auto block" />
           </div>
-          <div className="sticky bottom-0 z-10 bg-white py-2.5 px-2 -mx-2 border-t border-line flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
+          <div className="sticky bottom-0 z-10 bg-white py-2.5 px-3 -mx-2 border-t border-line flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setViewTab('details')}
-                className="px-3 py-2 rounded-md bg-white hover:bg-ground text-ink font-semibold flex items-center gap-1 cursor-pointer border border-control"
+                className="px-3 py-2 rounded-md bg-white hover:bg-ground text-ink font-semibold flex items-center gap-2 cursor-pointer border border-control"
               >
                 <ArrowLeft className="w-4 h-4" /> Back to Details
               </button>
@@ -2415,14 +2415,14 @@ export const ZoneTerritoryModal: React.FC<ZoneTerritoryModalProps> = ({
               <button
                 type="button"
                 onClick={downloadPng}
-                className="px-4 py-2 rounded-md bg-brand hover:bg-brand-dark text-white font-semibold flex items-center gap-1.5 cursor-pointer"
+                className="px-4 py-2 rounded-md bg-brand hover:bg-brand-dark text-white font-semibold flex items-center gap-2 cursor-pointer"
               >
                 <Download className="w-4 h-4" /> Save High-Res Certificate PNG
               </button>
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="px-3 py-2 rounded-md bg-white hover:bg-ground text-ink font-semibold flex items-center gap-1.5 cursor-pointer border border-control"
+                className="px-3 py-2 rounded-md bg-white hover:bg-ground text-ink font-semibold flex items-center gap-2 cursor-pointer border border-control"
               >
                 <Printer className="w-4 h-4" /> Print
               </button>
@@ -2540,7 +2540,7 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
             extendExisting: false,
           });
         }}
-        className="w-full max-w-lg panel rounded-md p-5 space-y-3.5 border border-line text-xs my-auto"
+        className="w-full max-w-2xl panel rounded-md p-5 sm:p-6 space-y-6 border border-line text-xs my-auto"
       >
         <div className="flex items-center justify-between">
           <div>
@@ -2591,9 +2591,9 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
         </div>
 
         {/* Step 1: Pick State -> District -> Zone */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className="block text-muted mb-1">State</label>
+            <label className="block text-muted mb-1.5">State</label>
             <select
               value={stateId}
               onChange={(e) => {
@@ -2610,7 +2610,7 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
             </select>
           </div>
           <div>
-            <label className="block text-muted mb-1">District</label>
+            <label className="block text-muted mb-1.5">District</label>
             <select
               value={activeDistrict?.id || ''}
               onChange={(e) => setDistrictId(e.target.value)}
@@ -2631,14 +2631,14 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
             <button
               type="button"
               onClick={() => onAutoCreateDistrictZones(activeDistrict)}
-              className="px-3 py-1.5 rounded-md bg-brand text-white font-semibold shrink-0 cursor-pointer"
+              className="px-3 py-2 rounded-md bg-brand text-white font-semibold shrink-0 cursor-pointer"
             >
               Create Zones
             </button>
           </div>
         ) : (
           <div>
-            <label className="block text-muted mb-1">Select Zone</label>
+            <label className="block text-muted mb-1.5">Select Zone</label>
             <select
               value={selectedZone?.zone.id || ''}
               onChange={(e) => setZoneId(e.target.value)}
@@ -2651,33 +2651,26 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
               ))}
             </select>
             {otherDistZones.length > 0 && (
-              <div className="mt-2 p-2.5 rounded-md bg-white border border-line space-y-1.5">
+              <div className="mt-2 p-4 rounded-md bg-white border border-line space-y-2.5">
                 <div className="text-xs font-semibold text-ink">
-                  + Also Assign Extra Zones in {activeDistrict?.name} (Multi-Zone Distributor):
+                  More zones in {activeDistrict?.name} for the same distributor (optional)
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {otherDistZones.map((oz) => {
-                    const checked = validExtraZoneIds.includes(oz.zone.id);
-                    return (
-                      <button
-                        key={oz.zone.id}
-                        type="button"
-                        onClick={() =>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 divide-y divide-line sm:divide-y-0 max-h-60 overflow-y-auto thin-scroll">
+                  {otherDistZones.map((oz) => (
+                    <label key={oz.zone.id} className="flex items-start gap-3 py-3 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={validExtraZoneIds.includes(oz.zone.id)}
+                        onChange={() =>
                           setExtraZoneIds((prev) =>
                             prev.includes(oz.zone.id) ? prev.filter((id) => id !== oz.zone.id) : [...prev, oz.zone.id]
                           )
                         }
-                        className={`px-2 py-1 rounded-md border text-xs font-semibold cursor-pointer transition ${
-                          checked
-                            ? 'bg-brand text-white border-brand'
-                            : 'bg-white text-ink border-control hover:bg-ground'
-                        }`}
-                      >
-                        {checked ? '✓ ' : '+ '}
-                        {oz.zone.id.split('-').pop()} · {oz.zone.name.slice(0, 22)}
-                      </button>
-                    );
-                  })}
+                        className="mt-0.5 w-4 h-4 shrink-0 accent-brand"
+                      />
+                      <span className="text-ink">{oz.zone.name}</span>
+                    </label>
+                  ))}
                 </div>
                 {validExtraZoneIds.length > 0 && (
                   <div className="text-xs text-brand font-semibold">
@@ -2691,17 +2684,17 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
         )}
 
         {/* Step 2: Distributor & Order */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className="block text-muted mb-1">Firm Name *</label>
+            <label className="block text-muted mb-1.5">Firm Name *</label>
             <input value={firmName} onChange={(e) => setFirmName(e.target.value)} required placeholder="e.g. Al-Madina Traders" className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink" />
           </div>
           <div>
-            <label className="block text-muted mb-1">Owner Name *</label>
+            <label className="block text-muted mb-1.5">Owner Name *</label>
             <input value={ownerName} onChange={(e) => setOwnerName(e.target.value)} required placeholder="Contact person" className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink" />
           </div>
           <div>
-            <label className="block text-muted mb-1">Mobile Number (WhatsApp)</label>
+            <label className="block text-muted mb-1.5">Mobile Number (WhatsApp)</label>
             <input
               type="tel"
               inputMode="tel"
@@ -2714,7 +2707,7 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
             />
           </div>
           <div>
-            <label className="block text-muted mb-1">PAN Card (Optional)</label>
+            <label className="block text-muted mb-1.5">PAN Card (Optional)</label>
             <input
               value={panNumber}
               onChange={(e) => setPanNumber(e.target.value.toUpperCase())}
@@ -2724,11 +2717,11 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
             />
           </div>
           <div>
-            <label className="block text-muted mb-1">City / Taluka</label>
+            <label className="block text-muted mb-1.5">City / Taluka</label>
             <input value={city} onChange={(e) => setCity(e.target.value)} placeholder="e.g. Malegaon" className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink" />
           </div>
           <div>
-            <label className="block text-muted mb-1">GST Number (Optional)</label>
+            <label className="block text-muted mb-1.5">GST Number (Optional)</label>
             <input
               value={gstNumber}
               onChange={(e) => setGstNumber(e.target.value.toUpperCase())}
@@ -2737,17 +2730,17 @@ export const QuickAddDistributorModal: React.FC<QuickAddModalProps> = ({
             />
           </div>
           <div>
-            <label className="block text-muted mb-1">Total Packets *</label>
+            <label className="block text-muted mb-1.5">Total Packets *</label>
             <input type="number" min={100} value={packets} onChange={(e) => setPackets(Number(e.target.value))} required className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink font-semibold" />
           </div>
           <div>
-            <label className="block text-muted mb-1">Validity (Days) *</label>
+            <label className="block text-muted mb-1.5">Validity (Days) *</label>
             <input type="number" min={7} value={validityDays} onChange={(e) => setValidityDays(Number(e.target.value))} required className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink font-semibold" />
           </div>
         </div>
 
         <div>
-          <label className="block text-muted mb-1">Managed By (Telecaller)</label>
+          <label className="block text-muted mb-1.5">Managed By (Telecaller)</label>
           <select value={managedBy} onChange={(e) => setManagedBy(e.target.value)} className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink">
             {telecallers.map((t) => (
               <option key={t.id} value={t.name}>{t.name}</option>

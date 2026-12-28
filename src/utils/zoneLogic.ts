@@ -73,6 +73,21 @@ export const MAP_STATUS_COLORS: Record<ZoneStatus, string> = {
   plain: '#64748b',
 };
 
+/**
+ * The colour of a zone always means its status. Touching zones with the same status differ only in how light
+ * or dark that colour is. Orange, red and dark red have one shade each, so that they are never mixed up.
+ */
+export const ZONE_SHADE_COUNT = 5;
+// Light and dark shades cover the photo more, or the brown ground turns them grey or black
+const ZONE_SHADES: Partial<Record<ZoneStatus, Array<[color: string, opacity: number]>>> = {
+  available: [['#0c95dc', 0.68], ['#1e3a8a', 0.76], ['#b3e2ff', 0.86], ['#2f62f0', 0.72], ['#62c8ff', 0.8]],
+  green: [['#12b27a', 0.68], ['#04543c', 0.84], ['#bdf7cf', 0.86], ['#178f35', 0.8], ['#66e58a', 0.8]],
+};
+export function zoneFillShade(status: ZoneStatus, shade = 0): { color: string; opacity: number } {
+  const [color, opacity] = ZONE_SHADES[status]?.[shade] || [MAP_STATUS_COLORS[status], 0.62];
+  return { color, opacity };
+}
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 
@@ -606,6 +621,64 @@ export function buildCityGroupedZoneEdges(
     }
   });
   return { zoneOuterEdges: outer, internalCityEdges: internal };
+}
+
+/** Gives each zone a shade number that no touching zone has. The same zones always get the same shades. */
+export function pickZoneShades(
+  zoneIds: string[],
+  cities: CityGeo[],
+  cityPolyById: Map<string, [number, number][]>,
+  cityToZoneId: Map<string, string>,
+  near: Record<string, string[]>,
+  shadeCount: number
+): Map<string, number> {
+  const zonesAtPoint = new Map<string, Set<string>>();
+  cities.forEach((city) => {
+    const zoneId = cityToZoneId.get(city.id);
+    if (!zoneId) return;
+    (cityPolyById.get(city.id) || []).forEach(([x, y]) => {
+      const key = `${Math.round(x * 4000)},${Math.round(y * 4000)}`;
+      const at = zonesAtPoint.get(key);
+      if (at) at.add(zoneId);
+      else zonesAtPoint.set(key, new Set([zoneId]));
+    });
+  });
+  const touching = new Map<string, Set<string>>(zoneIds.map((id) => [id, new Set<string>()]));
+  zonesAtPoint.forEach((at) => {
+    if (at.size > 1) at.forEach((a) => at.forEach((b) => a !== b && touching.get(a)?.add(b)));
+  });
+  // Neighbours across a creek or a small gap share no point
+  Object.entries(near).forEach(([city, others]) => {
+    const a = cityToZoneId.get(city);
+    others.forEach((o) => {
+      const b = cityToZoneId.get(o);
+      if (a && b && a !== b) touching.get(a)?.add(b);
+    });
+  });
+
+  const shades = new Map<string, number>();
+  const used = new Array<number>(shadeCount).fill(0);
+  const left = new Set([...zoneIds].sort());
+  while (left.size > 0) {
+    // The zone with the most shades around it has the fewest left to choose from
+    let next = '';
+    let most = -1;
+    left.forEach((id) => {
+      const around = new Set([...touching.get(id)!].map((o) => shades.get(o)).filter((s) => s !== undefined)).size;
+      const rank = around * 100 + touching.get(id)!.size;
+      if (rank > most) [next, most] = [id, rank];
+    });
+    left.delete(next);
+    const clashes = new Array<number>(shadeCount).fill(0);
+    touching.get(next)!.forEach((o) => shades.has(o) && clashes[shades.get(o)!]++);
+    let best = 0;
+    for (let s = 1; s < shadeCount; s++) {
+      if (clashes[s] < clashes[best] || (clashes[s] === clashes[best] && used[s] < used[best])) best = s;
+    }
+    shades.set(next, best);
+    used[best]++;
+  }
+  return shades;
 }
 
 /**
@@ -1377,6 +1450,13 @@ export function splitCityIntoZones(
 
 export function formatIN(num: number): string {
   return Number(num || 0).toLocaleString('en-IN');
+}
+
+/** 2026-12-19 becomes "19 Dec 2026" */
+export function formatDay(iso?: string): string {
+  const [y, m, d] = (iso || '').slice(0, 10).split('-').map(Number);
+  if (!y || !m || !d) return 'not set';
+  return `${d} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][m - 1]} ${y}`;
 }
 
 export function formatLakhs(num: number): string {

@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
   Check,
+  ChevronDown,
   Database,
   Download,
   Edit3,
@@ -42,6 +43,7 @@ import {
   buildWhatsAppRenewalUrl,
   exportZonesToCSV,
   exportZonesToExcel,
+  formatDay,
   formatIN,
   formatLakhs,
   districtPopLabel,
@@ -53,6 +55,7 @@ import {
   todayISO,
 } from '../utils/zoneLogic';
 import { downloadFormattedExcel } from '../utils/excelExport';
+import { ZoneCoverage } from './ZoneCoverage';
 import { ZoneDivisionControls } from './ZoneDivisionControls';
 import { OrdersReportsView } from './OrdersReportsView';
 import {
@@ -150,6 +153,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     'overview' | 'distributors' | 'orders' | 'performance' | 'expiry' | 'zones_team' | 'admin'
   >(role === 'telecaller' ? 'performance' : 'distributors');
   const [statusFilter, setStatusFilter] = useState<ZoneStatus | 'all'>('all');
+  const tabRow = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const row = tabRow.current;
+    const tab = row?.querySelector<HTMLElement>('.bg-brand');
+    if (row && tab) row.scrollLeft = tab.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2;
+  }, [subTab]);
   const [stateFilter, setStateFilter] = useState('');
   const [query, setQuery] = useState('');
   const [shownDistricts, setShownDistricts] = useState(LIST_STEP);
@@ -371,15 +380,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   }, [districts, assignStateId, assignDistQuery]);
 
   return (
-    <div className="w-full h-full overflow-y-auto thin-scroll bg-white pt-20 pb-12 px-3 sm:px-6">
-      <div className="max-w-6xl mx-auto space-y-5">
+    <div className="w-full h-full overflow-y-auto thin-scroll bg-ground pt-20 pb-16 px-4 sm:px-6">
+      <div className="max-w-6xl mx-auto space-y-6">
         {/* Clean Header */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-lg sm:text-xl font-semibold text-ink">
-              GAZI WELLNESS PVT LTD — Operations & Territory Management
+              <span className="hidden sm:inline">GAZI WELLNESS PVT LTD — </span>Operations & Territory Management
             </h1>
-            <p className="text-xs text-muted">
+            <p className="hidden sm:block mt-1 text-xs text-muted">
               Complete Create, Edit, Update & Delete controls across Distributors, Zones, Cities, Telecallers & Devices
             </p>
           </div>
@@ -387,7 +396,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {canEdit && (
               <button
                 onClick={onOpenQuickAdd}
-                className="px-4 py-2.5 rounded-md bg-brand hover:bg-brand-dark text-white font-semibold text-xs flex items-center gap-1.5 cursor-pointer transition"
+                className="px-3 sm:px-4 py-2.5 rounded-md bg-brand hover:bg-brand-dark text-white font-semibold text-xs flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition"
               >
                 <Plus className="w-4 h-4" />
                 Add Distributor / Order
@@ -395,29 +404,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             )}
             <button
               onClick={() => exportZonesToExcel(computedZones)}
-              className="px-3.5 py-2.5 rounded-md bg-tint hover:bg-tint-line border border-tint-line text-brand font-semibold text-xs flex items-center gap-1.5 cursor-pointer transition"
+              className="px-3 sm:px-3.5 py-2.5 rounded-md bg-white hover:bg-ground border border-control text-ink font-semibold text-xs flex items-center gap-1.5 cursor-pointer transition"
             >
-              <Download className="w-4 h-4 text-brand" />
-              Excel (.xlsx)
+              <Download className="hidden sm:block w-4 h-4 text-ink" />
+              Excel<span className="hidden sm:inline">(.xlsx)</span>
             </button>
             <button
               onClick={() => exportZonesToCSV(computedZones)}
               className="px-3 py-2.5 rounded-md bg-white hover:bg-ground border border-control text-ink font-semibold text-xs flex items-center gap-1.5 cursor-pointer transition"
             >
-              <Download className="w-4 h-4 text-ink" />
+              <Download className="hidden sm:block w-4 h-4 text-ink" />
               CSV
             </button>
           </div>
         </div>
 
         {/* 5 Clickable KPI Cards */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+        <div className="grid grid-cols-3 lg:grid-cols-6 gap-3">
           {[
             { key: 'expired' as const, label: 'Expired', count: counts.expired, bg: 'bg-expired-tint border-expired-line text-expired-dark' },
-            { key: 'red' as const, label: 'Red (≤15d Alert)', count: counts.red, bg: 'bg-expired-tint border-expired-line text-expired' },
-            { key: 'orange' as const, label: 'Orange (Midway)', count: counts.orange, bg: 'bg-soon-tint border-soon-line text-soon' },
-            { key: 'available' as const, label: 'Available (Open)', count: counts.available, bg: 'bg-ground border-line text-ink' },
-            { key: 'green' as const, label: 'Green (Active)', count: counts.green, bg: 'bg-tint border-tint-line text-brand' },
+            { key: 'red' as const, label: 'Ending soon', count: counts.red, bg: 'bg-expired-tint border-expired-line text-expired' },
+            { key: 'orange' as const, label: 'Midway', count: counts.orange, bg: 'bg-soon-tint border-soon-line text-soon' },
+            { key: 'available' as const, label: 'Available', count: counts.available, bg: 'bg-white border-line text-ink' },
+            { key: 'green' as const, label: 'Active', count: counts.green, bg: 'bg-tint border-tint-line text-brand' },
           ].map((c) => (
             <button
               key={c.key}
@@ -425,27 +434,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 setSubTab('distributors');
                 setStatusFilter((prev) => (prev === c.key ? 'all' : c.key));
               }}
-              className={`text-left p-3 rounded-md border ${c.bg} cursor-pointer transition ${
+              className={`text-left px-3 py-3 sm:p-4 rounded-md border ${c.bg} cursor-pointer transition ${
                 statusFilter === c.key ? 'ring-2 ring-ink' : 'hover:opacity-90'
               }`}
             >
-              <div className="text-2xl font-semibold">{c.count}</div>
-              <div className="text-xs font-semibold text-ink mt-0.5">{c.label}</div>
+              <div className="text-xl sm:text-2xl font-semibold tabular-nums">{formatIN(c.count)}</div>
+              <div className="text-xs text-ink mt-1">{c.label}</div>
             </button>
           ))}
-          <div className="p-3 rounded-md border border-tint-line bg-white">
-            <div className="text-2xl font-semibold text-ink">{formatLakhs(counts.totalActivePackets)}</div>
-            <div className="text-xs font-semibold text-brand mt-0.5">
-              Active Pkts · {counts.zonedDistrictCount} Dists
-            </div>
+          <div className="px-3 py-3 sm:p-4 rounded-md border border-line bg-white">
+            <div className="text-xl sm:text-2xl font-semibold text-ink tabular-nums">{formatLakhs(counts.totalActivePackets)}</div>
+            <div className="text-xs text-ink mt-1">Packets</div>
           </div>
         </div>
 
         {/* Tab Switcher (Overview, Distributors, Orders, Telecaller Performance, Expiry, Planner, Admin) */}
-        <div className="flex flex-wrap gap-1.5 border-b border-line pb-3 text-xs">
+        <div ref={tabRow} className="relative -mx-4 px-4 sm:mx-0 sm:px-1.5 py-1.5 flex sm:flex-wrap gap-1 overflow-x-auto [scrollbar-width:none] bg-white border-y sm:border border-line sm:rounded-md text-xs">
           <button
             onClick={() => setSubTab('overview')}
-            className={`px-3 py-2 rounded-md font-semibold flex items-center gap-1.5 cursor-pointer transition ${
+            className={`px-3.5 py-2.5 rounded-md font-semibold whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer transition ${
               subTab === 'overview' ? 'bg-brand text-white' : 'bg-white text-muted hover:bg-ground'
             }`}
           >
@@ -454,7 +461,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </button>
           <button
             onClick={() => setSubTab('distributors')}
-            className={`px-3 py-2 rounded-md font-semibold cursor-pointer transition ${
+            className={`px-3.5 py-2.5 rounded-md font-semibold whitespace-nowrap shrink-0 cursor-pointer transition ${
               subTab === 'distributors' ? 'bg-brand text-white' : 'bg-white text-muted hover:bg-ground'
             }`}
           >
@@ -462,7 +469,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </button>
           <button
             onClick={() => setSubTab('orders')}
-            className={`px-3 py-2 rounded-md font-semibold cursor-pointer transition ${
+            className={`px-3.5 py-2.5 rounded-md font-semibold whitespace-nowrap shrink-0 cursor-pointer transition ${
               subTab === 'orders' ? 'bg-brand text-white' : 'bg-white text-muted hover:bg-ground'
             }`}
           >
@@ -470,7 +477,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </button>
           <button
             onClick={() => setSubTab('performance')}
-            className={`px-3 py-2 rounded-md font-semibold cursor-pointer transition ${
+            className={`px-3.5 py-2.5 rounded-md font-semibold whitespace-nowrap shrink-0 cursor-pointer transition ${
               subTab === 'performance' ? 'bg-brand text-white' : 'bg-white text-muted hover:bg-ground'
             }`}
           >
@@ -478,7 +485,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </button>
           <button
             onClick={() => setSubTab('expiry')}
-            className={`px-3 py-2 rounded-md font-semibold cursor-pointer transition ${
+            className={`px-3.5 py-2.5 rounded-md font-semibold whitespace-nowrap shrink-0 cursor-pointer transition ${
               subTab === 'expiry' ? 'bg-brand text-white' : 'bg-white text-muted hover:bg-ground'
             }`}
           >
@@ -486,7 +493,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </button>
           <button
             onClick={() => setSubTab('zones_team')}
-            className={`px-3 py-2 rounded-md font-semibold cursor-pointer transition ${
+            className={`px-3.5 py-2.5 rounded-md font-semibold whitespace-nowrap shrink-0 cursor-pointer transition ${
               subTab === 'zones_team' ? 'bg-brand text-white' : 'bg-white text-muted hover:bg-ground'
             }`}
           >
@@ -495,7 +502,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           {isSuper && (
             <button
               onClick={() => setSubTab('admin')}
-              className={`px-3 py-2 rounded-md font-semibold cursor-pointer transition ${
+              className={`px-3.5 py-2.5 rounded-md font-semibold whitespace-nowrap shrink-0 cursor-pointer transition ${
                 subTab === 'admin' ? 'bg-brand text-white' : 'bg-white text-muted hover:bg-ground'
               }`}
             >
@@ -526,13 +533,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         {subTab === 'overview' && (
           <div className="space-y-5 text-xs">
             {/* District-Wise Operations Table */}
-            <div className="p-4 sm:p-5 rounded-md bg-white border border-line space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="rounded-md bg-white border border-line overflow-hidden">
+              <div className="px-4 sm:px-5 py-5">
                 <div>
                   <h2 className="text-sm sm:text-base font-semibold text-ink">
                     Active Zoned Districts ({districtOverviewRows.length} Districts · {computedZones.length} Zones)
                   </h2>
-                  <p className="text-muted">
+                  <p className="mt-1 text-muted">
                     Click any District to inspect on the map, open Zone Studio, or generate a poster.
                   </p>
                 </div>
@@ -541,43 +548,48 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <div className="overflow-x-auto thin-scroll">
                 <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="border-b border-line text-xs text-muted">
-                      <th className="py-2 pr-3">District</th>
-                      <th className="py-2 px-2">Zones</th>
-                      <th className="py-2 px-2">Green / Orange / Red / Expired / Open</th>
-                      <th className="py-2 px-2">Active Packets</th>
-                      <th className="py-2 px-2">Telecaller</th>
-                      <th className="py-2 pl-2 text-right">Actions</th>
+                    <tr className="border-y border-line bg-ground text-muted">
+                      <th className="py-3 pl-4 sm:pl-5 pr-3 font-semibold">District</th>
+                      <th className="py-3 px-3 font-semibold text-right">Zones</th>
+                      {(['green', 'orange', 'red', 'expired', 'available'] as const).map((k) => (
+                        <th key={k} className="py-3 px-3 font-semibold text-right whitespace-nowrap">
+                          {{ green: 'Active', orange: 'Midway', red: 'Ending', expired: 'Expired', available: 'Open' }[k]}
+                        </th>
+                      ))}
+                      <th className="py-3 px-3 font-semibold whitespace-nowrap">Active Packets</th>
+                      <th className="py-3 px-3 font-semibold whitespace-nowrap">Telecaller</th>
+                      <th className="py-3 pl-3 pr-4 sm:pr-5 font-semibold text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line">
                     {districtOverviewRows.slice(0, shownDistricts).map((row) => (
                       <tr key={row.district.id} className="hover:bg-ground">
-                        <td className="py-2.5 pr-3">
+                        <td className="py-4 pl-4 sm:pl-5 pr-3 min-w-56">
                           <div className="font-semibold text-ink">{row.district.name}</div>
-                          <div className="text-xs text-muted">
+                          <div className="mt-0.5 text-muted">
                             {row.district.stateName} · {districtPopLabel(row.district)} · {formatIN(row.district.areaKm2)} km²
                           </div>
                         </td>
-                        <td className="py-2.5 px-2 font-semibold text-ink">{row.zones.length}</td>
-                        <td className="py-2.5 px-2 tabular-nums font-semibold">
-                          <span className="text-brand">{row.green}</span> /{' '}
-                          <span className="text-soon">{row.orange}</span> /{' '}
-                          <span className="text-expired">{row.red}</span> /{' '}
-                          <span className="text-expired-dark">{row.expired}</span> /{' '}
-                          <span className="text-ink">{row.available}</span>
-                        </td>
-                        <td className="py-2.5 px-2 font-semibold text-brand">
+                        <td className="py-4 px-3 text-right tabular-nums font-semibold text-ink">{row.zones.length}</td>
+                        {(['green', 'orange', 'red', 'expired', 'available'] as const).map((k) => (
+                          <td
+                            key={k}
+                            className={`py-4 px-3 text-right tabular-nums font-semibold ${row[k] > 0 ? STATUS_COLORS[k].textClass : 'text-muted font-normal'}`}
+                          >
+                            {row[k]}
+                          </td>
+                        ))}
+                        <td className="py-4 px-3 font-semibold text-ink tabular-nums whitespace-nowrap">
                           {formatIN(row.packets)} pkts
                         </td>
-                        <td className="py-2.5 px-2 text-ink">{row.managedBy}</td>
-                        <td className="py-2.5 pl-2 text-right">
-                          <div className="inline-flex items-center gap-1.5">
+                        <td className="py-4 px-3 text-ink whitespace-nowrap">{row.managedBy}</td>
+                        <td className="py-4 pl-3 pr-4 sm:pr-5 text-right">
+                          <div className="inline-flex items-center gap-2">
                             {onJumpToDistrictOnMap && (
                               <button
                                 type="button"
                                 onClick={() => onJumpToDistrictOnMap(row.district)}
-                                className="px-2.5 py-1 rounded-md bg-white hover:bg-ground text-ink font-semibold cursor-pointer border border-control"
+                                className="px-3 py-2 rounded-md bg-white hover:bg-ground text-ink font-semibold cursor-pointer border border-control"
                               >
                                 Map
                               </button>
@@ -586,7 +598,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => onOpenZoneStudio(row.district)}
-                                className="px-2.5 py-1 rounded-md bg-white hover:bg-ground border border-control text-ink font-semibold cursor-pointer"
+                                className="px-3 py-2 rounded-md bg-white hover:bg-ground border border-control text-ink font-semibold cursor-pointer"
                               >
                                 Studio
                               </button>
@@ -595,7 +607,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => onOpenPoster(row.district)}
-                                className="px-2.5 py-1 rounded-md bg-white text-ink font-semibold cursor-pointer border border-control hover:bg-ground"
+                                className="px-3 py-2 rounded-md bg-white text-ink font-semibold cursor-pointer border border-control hover:bg-ground"
                               >
                                 Poster
                               </button>
@@ -611,7 +623,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setShownDistricts((n) => n + LIST_STEP)}
-                  className="w-full py-2.5 rounded-md bg-white hover:bg-ground border border-control text-ink text-xs font-semibold cursor-pointer"
+                  className="w-full py-4 bg-white hover:bg-ground border-t border-line text-brand font-semibold cursor-pointer"
                 >
                   Show more districts ({formatIN(shownDistricts)} of {formatIN(districtOverviewRows.length)} shown)
                 </button>
@@ -620,9 +632,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
             {/* Telecaller Workload & Urgent Red Renewals side-by-side */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div className="p-4 rounded-md bg-white border border-line space-y-3">
+              <div className="p-4 rounded-md bg-white border border-line space-y-5">
                 <h3 className="text-sm font-semibold text-ink">Telecaller Territory Performance</h3>
-                <div className="space-y-2">
+                <div className="space-y-3">
                   {telecallers.map((t) => {
                     const tcDists = assignments.filter((a) => a.telecallerId === t.id);
                     const tcZones = computedZones.filter(
@@ -651,21 +663,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
               </div>
 
-              <div className="p-4 rounded-md bg-white border border-expired-line space-y-3">
+              <div className="p-4 rounded-md bg-white border border-expired-line space-y-5">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-expired flex items-center gap-1.5">
+                  <h3 className="text-sm font-semibold text-expired flex items-center gap-2">
                     <AlertTriangle className="w-4 h-4" /> Urgent Renewal Follow-Ups ({counts.expired + counts.red + counts.orange})
                   </h3>
                   <span className="text-xs text-muted">{counts.urgent7} expiring in ≤7d</span>
                 </div>
-                <div className="space-y-2 max-h-72 overflow-y-auto thin-scroll">
+                <div className="space-y-3 max-h-72 overflow-y-auto thin-scroll">
                   {computedZones
                     .filter((c) => c.status === 'expired' || c.status === 'red' || c.status === 'orange')
                     .sort((a, b) => a.daysLeft - b.daysLeft)
                     .map((cz) => (
-                      <div key={cz.zone.id} className="p-2.5 rounded-md bg-white border border-line flex items-center justify-between gap-2">
+                      <div key={cz.zone.id} className="p-4 rounded-md bg-white border border-line flex items-center justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-center gap-2">
                             <span className={`px-1.5 py-0.5 rounded text-xs font-semibold ${STATUS_COLORS[cz.status].badgeClass}`}>
                               {validityLabel(cz)}
                             </span>
@@ -675,12 +687,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             {cz.zone.name} ({cz.zone.districtName}) · By {cz.zone.managedBy}
                           </div>
                         </div>
-                        <div className="flex items-center gap-1 shrink-0">
+                        <div className="flex items-center gap-2 shrink-0">
                           <a
                             href={buildWhatsAppRenewalUrl(cz.zone, cz.daysLeft)}
                             target="_blank"
                             rel="noreferrer"
-                            className="px-2 py-1 rounded-md bg-tint text-brand font-semibold"
+                            className="px-3 py-2 rounded-md bg-tint text-brand font-semibold"
                           >
                             WhatsApp
                           </a>
@@ -688,7 +700,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             <button
                               type="button"
                               onClick={() => onOpenDistributorModal(cz, 'reorder')}
-                              className="px-2 py-1 rounded-md bg-brand text-white font-semibold cursor-pointer"
+                              className="px-3 py-2 rounded-md bg-brand text-white font-semibold cursor-pointer"
                             >
                               Renew
                             </button>
@@ -749,7 +761,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
             )}
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
               {filteredZones.slice(0, shownZones).map((cz) => {
                 const m = STATUS_COLORS[cz.status];
                 const isEditingRules = rulesZoneId === cz.zone.id;
@@ -759,78 +771,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   : '';
                 const multiZoneCount = distKey ? distZoneCountMap.get(distKey) || 1 : 0;
                 return (
-                  <div key={cz.zone.id} className="p-4 rounded-md border border-line bg-white space-y-3 text-xs">
-                    <div className="flex items-start justify-between gap-2">
+                  <article key={cz.zone.id} className="flex flex-col rounded-md border border-line bg-white text-xs overflow-hidden">
+                    {/* 1. Which zone, and how it stands */}
+                    <header className="flex items-start justify-between gap-3 px-4 sm:px-5 pt-5 pb-4">
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="tabular-nums font-semibold text-brand">{cz.zone.id}</span>
-                            <span className={`px-2 py-0.5 rounded-md text-xs font-semibold ${m.badgeClass}`}>
-                              {cz.zone.distributor ? validityLabel(cz) : 'AVAILABLE'}
-                            </span>
-                            {multiZoneCount > 1 && (
-                              <span className="px-2 py-0.5 rounded-md text-xs font-semibold bg-ground text-ink border border-line">
-                                Handles {multiZoneCount} Zones
-                              </span>
-                            )}
-                          </div>
-                          {canEdit && (
-                            <div className="flex items-center gap-1">
-                              {onRenameZone && (
-                                <button
-                                  type="button"
-                                  title="Rename Zone"
-                                  onClick={() => {
-                                    setEditingZoneId(cz.zone.id);
-                                    setDraftZoneName(cz.zone.name);
-                                  }}
-                                  className="p-1 rounded-md hover:bg-ground text-muted hover:text-brand-dark cursor-pointer"
-                                >
-                                  <Pencil className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                              {onUpdateZoneConfig && (
-                                <button
-                                  type="button"
-                                  title="Edit Zone Rules (MOQ, Days, Alert, Telecaller)"
-                                  onClick={() => {
-                                    if (isEditingRules) {
-                                      setRulesZoneId(null);
-                                    } else {
-                                      setRulesZoneId(cz.zone.id);
-                                      setDraftRules({
-                                        targetPackets: cz.zone.targetPackets,
-                                        defaultValidityDays: cz.zone.defaultValidityDays,
-                                        alertDaysThreshold: cz.zone.alertDaysThreshold,
-                                        managedBy: cz.zone.managedBy,
-                                      });
-                                    }
-                                  }}
-                                  className={`p-1 rounded-md cursor-pointer ${isEditingRules ? 'bg-brand text-white' : 'hover:bg-ground text-muted hover:text-ink'}`}
-                                >
-                                  <Sliders className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                              {!cz.zone.distributor && onDeleteZoneById && (
-                                <button
-                                  type="button"
-                                  title="Delete Vacant Zone"
-                                  onClick={() => onDeleteZoneById(cz.zone.id, cz.zone.districtId)}
-                                  className="p-1 rounded-md hover:bg-expired-tint text-expired cursor-pointer"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                            </div>
-                          )}
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                          <span className={`px-2.5 py-1 rounded-md text-xs font-semibold whitespace-nowrap ${m.badgeClass}`}>
+                            {validityLabel(cz)}
+                          </span>
+                          <span className="tabular-nums text-muted">{cz.zone.id}</span>
+                          {multiZoneCount > 1 && <span className="text-ink">Handles {multiZoneCount} zones</span>}
                         </div>
-
                         {editingZoneId === cz.zone.id && onRenameZone ? (
-                          <div className="flex items-center gap-1.5 mt-1.5">
+                          <div className="flex flex-wrap items-center gap-2 mt-3">
                             <input
                               value={draftZoneName}
                               onChange={(e) => setDraftZoneName(e.target.value)}
-                              className="flex-1 min-w-0 rounded-md bg-white border border-tint-line px-2.5 py-1.5 text-xs text-ink font-semibold"
+                              className="flex-1 min-w-40 rounded-md bg-white border border-control px-3 py-2 text-ink font-semibold"
                             />
                             <button
                               type="button"
@@ -838,78 +795,142 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                                 onRenameZone(cz.zone.id, draftZoneName);
                                 setEditingZoneId(null);
                               }}
-                              className="px-2.5 py-1.5 rounded-md bg-brand text-white font-semibold cursor-pointer"
+                              className="px-4 py-2.5 rounded-md bg-brand text-white font-semibold cursor-pointer"
                             >
                               Save
                             </button>
                             <button
                               type="button"
                               onClick={() => setEditingZoneId(null)}
-                              className="px-2 py-1.5 rounded-md bg-ground text-muted cursor-pointer"
+                              className="px-3 py-2.5 rounded-md bg-white border border-control text-ink cursor-pointer"
                             >
                               Cancel
                             </button>
                           </div>
                         ) : (
-                          <div className="font-semibold text-ink text-sm truncate mt-0.5">
-                            {cz.zone.distributor ? `${cz.zone.distributor.firmName} · ${cz.zone.name}` : cz.zone.name}
-                          </div>
+                          <>
+                            <h3 className="mt-2.5 text-base leading-snug font-semibold text-ink">
+                              {cz.zone.distributor?.firmName || cz.zone.name}
+                            </h3>
+                            {cz.zone.distributor && <p className="mt-0.5 text-sm text-muted">{cz.zone.name}</p>}
+                          </>
                         )}
-
-                        <div className="text-muted mt-0.5">
-                          {cz.zone.districtName}, {cz.zone.stateName} · {formatLakhs(cz.zone.population)} · {formatIN(cz.zone.areaKm2)} km² · By <b className="text-ink">{cz.zone.managedBy}</b>
-                        </div>
-
-                        <div className="flex flex-wrap gap-1 mt-2">
-                          <span className="text-xs font-semibold text-brand self-center mr-1">
-                            Cities ({cz.zone.cities.length}):
-                          </span>
-                          {cz.zone.cities.map((ct) => (
-                            <span
-                              key={ct.id}
-                              className="px-2 py-0.5 rounded-md bg-ground border border-line text-ink text-xs font-semibold"
-                            >
-                              {ct.name} ({ct.pincodes.map((p) => p.code).join(', ')})
-                            </span>
-                          ))}
-                        </div>
                       </div>
-                    </div>
+                      {canEdit && (
+                        <div className="flex items-center gap-1 shrink-0 -mt-1 -mr-1.5">
+                          {onRenameZone && (
+                            <button
+                              type="button"
+                              title="Rename Zone"
+                              onClick={() => {
+                                setEditingZoneId(cz.zone.id);
+                                setDraftZoneName(cz.zone.name);
+                              }}
+                              className="p-2.5 rounded-md hover:bg-ground text-muted hover:text-ink cursor-pointer"
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+                          )}
+                          {onUpdateZoneConfig && (
+                            <button
+                              type="button"
+                              title="Edit Zone Rules (MOQ, Days, Alert, Telecaller)"
+                              onClick={() => {
+                                if (isEditingRules) {
+                                  setRulesZoneId(null);
+                                } else {
+                                  setRulesZoneId(cz.zone.id);
+                                  setDraftRules({
+                                    targetPackets: cz.zone.targetPackets,
+                                    defaultValidityDays: cz.zone.defaultValidityDays,
+                                    alertDaysThreshold: cz.zone.alertDaysThreshold,
+                                    managedBy: cz.zone.managedBy,
+                                  });
+                                }
+                              }}
+                              className={`p-2.5 rounded-md cursor-pointer ${isEditingRules ? 'bg-brand text-white' : 'hover:bg-ground text-muted hover:text-ink'}`}
+                            >
+                              <Sliders className="w-4 h-4" />
+                            </button>
+                          )}
+                          {cz.zone.distributor ? (
+                            <button
+                              type="button"
+                              title="Remove Distributor"
+                              onClick={() => onRemoveDistributor(cz.zone.id)}
+                              className="p-2.5 rounded-md hover:bg-expired-tint text-expired cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          ) : (
+                            onDeleteZoneById && (
+                              <button
+                                type="button"
+                                title="Delete Vacant Zone"
+                                onClick={() => onDeleteZoneById(cz.zone.id, cz.zone.districtId)}
+                                className="p-2.5 rounded-md hover:bg-expired-tint text-expired cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )
+                          )}
+                        </div>
+                      )}
+                    </header>
+
+                    {/* 2. The facts, one per column */}
+                    <dl className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-3 px-4 sm:px-5 py-4 bg-ground border-y border-line">
+                      {[
+                        ['District', cz.zone.districtName, cz.zone.stateName],
+                        ['People', formatLakhs(cz.zone.population), ''],
+                        ['Area', `${formatIN(cz.zone.areaKm2)} km²`, ''],
+                        ['Telecaller', cz.zone.managedBy, ''],
+                      ].map(([label, value, note]) => (
+                        <div key={label} className="min-w-0">
+                          <dt className="text-muted">{label}</dt>
+                          <dd className="mt-0.5 text-sm font-semibold text-ink break-words">{value}</dd>
+                          {note && <dd className="text-muted">{note}</dd>}
+                        </div>
+                      ))}
+                    </dl>
+
+                    {/* 3. What the zone covers */}
+                    <ZoneCoverage cities={cz.zone.cities} />
 
                     {/* Inline Zone Rules Editor */}
                     {isEditingRules && onUpdateZoneConfig && (
-                      <div className="p-3 rounded-md bg-white border border-line space-y-2">
-                        <div className="text-xs font-semibold text-ink">Edit Zone Commercial Rules & Telecaller</div>
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <div className="px-4 sm:px-5 py-4 bg-ground border-t border-line space-y-3">
+                        <div className="text-xs font-semibold text-ink">Zone rules and telecaller</div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                           <div>
-                            <label className="block text-xs text-muted">MOQ (Pkts)</label>
+                            <label className="block mb-1.5 text-muted">Target packets</label>
                             <input
                               type="number"
                               value={draftRules.targetPackets}
                               onChange={(e) => setDraftRules((r) => ({ ...r, targetPackets: Number(e.target.value) }))}
-                              className="w-full rounded-md bg-white border border-control px-2 py-1 text-ink font-semibold"
+                              className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink font-semibold"
                             />
                           </div>
                           <div>
-                            <label className="block text-xs text-muted">Cycle Days</label>
+                            <label className="block mb-1.5 text-muted">Days per order</label>
                             <input
                               type="number"
                               value={draftRules.defaultValidityDays}
                               onChange={(e) => setDraftRules((r) => ({ ...r, defaultValidityDays: Number(e.target.value) }))}
-                              className="w-full rounded-md bg-white border border-control px-2 py-1 text-ink font-semibold"
+                              className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink font-semibold"
                             />
                           </div>
                           <div>
-                            <label className="block text-xs text-muted">Red Alert ≤d</label>
+                            <label className="block mb-1.5 text-muted">Alert before (days)</label>
                             <input
                               type="number"
                               value={draftRules.alertDaysThreshold}
                               onChange={(e) => setDraftRules((r) => ({ ...r, alertDaysThreshold: Number(e.target.value) }))}
-                              className="w-full rounded-md bg-white border border-control px-2 py-1 text-ink font-semibold"
+                              className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink font-semibold"
                             />
                           </div>
                           <div>
-                            <label className="block text-xs text-muted">Telecaller</label>
+                            <label className="block mb-1.5 text-muted">Telecaller</label>
                             <select
                               value={draftRules.managedBy}
                               disabled={assignments.some((a) => a.districtId === cz.zone.districtId)}
@@ -919,7 +940,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                                   : undefined
                               }
                               onChange={(e) => setDraftRules((r) => ({ ...r, managedBy: e.target.value }))}
-                              className="w-full rounded-md bg-white border border-control px-2 py-1 text-ink"
+                              className="w-full rounded-md bg-white border border-control px-3 py-2 text-ink"
                             >
                               {telecallers.map((t) => (
                                 <option key={t.id} value={t.name}>{t.name}</option>
@@ -928,95 +949,94 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             </select>
                           </div>
                         </div>
-                        <div className="flex justify-end gap-1.5">
-                          <button type="button" onClick={() => setRulesZoneId(null)} className="px-2.5 py-1 rounded-md bg-ground text-muted cursor-pointer">Cancel</button>
+                        <div className="flex justify-end gap-2.5">
+                          <button type="button" onClick={() => setRulesZoneId(null)} className="px-4 py-2.5 rounded-md bg-white border border-control text-ink cursor-pointer">Cancel</button>
                           <button
                             type="button"
                             onClick={() => {
                               onUpdateZoneConfig(cz.zone.id, draftRules);
                               setRulesZoneId(null);
                             }}
-                            className="px-3 py-1 rounded-md bg-white text-ink font-semibold cursor-pointer border border-control hover:bg-ground"
+                            className="px-4 py-2.5 rounded-md bg-white text-ink font-semibold cursor-pointer border border-control hover:bg-ground"
                           >
                             Update Zone
                           </button>
                         </div>
                       </div>
                     )}
-
-                    {cz.zone.activeOrder ? (
-                      <div className="space-y-1">
-                        <div className="flex justify-between text-xs text-muted">
-                          <span>
-                            {formatIN(cz.zone.activeOrder.packets)} pkts
-                            {cz.zone.distributor?.panNumber ? ` · PAN: ${cz.zone.distributor.panNumber}` : ''}
-                            {cz.zone.distributor?.phone ? ` · ${cz.zone.distributor.phone}` : ''}
+                    {/* 4. The order, or the target when there is none */}
+                    <div className="mt-auto px-4 sm:px-5 py-4 border-t border-line">
+                      {cz.zone.activeOrder ? (
+                        <>
+                          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                            <span className="text-sm font-semibold text-ink">{formatIN(cz.zone.activeOrder.packets)} packets</span>
+                            <span className="text-muted">
+                              Ends <b className="text-ink font-semibold">{formatDay(cz.zone.activeOrder.endDate)}</b>
+                            </span>
+                          </div>
+                          <div className="mt-2.5 w-full h-1.5 rounded-full bg-line overflow-hidden">
+                            <div className="h-full" style={{ width: `${cz.remainingPct}%`, background: m.hex }} />
+                          </div>
+                          {(cz.zone.distributor?.phone || cz.zone.distributor?.panNumber) && (
+                            <div className="mt-2.5 flex flex-wrap gap-x-5 gap-y-1 text-muted tabular-nums">
+                              {cz.zone.distributor.phone && <span>Phone {cz.zone.distributor.phone}</span>}
+                              {cz.zone.distributor.panNumber && <span>PAN {cz.zone.distributor.panNumber}</span>}
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                          <span className="text-muted">{cz.zone.distributor ? 'No active order. Target' : 'Target order'}</span>
+                          <span className="text-sm font-semibold text-ink">
+                            {formatIN(cz.zone.targetPackets)} packets in {cz.zone.defaultValidityDays} days
                           </span>
-                          <span>Exp: {cz.zone.activeOrder.endDate}</span>
                         </div>
-                        <div className="w-full h-1.5 rounded-full bg-ground overflow-hidden">
-                          <div className="h-full" style={{ width: `${cz.remainingPct}%`, background: m.hex }} />
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="text-muted text-xs">
-                        {cz.zone.distributor ? 'No active order' : 'Vacant Zone'} · Target MOQ: <b className="text-ink">{formatIN(cz.zone.targetPackets)} pkts</b> / {cz.zone.defaultValidityDays}d
-                      </div>
-                    )}
+                      )}
+                    </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    {/* 5. What can be done */}
+                    <footer className="flex flex-wrap items-center gap-2.5 px-4 sm:px-5 py-4 border-t border-line">
                       <button
                         onClick={() => onJumpToZoneOnMap(cz)}
-                        className="px-2.5 py-2 rounded-md bg-white hover:bg-ground text-ink font-semibold flex items-center gap-1 cursor-pointer border border-control"
+                        className="flex-1 sm:flex-none justify-center px-3 py-2.5 rounded-md bg-white hover:bg-ground text-ink font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer border border-control"
                       >
-                        <MapPin className="w-3.5 h-3.5 text-brand" /> Map
+                        <MapPin className="w-4 h-4 text-brand" /> Map
                       </button>
                       {onOpenZoneTerritory && (
                         <button
                           onClick={() => onOpenZoneTerritory(cz)}
-                          className="px-2.5 py-2 rounded-md bg-white hover:bg-ground border border-control text-ink font-semibold flex items-center gap-1 cursor-pointer"
+                          className="flex-1 sm:flex-none justify-center px-3 py-2.5 rounded-md bg-white hover:bg-ground border border-control text-ink font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                         >
-                          <FileText className="w-3.5 h-3.5" /> Area Sheet
+                          <FileText className="w-4 h-4" /> Area Sheet
                         </button>
                       )}
                       <a
                         href={cz.zone.distributor ? buildWhatsAppRenewalUrl(cz.zone, cz.daysLeft) : buildWhatsAppPitchUrl(cz.zone)}
                         target="_blank"
                         rel="noreferrer"
-                        className="px-2.5 py-2 rounded-md bg-tint hover:bg-tint-line text-brand font-semibold flex items-center gap-1"
+                        className="flex-1 sm:flex-none justify-center px-3 py-2.5 rounded-md bg-white hover:bg-ground border border-control text-ink font-semibold flex items-center gap-1.5 whitespace-nowrap"
                       >
-                        <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
+                        <MessageCircle className="w-4 h-4 text-brand" /> WhatsApp
                       </a>
-                      {canEdit && (
-                        <>
-                          {cz.zone.distributor && (
-                            <button
-                              onClick={() => onOpenDistributorModal(cz, 'profile')}
-                              title="Edit Distributor Firm, Owner, Phone, GST without logging new order"
-                              className="px-2.5 py-2 rounded-md bg-white hover:bg-ground text-ink font-semibold flex items-center gap-1 cursor-pointer border border-control"
-                            >
-                              <Edit3 className="w-3.5 h-3.5 text-ink" /> Edit
-                            </button>
-                          )}
-                          <button
-                            onClick={() => onOpenDistributorModal(cz, cz.zone.distributor ? 'reorder' : 'appoint')}
-                            className="flex-1 py-2 px-3 rounded-md bg-brand hover:bg-brand-dark text-white font-semibold cursor-pointer"
-                          >
-                            {cz.zone.distributor ? 'Renew / Reorder' : 'Appoint'}
-                          </button>
-                          {cz.zone.distributor && (
-                            <button
-                              onClick={() => onRemoveDistributor(cz.zone.id)}
-                              title="Remove Distributor"
-                              className="p-2 rounded-md bg-expired-tint hover:bg-expired-tint text-expired cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          )}
-                        </>
+                      {canEdit && cz.zone.distributor && (
+                        <button
+                          onClick={() => onOpenDistributorModal(cz, 'profile')}
+                          title="Edit Distributor Firm, Owner, Phone, GST without logging new order"
+                          className="flex-1 sm:flex-none justify-center px-3 py-2.5 rounded-md bg-white hover:bg-ground text-ink font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer border border-control"
+                        >
+                          <Edit3 className="w-4 h-4" /> Edit
+                        </button>
                       )}
-                    </div>
-                  </div>
+                      {canEdit && (
+                        <button
+                          onClick={() => onOpenDistributorModal(cz, cz.zone.distributor ? 'reorder' : 'appoint')}
+                          className="basis-full sm:basis-auto sm:grow py-2.5 px-4 rounded-md bg-brand hover:bg-brand-dark text-white font-semibold whitespace-nowrap cursor-pointer"
+                        >
+                          {cz.zone.distributor ? 'Renew / Reorder' : 'Appoint'}
+                        </button>
+                      )}
+                    </footer>
+                  </article>
                 );
               })}
             </div>
@@ -1032,17 +1052,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             )}
 
             {filteredZones.length === 0 && (
-              <div className="p-5 rounded-md border border-line bg-white space-y-3 text-xs">
+              <div className="p-5 rounded-md border border-line bg-white space-y-5 text-xs">
                 <div className="text-muted font-semibold">
                   No existing zone matched <span className="text-ink tabular-nums">"{query}"</span>
                   {statusFilter !== 'all' ? ` under filter "${STATUS_COLORS[statusFilter].short}"` : ''}.
                 </div>
                 {catalogFallbackHits.length > 0 && (
-                  <div className="space-y-2">
+                  <div className="space-y-3">
                     <div className="text-xs text-brand font-semibold">
                       Found in All-India Directory (Zones not created yet — tap to open Map or Zone Studio):
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       {catalogFallbackHits.map((hit, idx) => (
                         <div key={`${hit.district.id}-${idx}`} className="p-3 rounded-md bg-white border border-line flex items-center justify-between gap-2">
                           <div className="min-w-0">
@@ -1054,12 +1074,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                               {hit.district.name}, {hit.district.stateName} · {districtPopLabel(hit.district)}
                             </div>
                           </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
+                          <div className="flex items-center gap-2 shrink-0">
                             {onJumpToDistrictOnMap && (
                               <button
                                 type="button"
                                 onClick={() => onJumpToDistrictOnMap(hit.district)}
-                                className="px-2.5 py-1.5 rounded-md bg-white hover:bg-ground text-ink font-semibold cursor-pointer border border-control"
+                                className="px-3 py-2 rounded-md bg-white hover:bg-ground text-ink font-semibold cursor-pointer border border-control"
                               >
                                 Map
                               </button>
@@ -1068,7 +1088,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => onOpenZoneStudio(hit.district)}
-                                className="px-2.5 py-1.5 rounded-md bg-white text-ink font-semibold cursor-pointer border border-control hover:bg-ground"
+                                className="px-3 py-2 rounded-md bg-white text-ink font-semibold cursor-pointer border border-control hover:bg-ground"
                               >
                                 Zone Studio
                               </button>
@@ -1089,7 +1109,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 text-xs">
             {/* Step A: Hub-Around-City Zone Engineering + Inline Existing Zones List */}
             {canEdit && (
-              <div className="p-5 rounded-md bg-white border border-line space-y-4">
+              <div className="p-5 sm:p-6 rounded-md bg-white border border-line space-y-5">
                 <div>
                   <h2 className="text-base font-semibold text-ink">A. District Zone Planner</h2>
                   <p className="text-muted">
@@ -1099,7 +1119,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-muted font-semibold mb-1">State</label>
+                    <label className="block text-muted font-semibold mb-1.5">State</label>
                     <select
                       value={builderStateId}
                       onChange={(e) => {
@@ -1119,7 +1139,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-muted font-semibold mb-1">District</label>
+                    <label className="block text-muted font-semibold mb-1.5">District</label>
                     <select
                       value={selectedBuilderDist?.id || ''}
                       onChange={(e) => {
@@ -1139,7 +1159,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
 
                 {selectedBuilderDist && (
-                  <div className="p-4 rounded-md bg-white border border-line space-y-3">
+                  <div className="p-4 rounded-md bg-white border border-line space-y-5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-muted">
                         Pop: <b className="text-ink">{formatIN(selectedBuilderDist.population)}</b> ·{' '}
@@ -1166,7 +1186,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         <button
                           type="button"
                           onClick={() => onOpenZoneStudio(selectedBuilderDist)}
-                          className="flex-1 py-2.5 px-3 rounded-md bg-white hover:bg-ground border border-control text-ink font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                          className="flex-1 py-2.5 px-3 rounded-md bg-white hover:bg-ground border border-control text-ink font-semibold flex items-center justify-center gap-2 cursor-pointer"
                         > Open Production Zone Studio
                         </button>
                       )}
@@ -1183,9 +1203,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                     {/* Current Zones of Selected District with Direct Delete / Area Sheet */}
                     {selectedBuilderDistZones.length > 0 && (
-                      <div className="space-y-1.5 pt-2 border-t border-line max-h-56 overflow-y-auto thin-scroll">
+                      <div className="divide-y divide-line border-t border-line max-h-96 overflow-y-auto thin-scroll">
                         {selectedBuilderDistZones.map((cz) => (
-                          <div key={cz.zone.id} className="p-2 rounded-md bg-white border border-line flex items-center justify-between gap-2">
+                          <div key={cz.zone.id} className="py-3 pr-2 flex items-center justify-between gap-4">
                             <div className="min-w-0">
                               <div className="font-semibold text-ink truncate">
                                 <span className="tabular-nums text-brand mr-1.5">{cz.zone.id}</span>
@@ -1195,12 +1215,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                                 {formatLakhs(cz.zone.population)} · {cz.zone.areaKm2} km² · {cz.zone.cities.map((c) => c.name).join(', ')}
                               </div>
                             </div>
-                            <div className="flex items-center gap-1 shrink-0">
+                            <div className="flex items-center gap-2 shrink-0">
                               {onOpenZoneTerritory && (
                                 <button
                                   type="button"
                                   onClick={() => onOpenZoneTerritory(cz)}
-                                  className="px-2 py-1 rounded bg-white hover:bg-ground text-ink font-semibold cursor-pointer border border-control"
+                                  className="px-3 py-2 rounded bg-white hover:bg-ground text-ink font-semibold cursor-pointer border border-control"
                                 >
                                   Area
                                 </button>
@@ -1225,7 +1245,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             )}
 
             {/* Step B: Assign & Unassign Districts to Telecaller */}
-            <div className="p-5 rounded-md bg-white border border-line space-y-4">
+            <div className="p-5 sm:p-6 rounded-md bg-white border border-line space-y-5">
               <div>
                 <h2 className="text-base font-semibold text-ink">B. Telecaller Territory Assignments</h2>
                 <p className="text-muted">Assign 10–20+ Districts per Telecaller or remove assignments anytime.</p>
@@ -1233,7 +1253,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
               {canEdit && (
                 <>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <select
                       value={assignTcId}
                       onChange={(e) => setAssignTcId(e.target.value)}
@@ -1285,7 +1305,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-48 overflow-y-auto thin-scroll p-2 rounded-md bg-white border border-line">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-48 overflow-y-auto thin-scroll p-2 rounded-md bg-white border border-line">
                     {assignStateDists.map((d) => {
                       const checked = checkedDists.includes(d.id);
                       const owner = assignments.find((a) => a.districtId === d.id)?.telecallerName || 'Open';
@@ -1326,36 +1346,41 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               )}
 
               {/* Telecaller Assigned District Chips with Unassign (×) */}
-              <div className="space-y-2 pt-2 border-t border-line max-h-60 overflow-y-auto thin-scroll">
+              <div className="divide-y divide-line border-y border-line">
                 {telecallers.map((t) => {
                   const myAssigns = assignments.filter((a) => a.telecallerId === t.id);
                   const myZones = computedZones.filter((c) => c.zone.managedBy.toLowerCase() === t.name.toLowerCase());
                   return (
-                    <div key={t.id} className="p-2.5 rounded-md bg-ground space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold text-ink">{t.name}</span>
-                        <span className="text-muted">{myAssigns.length} Districts · {myZones.length} Zones</span>
-                      </div>
-                      {myAssigns.length > 0 && (
-                        <div className="flex flex-wrap gap-1">
+                    <details key={t.id} className="group py-3">
+                      <summary className="flex items-center justify-between gap-4 py-1 cursor-pointer list-none [&::-webkit-details-marker]:hidden">
+                        <span className="text-sm font-semibold text-ink">{t.name}</span>
+                        <span className="flex items-center gap-3 text-muted">
+                          {myAssigns.length} districts · {myZones.length} zones
+                          <ChevronDown className="w-4 h-4 transition-transform group-open:rotate-180" />
+                        </span>
+                      </summary>
+                      {myAssigns.length > 0 ? (
+                        <div className="flex flex-wrap gap-2 pt-3 pb-1">
                           {myAssigns.map((a) => (
-                            <span key={a.districtId} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-line text-xs text-ink">
-                              {a.districtName}
+                            <span key={a.districtId} className="inline-flex items-center gap-1 pl-3 pr-1 rounded-md bg-white border border-line text-ink">
+                              <span className="py-1.5 pr-1">{a.districtName}</span>
                               {canEdit && onUnassignDistrict && (
                                 <button
                                   type="button"
                                   title={`Unassign ${a.districtName}`}
                                   onClick={() => onUnassignDistrict(a.districtId)}
-                                  className="text-muted hover:text-expired cursor-pointer"
+                                  className="p-1.5 text-muted hover:text-expired cursor-pointer"
                                 >
-                                  <X className="w-3 h-3" />
+                                  <X className="w-3.5 h-3.5" />
                                 </button>
                               )}
                             </span>
                           ))}
                         </div>
+                      ) : (
+                        <p className="pt-2 pb-1 text-muted">No district assigned yet.</p>
                       )}
-                    </div>
+                    </details>
                   );
                 })}
               </div>
@@ -1368,7 +1393,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 text-xs">
             {/* Left: Team Accounts Full CRUD */}
             <div className="space-y-5">
-              <div className="p-5 rounded-md bg-white border border-line space-y-3">
+              <div className="p-5 sm:p-6 rounded-md bg-white border border-line space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold text-ink flex items-center gap-2">
                     <Users className="w-4 h-4 text-brand" /> Team Accounts ({users.length})
@@ -1428,30 +1453,30 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         sumColumnIndices: [6, 8, 9, 10, 11],
                       });
                     }}
-                    className="px-3 py-1.5 rounded-md bg-brand hover:bg-brand-dark text-white font-semibold text-xs flex items-center gap-1.5 cursor-pointer transition"
+                    className="px-3 py-2 rounded-md bg-brand hover:bg-brand-dark text-white font-semibold text-xs flex items-center gap-2 cursor-pointer transition"
                   >
                     <Download className="w-3.5 h-3.5" /> Export Staff Excel (.xlsx)
                   </button>
                 </div>
-                <div className="space-y-2 max-h-64 overflow-y-auto thin-scroll">
+                <div className="divide-y divide-line border-y border-line max-h-[28rem] overflow-y-auto thin-scroll">
                   {users.map((u) => {
                     const isEditing = editingUserId === u.id && draftUser;
                     return (
-                      <div key={u.id} className="p-3 rounded-md bg-white border border-line space-y-2">
+                      <div key={u.id} className="p-3 sm:py-4 space-y-4">
                         {isEditing ? (
-                          <div className="space-y-2">
-                            <div className="grid grid-cols-2 gap-2">
+                          <div className="space-y-3">
+                            <div className="grid grid-cols-2 gap-3">
                               <input
                                 value={draftUser.name}
                                 onChange={(e) => setDraftUser({ ...draftUser, name: e.target.value })}
                                 placeholder="Full Name"
-                                className="rounded-md bg-white border border-control px-2.5 py-1.5 text-ink"
+                                className="rounded-md bg-white border border-control px-3 py-2 text-ink"
                               />
                               <input
                                 value={draftUser.phone || ''}
                                 onChange={(e) => setDraftUser({ ...draftUser, phone: e.target.value })}
                                 placeholder="Phone"
-                                className="rounded-md bg-white border border-control px-2.5 py-1.5 text-ink"
+                                className="rounded-md bg-white border border-control px-3 py-2 text-ink"
                               />
                               <div className="relative">
                                 <input
@@ -1459,7 +1484,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                                   value={draftUser.password || ''}
                                   onChange={(e) => setDraftUser({ ...draftUser, password: e.target.value })}
                                   placeholder="New Password (optional)"
-                                  className="w-full rounded-md bg-white border border-control pl-2.5 pr-8 py-1.5 text-ink"
+                                  className="w-full rounded-md bg-white border border-control pl-2.5 pr-8 py-2 text-ink"
                                 />
                                 <button
                                   type="button"
@@ -1474,7 +1499,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                                 value={draftUser.role}
                                 onChange={(e) => setDraftUser({ ...draftUser, role: e.target.value as UserRole })}
                                 disabled={u.role === 'super_admin'}
-                                className="rounded-md bg-white border border-control px-2.5 py-1.5 text-ink"
+                                className="rounded-md bg-white border border-control px-3 py-2 text-ink"
                               >
                                 <option value="telecaller">Telecaller</option>
                                 <option value="admin">Admin</option>
@@ -1482,7 +1507,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                               </select>
                             </div>
                             <div className="flex items-center justify-between">
-                              <label className="flex items-center gap-1.5 text-muted cursor-pointer">
+                              <label className="flex items-center gap-2 text-muted cursor-pointer">
                                 <input
                                   type="checkbox"
                                   checked={draftUser.active}
@@ -1491,15 +1516,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                                 />
                                 Active Account
                               </label>
-                              <div className="flex gap-1.5">
-                                <button type="button" onClick={() => setEditingUserId(null)} className="px-2.5 py-1 rounded-md bg-ground text-muted cursor-pointer">Cancel</button>
+                              <div className="flex gap-2">
+                                <button type="button" onClick={() => setEditingUserId(null)} className="px-3 py-2 rounded-md bg-ground text-muted cursor-pointer">Cancel</button>
                                 <button
                                   type="button"
                                   onClick={() => {
                                     if (onUpdateUser) onUpdateUser(draftUser);
                                     setEditingUserId(null);
                                   }}
-                                  className="px-3 py-1 rounded-md bg-brand text-white font-semibold cursor-pointer"
+                                  className="px-3 py-2 rounded-md bg-brand text-white font-semibold cursor-pointer"
                                 >
                                   Save User
                                 </button>
@@ -1509,14 +1534,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         ) : (
                           <div className="flex items-center justify-between gap-2">
                             <div className="min-w-0">
-                              <div className="font-semibold text-ink flex items-center gap-1.5">
+                              <div className="font-semibold text-ink flex items-center gap-2">
                                 <span>{u.name}</span>
                                 <span className={`px-1.5 py-0.5 rounded text-xs font-semibold ${u.active ? 'bg-tint text-brand' : 'bg-expired-tint text-expired'}`}>
                                   {u.active ? u.role.replace('_', ' ') : 'DISABLED'}
                                 </span>
                               </div>
                               <div className="text-xs text-muted">
-                                @{u.username} · {u.phone}
+                                @{u.username}{u.phone ? ` · ${u.phone}` : ''}
                               </div>
                             </div>
                             {onUpdateUser && (
@@ -1539,11 +1564,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
               </div>
 
-              <div className="p-5 rounded-md bg-white border border-line space-y-3">
+              <div className="p-5 sm:p-6 rounded-md bg-white border border-line space-y-5">
                 <h2 className="text-sm font-semibold text-ink flex items-center gap-2">
                   <UserPlus className="w-4 h-4 text-brand" /> Add Admin or Telecaller
                 </h2>
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-2 gap-4">
                   <input placeholder="Full Name" value={newUser.name} onChange={(e) => setNewUser({ ...newUser, name: e.target.value })} className="rounded-md bg-white border border-control px-3 py-2 text-ink" />
                   <input placeholder="Username" value={newUser.username} onChange={(e) => setNewUser({ ...newUser, username: e.target.value })} className="rounded-md bg-white border border-control px-3 py-2 text-ink" />
                   <div className="relative">
@@ -1591,7 +1616,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
             {/* Right: Devices & Google Sheets Sync */}
             <div className="space-y-5">
-              <div className="p-5 rounded-md bg-white border border-line space-y-3">
+              <div className="p-5 sm:p-6 rounded-md bg-white border border-line space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold text-ink flex items-center gap-2">
                     <ShieldCheck className="w-4 h-4 text-brand" /> Approved & Pending Devices
@@ -1605,14 +1630,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         await onSyncSheets(apiUrl);
                         setSyncing(false);
                       }}
-                      className="px-2 py-1 rounded-md bg-white hover:bg-ground text-ink text-xs font-semibold flex items-center gap-1 cursor-pointer border border-control"
+                      className="px-3 py-2 rounded-md bg-white hover:bg-ground text-ink text-xs font-semibold flex items-center gap-2 cursor-pointer border border-control"
                     >
                       <RefreshCw className={`w-3 h-3 ${syncing ? 'animate-spin' : ''}`} />
                       Refresh
                     </button>
                   </div>
                 </div>
-                <div className="space-y-2 max-h-72 overflow-y-auto thin-scroll">
+                <div className="divide-y divide-line border-y border-line max-h-[28rem] overflow-y-auto thin-scroll">
                   {devices.map((dev) => {
                     const rowKey = `${dev.deviceId}_${dev.userId}`;
                     const isBusy = busyDeviceKey === rowKey;
@@ -1624,11 +1649,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           ? 'bg-expired-tint text-expired border-expired-line'
                           : 'bg-soon-tint text-soon border-soon-line';
                     return (
-                      <div key={rowKey} className="p-3 rounded-md bg-white border border-line flex items-center justify-between gap-2">
+                      <div key={rowKey} className="p-3 sm:py-4 flex items-center justify-between gap-4">
                         <div className="min-w-0">
-                          <div className="font-semibold text-ink flex items-center gap-1.5 flex-wrap">
+                          <div className="font-semibold text-ink flex items-center gap-2 flex-wrap">
                             <span className="truncate">{dev.userName}</span>
-                            <span className="text-brand text-xs">({dev.role})</span>
+                            <span className="font-normal text-muted text-xs">{dev.role.replace('_', ' ')}</span>
                             <span className={`px-1.5 py-0.5 rounded border text-xs font-semibold ${statusBadge}`}>
                               {dev.status}
                             </span>
@@ -1636,7 +1661,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           <div className="tabular-nums text-muted">{dev.deviceId}</div>
                           <div className="text-xs text-muted">{dev.deviceLabel}</div>
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex items-center gap-2 shrink-0">
                           {dev.status !== 'approved' ? (
                             <button
                               type="button"
@@ -1650,13 +1675,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                                   setBusyDeviceKey(null);
                                 }
                               }}
-                              className="px-3 py-1.5 rounded-md bg-brand hover:bg-brand-dark disabled:opacity-50 text-white font-semibold flex items-center gap-1 cursor-pointer"
+                              className="px-3 py-2 rounded-md bg-brand hover:bg-brand-dark disabled:opacity-50 text-white font-semibold flex items-center gap-2 cursor-pointer"
                             >
                               <Check className="w-3.5 h-3.5" /> {isBusy ? 'Saving...' : 'Approve'}
                             </button>
                           ) : dev.deviceId !== currentDeviceId ? (
                             isConfirmingRevoke ? (
-                              <div className="flex items-center gap-1">
+                              <div className="flex items-center gap-2">
                                 <button
                                   type="button"
                                   disabled={isBusy}
@@ -1669,14 +1694,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                                       setConfirmRevokeKey(null);
                                     }
                                   }}
-                                  className="px-2.5 py-1.5 rounded-md bg-expired text-white font-semibold cursor-pointer"
+                                  className="px-3 py-2 rounded-md bg-expired text-white font-semibold cursor-pointer"
                                 >
                                   Confirm Revoke
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setConfirmRevokeKey(null)}
-                                  className="px-2 py-1.5 rounded-md bg-ground text-ink font-semibold cursor-pointer"
+                                  className="px-3 py-2 rounded-md bg-ground text-ink font-semibold cursor-pointer"
                                 >
                                   Cancel
                                 </button>
@@ -1685,13 +1710,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setConfirmRevokeKey(rowKey)}
-                                className="px-2.5 py-1.5 rounded-md bg-expired-tint hover:bg-expired-tint text-expired border border-expired-line font-semibold flex items-center gap-1 cursor-pointer"
+                                className="px-3 py-2 rounded-md bg-expired-tint hover:bg-expired-tint text-expired border border-expired-line font-semibold flex items-center gap-2 cursor-pointer"
                               >
                                 <ShieldOff className="w-3.5 h-3.5" /> Revoke
                               </button>
                             )
                           ) : (
-                            <span className="px-2.5 py-1 rounded bg-tint text-brand font-semibold">This Device</span>
+                            <span className="px-3 py-2 rounded bg-tint text-brand font-semibold">This Device</span>
                           )}
                         </div>
                       </div>
@@ -1700,7 +1725,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
               </div>
 
-              <div className="p-5 rounded-md bg-white border border-line space-y-3">
+              <div className="p-5 sm:p-6 rounded-md bg-white border border-line space-y-5">
                 <h2 className="text-sm font-semibold text-ink flex items-center gap-2">
                   <Database className="w-4 h-4 text-brand" /> Google Sheets Backend Sync
                 </h2>
@@ -1737,7 +1762,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
 
                 {onResetAllTestData && (
-                  <div className="pt-3 mt-2 border-t border-line space-y-2">
+                  <div className="pt-3 mt-2 border-t border-line space-y-3">
                     <div className="text-xs text-ink font-semibold">
                       Wipe all existing zones, orders &amp; assignments and reset to clean empty production state (keeps approved devices &amp; 20 staff accounts):
                     </div>
@@ -1781,7 +1806,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
 
               {/* SuperAdmin-Only Password Update & Master Recovery Key */}
-              <div className="p-5 rounded-md bg-white border border-line space-y-3">
+              <div className="p-5 sm:p-6 rounded-md bg-white border border-line space-y-5">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold text-ink flex items-center gap-2">
                     <ShieldCheck className="w-4 h-4 text-ink" /> SuperAdmin Password &amp; Recovery Key
@@ -1793,7 +1818,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                 {saSecurityMsg && (
                   <div
-                    className={`p-2.5 rounded-md text-xs font-semibold border ${
+                    className={`p-4 rounded-md text-xs font-semibold border ${
                       saSecurityMsg.ok
                         ? 'bg-tint border-tint-line text-brand'
                         : 'bg-expired-tint border-expired-line text-expired'
@@ -1803,9 +1828,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </div>
                 )}
 
-                <div className="space-y-2">
+                <div className="space-y-3">
                   <div className="text-xs text-muted font-semibold">Update SuperAdmin Login Password</div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="relative">
                       <input
                         type={showSaPasses ? 'text' : 'password'}
@@ -1869,7 +1894,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </button>
                 </div>
 
-                <div className="pt-3 border-t border-line space-y-2">
+                <div className="pt-3 border-t border-line space-y-3">
                   <div className="text-xs text-muted font-semibold">
                     Master Recovery Key (Used for SuperAdmin Forgot Password on Login Screen)
                   </div>

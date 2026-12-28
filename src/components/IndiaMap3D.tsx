@@ -21,6 +21,7 @@ import {
   getUncoveredCities,
   isCityDuplicateOrCovered,
   MAP_STATUS_COLORS,
+  pickDistrictShades,
   pickZoneShades,
   ZONE_SHADE_COUNT,
   zoneFillShade,
@@ -677,14 +678,28 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
           }
         }
 
+        const geoName = (f: any) => String(f.properties.district || f.properties.dt_nm || '');
+        const statusOf = (f: any): ZoneStatus => {
+          const d = byGeoName.get(geoName(f).toLowerCase());
+          return (d && districtStatusMap.get(d.id)) || 'plain';
+        };
+        const shadesFor = (features: any[], spread: boolean) =>
+          pickDistrictShades(features.map((f) => ({ id: geoName(f), geometry: f.geometry })), ZONE_SHADE_COUNT, spread);
+        const openShades = level === 'state' ? shadesFor(stateGeo.features, true) : null;
+        // Active districts are few, so they stay plain green unless two of them touch
+        const activeShades =
+          level === 'state' ? shadesFor(stateGeo.features.filter((f: any) => statusOf(f) === 'green'), false) : null;
+
         const distFeatures = featuresToShow.map((f: any) => {
-          const dName = String(f.properties.district || f.properties.dt_nm || '');
+          const dName = geoName(f);
           const dObj = byGeoName.get(dName.toLowerCase());
-          const status: ZoneStatus = dObj ? districtStatusMap.get(dObj.id) || 'plain' : 'plain';
+          const status = statusOf(f);
           const isWhitespace = whitespaceMode && dObj && status === 'plain' && dObj.population >= 1500000;
 
-          // District colors strictly represent status (Green / Orange / Red / Available Blue / Plain Slate)
-          const fillColor = isWhitespace ? '#facc15' : MAP_STATUS_COLORS[status];
+          // The hue is the status; touching districts of one status differ in how light or dark it is
+          const shades = status === 'green' ? activeShades : openShades;
+          const shade = shades && status !== 'plain' ? zoneFillShade(status, shades.get(dName)) : null;
+          const fillColor = isWhitespace ? '#facc15' : shade?.color || MAP_STATUS_COLORS[status];
 
           return {
             ...f,
@@ -697,13 +712,13 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
                 level === 'state'
                   ? filterStatus !== 'all'
                     ? status === filterStatus
-                      ? 0.82
+                      ? Math.max(0.82, shade?.opacity || 0)
                       : 0.2
                     : status === 'plain'
                       ? isWhitespace
                         ? 0.55
                         : 0.36
-                      : 0.78
+                      : Math.max(0.72, shade?.opacity || 0)
                   : level === 'district' && !(selectedDistrict && computedZones.some((cz) => cz.zone.districtId === selectedDistrict.id))
                     ? 0.36
                     : 0.14,

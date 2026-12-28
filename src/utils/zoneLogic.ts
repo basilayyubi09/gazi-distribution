@@ -74,7 +74,7 @@ export const MAP_STATUS_COLORS: Record<ZoneStatus, string> = {
 };
 
 /**
- * The colour of a zone always means its status. Touching zones with the same status differ only in how light
+ * The colour of a zone or district always means its status. Touching ones with the same status differ only in how light
  * or dark that colour is. Orange, red and dark red have one shade each, so that they are never mixed up.
  */
 export const ZONE_SHADE_COUNT = 5;
@@ -623,6 +623,26 @@ export function buildCityGroupedZoneEdges(
   return { zoneOuterEdges: outer, internalCityEdges: internal };
 }
 
+const pointKey = ([x, y]: [number, number]) => `${Math.round(x * 4000)},${Math.round(y * 4000)}`;
+
+/** Which areas share a point of their outlines */
+function findTouching(ids: string[], outlines: Array<[id: string, ring: [number, number][]]>): Map<string, Set<string>> {
+  const idsAtPoint = new Map<string, Set<string>>();
+  outlines.forEach(([id, ring]) =>
+    ring.forEach((point) => {
+      const key = pointKey(point);
+      const at = idsAtPoint.get(key);
+      if (at) at.add(id);
+      else idsAtPoint.set(key, new Set([id]));
+    })
+  );
+  const touching = new Map<string, Set<string>>(ids.map((id) => [id, new Set<string>()]));
+  idsAtPoint.forEach((at) => {
+    if (at.size > 1) at.forEach((a) => at.forEach((b) => a !== b && touching.get(a)?.add(b)));
+  });
+  return touching;
+}
+
 /** Gives each zone a shade number that no touching zone has. The same zones always get the same shades. */
 export function pickZoneShades(
   zoneIds: string[],
@@ -632,21 +652,12 @@ export function pickZoneShades(
   near: Record<string, string[]>,
   shadeCount: number
 ): Map<string, number> {
-  const zonesAtPoint = new Map<string, Set<string>>();
+  const outlines: Array<[string, [number, number][]]> = [];
   cities.forEach((city) => {
     const zoneId = cityToZoneId.get(city.id);
-    if (!zoneId) return;
-    (cityPolyById.get(city.id) || []).forEach(([x, y]) => {
-      const key = `${Math.round(x * 4000)},${Math.round(y * 4000)}`;
-      const at = zonesAtPoint.get(key);
-      if (at) at.add(zoneId);
-      else zonesAtPoint.set(key, new Set([zoneId]));
-    });
+    if (zoneId) outlines.push([zoneId, cityPolyById.get(city.id) || []]);
   });
-  const touching = new Map<string, Set<string>>(zoneIds.map((id) => [id, new Set<string>()]));
-  zonesAtPoint.forEach((at) => {
-    if (at.size > 1) at.forEach((a) => at.forEach((b) => a !== b && touching.get(a)?.add(b)));
-  });
+  const touching = findTouching(zoneIds, outlines);
   // Neighbours across a creek or a small gap share no point
   Object.entries(near).forEach(([city, others]) => {
     const a = cityToZoneId.get(city);
@@ -655,12 +666,33 @@ export function pickZoneShades(
       if (a && b && a !== b) touching.get(a)?.add(b);
     });
   });
+  return pickShades(touching, shadeCount);
+}
 
+/**
+ * The same for the districts of a state map. With spread off, a district keeps the first shade unless one it
+ * touches already has it.
+ */
+export function pickDistrictShades(
+  districts: Array<{ id: string; geometry?: { type: string; coordinates: any } | null }>,
+  shadeCount: number,
+  spread = true
+): Map<string, number> {
+  const outlines: Array<[string, [number, number][]]> = [];
+  districts.forEach(({ id, geometry }) => {
+    const polygons: [number, number][][][] =
+      geometry?.type === 'Polygon' ? [geometry.coordinates] : geometry?.type === 'MultiPolygon' ? geometry.coordinates : [];
+    polygons.forEach((rings) => rings.forEach((ring) => outlines.push([id, ring])));
+  });
+  return pickShades(findTouching(districts.map((d) => d.id), outlines), shadeCount, spread);
+}
+
+function pickShades(touching: Map<string, Set<string>>, shadeCount: number, spread = true): Map<string, number> {
   const shades = new Map<string, number>();
   const used = new Array<number>(shadeCount).fill(0);
-  const left = new Set([...zoneIds].sort());
+  const left = new Set([...touching.keys()].sort());
   while (left.size > 0) {
-    // The zone with the most shades around it has the fewest left to choose from
+    // The area with the most shades around it has the fewest left to choose from
     let next = '';
     let most = -1;
     left.forEach((id) => {
@@ -673,7 +705,7 @@ export function pickZoneShades(
     touching.get(next)!.forEach((o) => shades.has(o) && clashes[shades.get(o)!]++);
     let best = 0;
     for (let s = 1; s < shadeCount; s++) {
-      if (clashes[s] < clashes[best] || (clashes[s] === clashes[best] && used[s] < used[best])) best = s;
+      if (clashes[s] < clashes[best] || (spread && clashes[s] === clashes[best] && used[s] < used[best])) best = s;
     }
     shades.set(next, best);
     used[best]++;

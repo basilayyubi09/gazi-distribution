@@ -8,7 +8,6 @@ import {
   Globe,
   Info,
   Layers,
-  LayoutDashboard,
   LogOut,
   Plus,
   Search,
@@ -20,6 +19,8 @@ import { DashboardView } from './components/DashboardView';
 import { SlideInspector } from './components/SlideInspector';
 import { ZoneStudioModal } from './components/ZoneStudioModal';
 import { InstallAppButton } from './components/InstallAppWidget';
+import { BottomNav, roleLabel, TopNav, type Section } from './components/SectionNav';
+import { TodayView } from './components/TodayView';
 import {
   DistributorModal,
   LoginGate,
@@ -130,7 +131,14 @@ export function App() {
   const [inspectorOpen, setInspectorOpen] = useState(false);
 
   // Filters & Modes
-  const [viewMode, setViewMode] = useState<'map' | 'dashboard'>('map');
+  const [section, setSection] = useState<Section>('today');
+  const viewMode: 'map' | 'dashboard' = section === 'map' ? 'map' : 'dashboard';
+  // The next person on this device starts at Today, not in the last person's section
+  const handleSignOut = () => {
+    setCurrentUser(null);
+    saveSessionUser(null);
+    setSection('today');
+  };
   const [filterStatus, setFilterStatus] = useState<ZoneStatus | 'all'>('all');
   const [whitespaceMode, setWhitespaceMode] = useState(false);
   const [myAssignedOnly, setMyAssignedOnly] = useState(false);
@@ -1294,7 +1302,8 @@ export function App() {
   return (
     <div className="relative w-screen h-[100dvh] overflow-hidden bg-white select-none">
       {/* MAIN WORKSPACE: EITHER 3D MAP OR EASY FULL-SCREEN DASHBOARD & DATA ENTRY */}
-      {viewMode === 'map' ? (
+      <main className="absolute inset-x-0 top-0 bottom-[var(--bar)]">
+      {section === 'map' ? (
         <IndiaMap3D
           theme={theme}
           level={level}
@@ -1325,8 +1334,25 @@ export function App() {
           onSelectCity={handleSelectCity}
           onSelectPincode={handleSelectPincode}
         />
+      ) : section === 'today' ? (
+        <TodayView
+          role={currentUser.role}
+          currentUserName={currentUser.name}
+          computedZones={computedZones}
+          orders={db.orders || []}
+          onNewOrder={() => setQuickAddOpen(true)}
+          onOpenDistributorModal={(z, mode) => setDistModalState({ zone: z, mode })}
+          onOpenZone={(z) => {
+            setSection('map');
+            handleSelectZone(z.zone.id);
+          }}
+          onUpdateOrderStatus={handleUpdateOrderStatus}
+          onOpenOrders={() => setSection('orders')}
+          onOpenDistributors={() => setSection('distributors')}
+        />
       ) : (
         <DashboardView
+          section={section}
           role={currentUser.role}
           currentUserName={currentUser.name}
           currentDeviceId={deviceId}
@@ -1341,11 +1367,11 @@ export function App() {
           onUpdateOrderStatus={handleUpdateOrderStatus}
           onDeleteOrder={handleDeleteOrder}
           onJumpToZoneOnMap={(cz) => {
-            setViewMode('map');
+            setSection('map');
             handleSelectZone(cz.zone.id);
           }}
           onJumpToDistrictOnMap={(d) => {
-            setViewMode('map');
+            setSection('map');
             handleSelectDistrict(d.id);
           }}
           onOpenZoneTerritory={(z) => setTerritoryZone(z)}
@@ -1444,55 +1470,33 @@ export function App() {
           }}
         />
       )}
+      </main>
 
       {/* FLOATING HUD 1: TOP BAR (Slim 1-Row on Mobile + Search Toggle) */}
       <header className="fixed top-0 left-0 right-0 z-20 flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-3 sm:px-5 py-2 bg-white border-b border-line">
         {/* Left: Brand & Mode Switcher */}
         <div className="flex items-center gap-2 sm:gap-4 flex-1 sm:flex-initial justify-between sm:justify-start">
-          <button onClick={() => { setViewMode('map'); handleResetIndia(); }} className="flex items-center gap-2 pr-1 shrink-0 cursor-pointer">
+          <button
+            type="button"
+            title="Today"
+            onClick={() => setSection('today')}
+            className="flex items-center gap-2 pr-1 shrink-0 cursor-pointer"
+          >
             <img src="./gazi-logo-wide.png" alt="Gazi Wellness Private Limited" className="h-9 w-auto max-w-none shrink-0" />
           </button>
-          <div className="flex items-center bg-white rounded-md p-0.5 border border-line text-xs sm:text-xs">
-            <button
-              onClick={() => setViewMode('map')}
-              className={`px-3 py-1.5 rounded-md font-semibold flex items-center gap-1 cursor-pointer transition ${
-                viewMode === 'map' ? 'bg-brand text-white' : 'text-muted hover:text-ink'
-              }`}
-            >
-              <Globe className="w-3.5 h-3.5 hidden sm:block" />
-              <span>Map</span>
-            </button>
-            <button
-              onClick={() => setViewMode('dashboard')}
-              className={`px-3 py-1.5 rounded-md font-semibold flex items-center gap-1 cursor-pointer transition ${
-                viewMode === 'dashboard' ? 'bg-brand text-white' : 'text-muted hover:text-ink'
-              }`}
-            >
-              <LayoutDashboard className="w-3.5 h-3.5 hidden sm:block" />
-              <span>Manage</span>
-            </button>
-          </div>
-          <div className="flex items-center gap-0.5 sm:hidden">
-            <InstallAppButton compact />
-            {viewMode === 'map' && (
+          <TopNav section={section} onChange={setSection} />
+          <div className="flex items-center gap-2 sm:hidden">
+            {viewMode === 'map' ? (
               <button
                 onClick={() => setMobileSearchOpen((v) => !v)}
                 aria-label="Toggle Search"
-                className={`p-2 rounded-md transition cursor-pointer ${mobileSearchOpen ? 'bg-brand text-white' : 'text-ink hover:bg-ground'}`}
+                className={`p-2.5 rounded-md transition cursor-pointer ${mobileSearchOpen ? 'bg-brand text-white' : 'text-ink hover:bg-ground'}`}
               >
-                <Search className="w-4 h-4" />
+                <Search className="w-5 h-5" />
               </button>
+            ) : (
+              <span className="text-xs text-muted truncate max-w-40">{currentUser.name}</span>
             )}
-            <button
-              onClick={() => {
-                setCurrentUser(null);
-                saveSessionUser(null);
-              }}
-              aria-label="Sign out"
-              className="p-2 rounded-md hover:bg-ground text-muted cursor-pointer"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
           </div>
         </div>
 
@@ -1566,7 +1570,7 @@ export function App() {
             )}
             <div className="panel rounded-md px-3 py-1 text-xs flex items-center gap-1 text-muted">
               <button onClick={handleResetIndia} className={`hover:text-ink cursor-pointer ${level === 'india' ? 'text-brand font-semibold' : ''}`}>
-                India ({formatLakhs(catalog?.india.population || 0)} · {formatIN(catalog?.india.areaKm2 || 3287263)} km²)
+                India{level === 'india' && ` (${formatLakhs(catalog?.india.population || 0)} · ${formatIN(catalog?.india.areaKm2 || 3287263)} km²)`}
               </button>
               {selectedState && (
                 <>
@@ -1608,7 +1612,7 @@ export function App() {
             {selectedDistrict && (
               <div className="panel rounded-md px-3 py-1 text-xs flex items-center gap-1.5 border border-tint-line bg-tint">
                 <UserCheck className="w-3.5 h-3.5 text-brand shrink-0" />
-                <span className="text-muted hidden sm:inline">District Telecaller:</span>
+                <span className="text-muted hidden sm:inline">Telecaller:</span>
                 {currentUser.role === 'super_admin' || currentUser.role === 'admin' ? (
                   <select
                     value={assignedTelecaller}
@@ -1644,30 +1648,27 @@ export function App() {
 
         {/* Right: Role Pill + My Zones + Install App + Sign Out (Desktop) */}
         <div className="hidden sm:flex items-center gap-2 text-xs order-2 sm:order-3">
-          <InstallAppButton />
-          {currentUser.role === 'telecaller' && (
+          <div className="hidden lg:block">
+            <InstallAppButton />
+          </div>
+          {viewMode === 'map' && currentUser.role === 'telecaller' && (
             <button
               onClick={() => setMyAssignedOnly((v) => !v)}
-              className={`px-2.5 py-1 rounded-md font-semibold flex items-center gap-1 transition cursor-pointer ${
+              className={`px-3 py-2 rounded-md font-semibold flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer ${
                 myAssignedOnly ? 'bg-brand text-white' : 'bg-white text-ink hover:bg-ground'
               }`}
             >
               <UserCheck className="w-3.5 h-3.5" /> My Zones
             </button>
           )}
-          <div className="text-right hidden md:block">
+          <div className="text-right">
             <div className="font-semibold text-ink leading-tight">{currentUser.name}</div>
-            <div className="text-xs text-brand font-semibold leading-tight">
-              {currentUser.role === 'telecaller' ? 'Telecaller (View-Only)' : currentUser.role.replace('_', ' ')}
-            </div>
+            <div className="text-xs text-muted leading-tight">{roleLabel(currentUser.role)}</div>
           </div>
           <button
-            onClick={() => {
-              setCurrentUser(null);
-              saveSessionUser(null);
-            }}
+            onClick={handleSignOut}
             aria-label="Sign out"
-            className="p-2 rounded-md hover:bg-ground text-muted cursor-pointer"
+            className="hidden lg:block p-2 rounded-md hover:bg-ground text-muted cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
           </button>
@@ -1691,7 +1692,7 @@ export function App() {
 
       {/* DISTRICT TALUKAS STRIP: SHOWS ALL TALUKAS UNDER SELECTED DISTRICT ON MAP */}
       {viewMode === 'map' && level === 'district' && selectedDistrict && !cityBuilderMode && !inspectorOpen && (
-        <div className="fixed bottom-16 left-2.5 right-14 sm:right-4 sm:max-w-4xl z-20 panel rounded-md px-3 py-2 text-xs border border-line">
+        <div className="fixed bottom-[calc(4rem+var(--bar))] left-2.5 right-14 sm:right-4 sm:max-w-4xl z-20 panel rounded-md px-3 py-2 text-xs border border-line">
           <div className="flex items-center justify-between gap-2 mb-1.5">
             <div className="font-semibold text-ink truncate">
               {selectedDistrict.name} · All Talukas ({selectedDistrict.cities.length})
@@ -1728,7 +1729,7 @@ export function App() {
 
       {/* CITY BUILDER BAR WHEN TAPPING CITIES TO MERGE INTO A ZONE */}
       {viewMode === 'map' && level === 'district' && selectedDistrict && cityBuilderMode && (
-        <div className="fixed bottom-16 left-2.5 right-14 sm:right-auto sm:max-w-lg z-20 panel rounded-md px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs border border-tint-line">
+        <div className="fixed bottom-[calc(4rem+var(--bar))] left-2.5 right-14 sm:right-auto sm:max-w-lg z-20 panel rounded-md px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs border border-tint-line">
           <div>
             <div className="font-semibold text-brand">Tap Cities on Map to Group into 1 Zone</div>
             <div className="text-muted">
@@ -1773,7 +1774,7 @@ export function App() {
         );
         const primary = coveringZones[0] || null;
         return (
-          <div className="fixed bottom-16 left-2.5 right-14 sm:right-auto sm:max-w-2xl z-20 panel rounded-md px-3.5 py-2.5 space-y-2 text-xs border border-line">
+          <div className="fixed bottom-[calc(4rem+var(--bar))] left-2.5 right-14 sm:right-auto sm:max-w-2xl z-20 panel rounded-md px-3.5 py-2.5 space-y-2 text-xs border border-line">
             <div className="flex flex-wrap items-center justify-between gap-2.5">
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -1843,7 +1844,7 @@ export function App() {
 
       {/* COMPACT ZONE DISTRIBUTOR BANNER WHEN INSIDE A ZONE (Never blocks map!) */}
       {viewMode === 'map' && level === 'zone' && selectedZone && !inspectorOpen && (
-        <div className="fixed bottom-16 left-2.5 right-16 sm:right-auto sm:max-w-xl z-20 panel rounded-md p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-6 text-xs border border-line">
+        <div className="fixed bottom-[calc(4rem+var(--bar))] left-2.5 right-16 sm:right-auto sm:max-w-xl z-20 panel rounded-md p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-6 text-xs border border-line">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
               <span className="tabular-nums text-muted whitespace-nowrap">{selectedZone.zone.id}</span>
@@ -1888,7 +1889,7 @@ export function App() {
       {/* FLOATING HUD 2: BOTTOM-LEFT STATUS DOCK (Only on the map) */}
       {viewMode === 'map' && (
       <>
-      <div className={`fixed bottom-3 left-2.5 right-14 ${inspectorOpen ? 'md:right-[415px]' : ''} z-20 flex items-center gap-1.5 overflow-x-auto thin-scroll pointer-events-none [&>*]:pointer-events-auto`}>
+      <div className={`fixed bottom-[calc(0.75rem+var(--bar))] left-2.5 right-14 ${inspectorOpen ? 'md:right-[415px]' : ''} z-20 flex items-center gap-1.5 overflow-x-auto thin-scroll pointer-events-none [&>*]:pointer-events-auto`}>
         <div className="panel rounded-md p-1 sm:p-1.5 flex items-center gap-1 text-xs shrink-0">
           {(['green', 'orange', 'red', 'expired', 'available', 'plain'] as ZoneStatus[]).map((k) => {
             const m = STATUS_COLORS[k];
@@ -1990,7 +1991,7 @@ export function App() {
       </div>
 
       {/* FLOATING HUD 3: BOTTOM-RIGHT MAP STYLE SWITCHER */}
-      <div className="fixed bottom-28 right-3 z-20 panel rounded-md p-1 flex flex-col gap-1 text-xs">
+      <div className="fixed bottom-[calc(7rem+var(--bar))] right-3 z-20 panel rounded-md p-1 flex flex-col gap-1 text-xs">
         {([
           { id: 'satellite', label: 'Satellite', icon: Compass },
           { id: 'terrain', label: 'Streets', icon: Layers },
@@ -2148,11 +2149,13 @@ export function App() {
         />
       )}
 
+      <BottomNav section={section} onChange={setSection} user={currentUser} onSignOut={handleSignOut} />
+
       {/* UNSAVED CHANGES */}
       {pendingWrites.some((w) => w.error) && (
         <div
           role="alert"
-          className="fixed bottom-3 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-1.5rem)] max-w-xl rounded-md px-4 py-3 bg-white border border-expired-line flex flex-wrap items-center justify-between gap-2 text-xs"
+          className="fixed bottom-[calc(0.75rem+var(--bar))] left-1/2 -translate-x-1/2 z-50 w-[calc(100%-1.5rem)] max-w-xl rounded-md px-4 py-3 bg-white border border-expired-line flex flex-wrap items-center justify-between gap-2 text-xs"
         >
           <div className="min-w-0 flex-1">
             <div className="font-semibold text-expired">

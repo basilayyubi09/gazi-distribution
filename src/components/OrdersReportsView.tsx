@@ -675,11 +675,11 @@ export const OrdersReportsView: React.FC<OrdersReportsViewProps> = ({
       <div className="space-y-4 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-semibold text-ink">Complete Orders Ledger & Dispatch Management</h2>
-            <p className="text-muted">
+            <h1 className="text-2xl font-semibold text-ink">Orders</h1>
+            <p className="mt-1 text-sm text-muted">
               {isTelecaller
-                ? `Showing orders & packets managed by ${currentUserName}`
-                : 'Track New & Repeat Orders, Update Dispatch Status, and Export Monthly Order Reports.'}
+                ? `Your orders, ${currentUserName}`
+                : `${formatIN(orders.length)} orders in the ledger`}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

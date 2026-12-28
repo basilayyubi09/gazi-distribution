@@ -1,7 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
-  BarChart3,
   Check,
   ChevronDown,
   Database,
@@ -70,6 +68,7 @@ import {
 const LIST_STEP = 40;
 
 interface DashboardViewProps {
+  section: 'distributors' | 'orders' | 'team';
   role: UserRole;
   currentUserName: string;
   currentDeviceId: string;
@@ -110,6 +109,7 @@ interface DashboardViewProps {
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
+  section,
   role,
   currentUserName,
   currentDeviceId,
@@ -148,17 +148,40 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const canEdit = role === 'super_admin' || role === 'admin';
   const isSuper = role === 'super_admin';
 
-  // 7-Tab Enterprise & Reports Workspace
-  const [subTab, setSubTab] = useState<
-    'overview' | 'distributors' | 'orders' | 'performance' | 'expiry' | 'zones_team' | 'admin'
-  >(role === 'telecaller' ? 'performance' : 'distributors');
+  // Each section keeps the tab that was opened last
+  const [distTab, setDistTab] = useState<'distributors' | 'expiry' | 'overview' | 'planner'>('distributors');
+  const [teamTab, setTeamTab] = useState<'performance' | 'assign' | 'admin'>('performance');
+  const subTab = section === 'orders' ? 'orders' : section === 'team' ? teamTab : distTab;
+  const tabs: Array<{ key: string; label: string; open: () => void }> =
+    section === 'distributors'
+      ? [
+          { key: 'distributors', label: 'Zones', open: () => setDistTab('distributors') },
+          { key: 'expiry', label: 'Current and expired', open: () => setDistTab('expiry') },
+          { key: 'overview', label: 'By district', open: () => setDistTab('overview') },
+          ...(canEdit ? [{ key: 'planner', label: 'Zone planner', open: () => setDistTab('planner') }] : []),
+        ]
+      : section === 'team'
+        ? [
+            {
+              key: 'performance',
+              label: role === 'telecaller' ? 'My performance' : 'Performance and salary',
+              open: () => setTeamTab('performance'),
+            },
+            { key: 'assign', label: 'Districts', open: () => setTeamTab('assign') },
+            ...(isSuper ? [{ key: 'admin', label: 'Accounts, devices and Sheet', open: () => setTeamTab('admin') }] : []),
+          ]
+        : [];
+  const page = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (page.current) page.current.scrollTop = 0;
+  }, [section, subTab]);
   const [statusFilter, setStatusFilter] = useState<ZoneStatus | 'all'>('all');
   const tabRow = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const row = tabRow.current;
     const tab = row?.querySelector<HTMLElement>('.bg-brand');
     if (row && tab) row.scrollLeft = tab.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2;
-  }, [subTab]);
+  }, [section, subTab]);
   const [stateFilter, setStateFilter] = useState('');
   const [query, setQuery] = useState('');
   const [shownDistricts, setShownDistricts] = useState(LIST_STEP);
@@ -380,18 +403,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   }, [districts, assignStateId, assignDistQuery]);
 
   return (
-    <div className="w-full h-full overflow-y-auto thin-scroll bg-ground pt-20 pb-16 px-4 sm:px-6">
+    <div ref={page} className="w-full h-full overflow-y-auto thin-scroll bg-ground pt-20 pb-16 px-4 sm:px-6">
       <div className="max-w-6xl mx-auto space-y-6">
-        {/* Clean Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        {section !== 'orders' && (
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-4">
           <div>
-            <h1 className="text-lg sm:text-xl font-semibold text-ink">
-              <span className="hidden sm:inline">GAZI WELLNESS PVT LTD — </span>Operations & Territory Management
-            </h1>
-            <p className="hidden sm:block mt-1 text-xs text-muted">
-              Complete Create, Edit, Update & Delete controls across Distributors, Zones, Cities, Telecallers & Devices
+            <h1 className="text-2xl font-semibold text-ink">{section === 'team' ? 'Team' : 'Distributors'}</h1>
+            <p className="mt-1 text-sm text-muted">
+              {section === 'team'
+                ? `${telecallers.length} telecallers`
+                : `${formatIN(computedZones.length)} zones in ${formatIN(counts.zonedDistrictCount)} districts`}
             </p>
           </div>
+          {section === 'distributors' && (
           <div className="flex flex-wrap items-center gap-2">
             {canEdit && (
               <button
@@ -417,9 +441,36 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               CSV
             </button>
           </div>
+          )}
         </div>
+        )}
 
-        {/* 5 Clickable KPI Cards */}
+        {tabs.length > 0 && (
+          <div
+            ref={tabRow}
+            role="tablist"
+            className="relative -mx-4 px-4 sm:mx-0 sm:px-1.5 py-1.5 flex sm:flex-wrap gap-1 overflow-x-auto [scrollbar-width:none] bg-white border-y sm:border border-line sm:rounded-md text-xs"
+          >
+            {tabs.map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                role="tab"
+                data-tab={t.key}
+                aria-selected={subTab === t.key}
+                onClick={t.open}
+                className={`px-3.5 py-2.5 rounded-md font-semibold whitespace-nowrap shrink-0 cursor-pointer transition ${
+                  subTab === t.key ? 'bg-brand text-white' : 'bg-white text-muted hover:bg-ground'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Counters: a tap filters the zones */}
+        {subTab === 'distributors' && (
         <div className="grid grid-cols-3 lg:grid-cols-6 gap-3">
           {[
             { key: 'expired' as const, label: 'Expired', count: counts.expired, bg: 'bg-expired-tint border-expired-line text-expired-dark' },
@@ -431,7 +482,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <button
               key={c.key}
               onClick={() => {
-                setSubTab('distributors');
                 setStatusFilter((prev) => (prev === c.key ? 'all' : c.key));
               }}
               className={`text-left px-3 py-3 sm:p-4 rounded-md border ${c.bg} cursor-pointer transition ${
@@ -447,69 +497,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="text-xs text-ink mt-1">Packets</div>
           </div>
         </div>
-
-        {/* Tab Switcher (Overview, Distributors, Orders, Telecaller Performance, Expiry, Planner, Admin) */}
-        <div ref={tabRow} className="relative -mx-4 px-4 sm:mx-0 sm:px-1.5 py-1.5 flex sm:flex-wrap gap-1 overflow-x-auto [scrollbar-width:none] bg-white border-y sm:border border-line sm:rounded-md text-xs">
-          <button
-            onClick={() => setSubTab('overview')}
-            className={`px-3.5 py-2.5 rounded-md font-semibold whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer transition ${
-              subTab === 'overview' ? 'bg-brand text-white' : 'bg-white text-muted hover:bg-ground'
-            }`}
-          >
-            <BarChart3 className="w-3.5 h-3.5" />
-            Overview
-          </button>
-          <button
-            onClick={() => setSubTab('distributors')}
-            className={`px-3.5 py-2.5 rounded-md font-semibold whitespace-nowrap shrink-0 cursor-pointer transition ${
-              subTab === 'distributors' ? 'bg-brand text-white' : 'bg-white text-muted hover:bg-ground'
-            }`}
-          >
-            Distributors & Zones ({computedZones.length})
-          </button>
-          <button
-            onClick={() => setSubTab('orders')}
-            className={`px-3.5 py-2.5 rounded-md font-semibold whitespace-nowrap shrink-0 cursor-pointer transition ${
-              subTab === 'orders' ? 'bg-brand text-white' : 'bg-white text-muted hover:bg-ground'
-            }`}
-          >
-            Orders Ledger ({orders.length})
-          </button>
-          <button
-            onClick={() => setSubTab('performance')}
-            className={`px-3.5 py-2.5 rounded-md font-semibold whitespace-nowrap shrink-0 cursor-pointer transition ${
-              subTab === 'performance' ? 'bg-brand text-white' : 'bg-white text-muted hover:bg-ground'
-            }`}
-          >
-            {role === 'telecaller' ? 'My Performance & Empty Zones' : 'Telecaller Performance (Salary)'}
-          </button>
-          <button
-            onClick={() => setSubTab('expiry')}
-            className={`px-3.5 py-2.5 rounded-md font-semibold whitespace-nowrap shrink-0 cursor-pointer transition ${
-              subTab === 'expiry' ? 'bg-brand text-white' : 'bg-white text-muted hover:bg-ground'
-            }`}
-          >
-            Current vs Expired
-          </button>
-          <button
-            onClick={() => setSubTab('zones_team')}
-            className={`px-3.5 py-2.5 rounded-md font-semibold whitespace-nowrap shrink-0 cursor-pointer transition ${
-              subTab === 'zones_team' ? 'bg-brand text-white' : 'bg-white text-muted hover:bg-ground'
-            }`}
-          >
-            Planner & Team
-          </button>
-          {isSuper && (
-            <button
-              onClick={() => setSubTab('admin')}
-              className={`px-3.5 py-2.5 rounded-md font-semibold whitespace-nowrap shrink-0 cursor-pointer transition ${
-                subTab === 'admin' ? 'bg-brand text-white' : 'bg-white text-muted hover:bg-ground'
-              }`}
-            >
-              Team, Devices & Sheet
-            </button>
-          )}
-        </div>
+        )}
 
         {(subTab === 'orders' || subTab === 'performance' || subTab === 'expiry') && (
           <OrdersReportsView
@@ -628,88 +616,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   Show more districts ({formatIN(shownDistricts)} of {formatIN(districtOverviewRows.length)} shown)
                 </button>
               )}
-            </div>
-
-            {/* Telecaller Workload & Urgent Red Renewals side-by-side */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div className="p-4 rounded-md bg-white border border-line space-y-5">
-                <h3 className="text-sm font-semibold text-ink">Telecaller Territory Performance</h3>
-                <div className="space-y-3">
-                  {telecallers.map((t) => {
-                    const tcDists = assignments.filter((a) => a.telecallerId === t.id);
-                    const tcZones = computedZones.filter(
-                      (c) => c.zone.managedBy.toLowerCase() === t.name.toLowerCase()
-                    );
-                    const tcRed = tcZones.filter((c) => c.status === 'red').length;
-                    const tcActivePkts = tcZones.reduce((s, c) => s + activePacketsOf(c), 0);
-                    return (
-                      <div key={t.id} className="p-3 rounded-md bg-white border border-line space-y-1">
-                        <div className="flex items-center justify-between">
-                          <span className="font-semibold text-ink text-sm">{t.name}</span>
-                          <span className="font-semibold text-brand">{formatIN(tcActivePkts)} pkts</span>
-                        </div>
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-                          <span>
-                            {tcDists.length} Districts · {tcZones.length} Zones ·{' '}
-                            <b className="text-expired">{tcRed} Red Alert</b>
-                          </span>
-                          <span className="text-muted truncate max-w-[240px]">
-                            {tcDists.map((d) => d.districtName).join(', ') || 'No district assigned'}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="p-4 rounded-md bg-white border border-expired-line space-y-5">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-expired flex items-center gap-2">
-                    <AlertTriangle className="w-4 h-4" /> Urgent Renewal Follow-Ups ({counts.expired + counts.red + counts.orange})
-                  </h3>
-                  <span className="text-xs text-muted">{counts.urgent7} expiring in ≤7d</span>
-                </div>
-                <div className="space-y-3 max-h-72 overflow-y-auto thin-scroll">
-                  {computedZones
-                    .filter((c) => c.status === 'expired' || c.status === 'red' || c.status === 'orange')
-                    .sort((a, b) => a.daysLeft - b.daysLeft)
-                    .map((cz) => (
-                      <div key={cz.zone.id} className="p-4 rounded-md bg-white border border-line flex items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className={`px-1.5 py-0.5 rounded text-xs font-semibold ${STATUS_COLORS[cz.status].badgeClass}`}>
-                              {validityLabel(cz)}
-                            </span>
-                            <span className="font-semibold text-ink truncate">{cz.zone.distributor?.firmName}</span>
-                          </div>
-                          <div className="text-xs text-muted truncate">
-                            {cz.zone.name} ({cz.zone.districtName}) · By {cz.zone.managedBy}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <a
-                            href={buildWhatsAppRenewalUrl(cz.zone, cz.daysLeft)}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="px-3 py-2 rounded-md bg-tint text-brand font-semibold"
-                          >
-                            WhatsApp
-                          </a>
-                          {canEdit && (
-                            <button
-                              type="button"
-                              onClick={() => onOpenDistributorModal(cz, 'reorder')}
-                              className="px-3 py-2 rounded-md bg-brand text-white font-semibold cursor-pointer"
-                            >
-                              Renew
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                </div>
-              </div>
             </div>
           </div>
         )}
@@ -1105,13 +1011,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         )}
 
         {/* ================= TAB 3: TERRITORY PLANNER & TELECALLERS FULL CRUD ================= */}
-        {subTab === 'zones_team' && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 text-xs">
+        {(subTab === 'planner' || subTab === 'assign') && (
+          <div className="max-w-3xl text-xs">
             {/* Step A: Hub-Around-City Zone Engineering + Inline Existing Zones List */}
-            {canEdit && (
+            {canEdit && subTab === 'planner' && (
               <div className="p-5 sm:p-6 rounded-md bg-white border border-line space-y-5">
                 <div>
-                  <h2 className="text-base font-semibold text-ink">A. District Zone Planner</h2>
+                  <h2 className="text-base font-semibold text-ink">Divide a district into zones</h2>
                   <p className="text-muted">
                     Makes zones of 4–7 lakh people. Talukas stay whole unless one is too big for a zone.
                   </p>
@@ -1245,10 +1151,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             )}
 
             {/* Step B: Assign & Unassign Districts to Telecaller */}
+            {subTab === 'assign' && (
             <div className="p-5 sm:p-6 rounded-md bg-white border border-line space-y-5">
               <div>
-                <h2 className="text-base font-semibold text-ink">B. Telecaller Territory Assignments</h2>
-                <p className="text-muted">Assign 10–20+ Districts per Telecaller or remove assignments anytime.</p>
+                <h2 className="text-base font-semibold text-ink">Districts of each telecaller</h2>
+                <p className="text-muted">{canEdit ? 'Give districts to a telecaller, or take them back.' : 'Which telecaller looks after which districts.'}</p>
               </div>
 
               {canEdit && (
@@ -1355,7 +1262,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       <summary className="flex items-center justify-between gap-4 py-1 cursor-pointer list-none [&::-webkit-details-marker]:hidden">
                         <span className="text-sm font-semibold text-ink">{t.name}</span>
                         <span className="flex items-center gap-3 text-muted">
-                          {myAssigns.length} districts · {myZones.length} zones
+                          <span className="text-right">
+                            {myAssigns.length} districts · {myZones.length} zones ·{' '}
+                            {formatIN(myZones.reduce((sum, c) => sum + activePacketsOf(c), 0))} active packets
+                          </span>
                           <ChevronDown className="w-4 h-4 transition-transform group-open:rotate-180" />
                         </span>
                       </summary>
@@ -1385,6 +1295,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 })}
               </div>
             </div>
+            )}
           </div>
         )}
 

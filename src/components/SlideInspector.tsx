@@ -144,7 +144,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
   return (
     <aside
       aria-label="Territory Inspector"
-      className="fixed z-30 right-0 left-0 bottom-0 md:left-auto md:right-3 md:top-[104px] md:bottom-6 md:w-[390px] panel rounded-t-md md:rounded-md flex flex-col max-h-[70vh] md:max-h-none overflow-hidden transition-all"
+      className="fixed z-30 right-0 left-0 bottom-[var(--bar)] md:left-auto md:right-3 md:top-[104px] md:bottom-[calc(1.5rem+var(--bar))] md:w-[390px] panel rounded-t-md md:rounded-md flex flex-col max-h-[calc(70vh-var(--bar))] md:max-h-none overflow-hidden transition-all"
     >
       {/* Mobile Drag Handle */}
       <div className="md:hidden flex justify-center pt-2 pb-0.5">

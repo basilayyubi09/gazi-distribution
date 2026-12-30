@@ -411,7 +411,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <h1 className="text-2xl font-semibold text-ink">{section === 'team' ? 'Team' : 'Distributors'}</h1>
             <p className="mt-1 text-sm text-muted">
               {section === 'team'
-                ? `${telecallers.length} telecallers`
+                ? role === 'telecaller'
+                  ? currentUserName
+                  : `${telecallers.length} telecallers`
                 : `${formatIN(computedZones.length)} zones in ${formatIN(counts.zonedDistrictCount)} districts`}
             </p>
           </div>
@@ -1154,8 +1156,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {subTab === 'assign' && (
             <div className="p-5 sm:p-6 rounded-md bg-white border border-line space-y-5">
               <div>
-                <h2 className="text-base font-semibold text-ink">Districts of each telecaller</h2>
-                <p className="text-muted">{canEdit ? 'Give districts to a telecaller, or take them back.' : 'Which telecaller looks after which districts.'}</p>
+                <h2 className="text-base font-semibold text-ink">{canEdit ? 'Districts of each telecaller' : 'Your districts'}</h2>
+                <p className="text-muted">{canEdit ? 'Give districts to a telecaller, or take them back.' : 'The admin gives you these districts.'}</p>
               </div>
 
               {canEdit && (
@@ -1258,7 +1260,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   const myAssigns = assignments.filter((a) => a.telecallerId === t.id);
                   const myZones = computedZones.filter((c) => c.zone.managedBy.toLowerCase() === t.name.toLowerCase());
                   return (
-                    <details key={t.id} className="group py-3">
+                    <details key={t.id} open={!canEdit || undefined} className="group py-3">
                       <summary className="flex items-center justify-between gap-4 py-1 cursor-pointer list-none [&::-webkit-details-marker]:hidden">
                         <span className="text-sm font-semibold text-ink">{t.name}</span>
                         <span className="flex items-center gap-3 text-muted">
@@ -1549,7 +1551,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </div>
                 </div>
                 <div className="divide-y divide-line border-y border-line max-h-[28rem] overflow-y-auto thin-scroll">
-                  {devices.map((dev) => {
+                  {[...devices].sort((a, b) => Number(b.status === 'pending') - Number(a.status === 'pending')).map((dev) => {
                     const rowKey = `${dev.deviceId}_${dev.userId}`;
                     const isBusy = busyDeviceKey === rowKey;
                     const isConfirmingRevoke = confirmRevokeKey === rowKey;
@@ -1566,13 +1568,30 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             <span className="truncate">{dev.userName}</span>
                             <span className="font-normal text-muted text-xs">{dev.role.replace('_', ' ')}</span>
                             <span className={`px-1.5 py-0.5 rounded border text-xs font-semibold ${statusBadge}`}>
-                              {dev.status}
+                              {dev.status === 'revoked' ? 'rejected' : dev.status === 'pending' ? 'new request' : dev.status}
                             </span>
                           </div>
                           <div className="tabular-nums text-muted">{dev.deviceId}</div>
                           <div className="text-xs text-muted">{dev.deviceLabel}</div>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
+                          {dev.status === 'pending' && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={async () => {
+                                setBusyDeviceKey(rowKey);
+                                try {
+                                  await onRevokeDevice(dev.deviceId, dev.userId);
+                                } finally {
+                                  setBusyDeviceKey(null);
+                                }
+                              }}
+                              className="px-3 py-2 rounded-md border border-expired-line bg-white hover:bg-expired-tint disabled:opacity-50 text-expired font-semibold cursor-pointer"
+                            >
+                              Reject
+                            </button>
+                          )}
                           {dev.status !== 'approved' ? (
                             <button
                               type="button"
@@ -1607,7 +1626,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                                   }}
                                   className="px-3 py-2 rounded-md bg-expired text-white font-semibold cursor-pointer"
                                 >
-                                  Confirm Revoke
+                                  Yes, reject
                                 </button>
                                 <button
                                   type="button"
@@ -1623,7 +1642,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                                 onClick={() => setConfirmRevokeKey(rowKey)}
                                 className="px-3 py-2 rounded-md bg-expired-tint hover:bg-expired-tint text-expired border border-expired-line font-semibold flex items-center gap-2 cursor-pointer"
                               >
-                                <ShieldOff className="w-3.5 h-3.5" /> Revoke
+                                <ShieldOff className="w-3.5 h-3.5" /> Reject
                               </button>
                             )
                           ) : (

@@ -30,6 +30,8 @@ import {
   isNaturalArea,
   isJoinedDistrict,
 } from '../utils/zoneLogic';
+import { boundsOfDistricts } from '../utils/telecallerScope';
+import { ownTile, setOwnShapes } from '../utils/ownTiles';
 import { loadTalukaFeatures, shapeTalukas, zoneLabelPoint } from '../utils/talukaShapes';
 
 interface IndiaMap3DProps {
@@ -46,9 +48,9 @@ interface IndiaMap3DProps {
   selectedPincode: PincodeGeo | null;
   filterStatus: ZoneStatus | 'all';
   whitespaceMode: boolean;
-  myAssignedOnly: boolean;
+  /** For a telecaller: the lists hold only their own districts, and the map shows nothing else */
+  ownOnly?: boolean;
   showPlaceLabels?: boolean;
-  currentUserName: string;
   cityBuilderMode: boolean;
   selectedBuilderCityIds: string[];
   onToggleBuilderCity: (cityId: string) => void;
@@ -102,7 +104,9 @@ const FILL_LAYERS: Record<string, string> = {
 const fillOpacity = (prop: string, theme: MapTheme): any =>
   theme === 'plain' ? ['min', 1, ['*', ['get', prop], 1.4]] : ['get', prop];
 
-function getRasterStyle(theme: MapTheme, showPlaceLabels = true): maplibregl.StyleSpecification {
+/** With `ownShape` the pictures are cut to a telecaller's own districts. */
+function getRasterStyle(theme: MapTheme, showPlaceLabels = true, ownShape = 0): maplibregl.StyleSpecification {
+  const cut = (addresses: string[]) => (ownShape > 0 ? addresses.map((a) => ownTile(ownShape, a)) : addresses);
   const tiles: Record<MapTheme, string[]> = {
     satellite: [
       'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
@@ -122,17 +126,17 @@ function getRasterStyle(theme: MapTheme, showPlaceLabels = true): maplibregl.Sty
       basemap: {
         type: 'raster',
         // The plain map hides this layer, but the source needs an address
-        tiles: theme === 'plain' ? tiles.satellite : tiles[theme],
+        tiles: cut(theme === 'plain' ? tiles.satellite : tiles[theme]),
         tileSize: 256,
       },
       hybridLabels: {
         type: 'raster',
-        tiles: [
+        tiles: cut([
           'https://mt0.google.com/vt/lyrs=h&hl=en&x={x}&y={y}&z={z}',
           'https://mt1.google.com/vt/lyrs=h&hl=en&x={x}&y={y}&z={z}',
           'https://mt2.google.com/vt/lyrs=h&hl=en&x={x}&y={y}&z={z}',
           'https://mt3.google.com/vt/lyrs=h&hl=en&x={x}&y={y}&z={z}',
-        ],
+        ]),
         tileSize: 256,
       },
     },
@@ -191,9 +195,8 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
   selectedPincode,
   filterStatus,
   whitespaceMode,
-  myAssignedOnly,
+  ownOnly = false,
   showPlaceLabels = true,
-  currentUserName,
   cityBuilderMode,
   selectedBuilderCityIds,
   onToggleBuilderCity,
@@ -215,6 +218,41 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
 
   const cityBuilderModeRef = useRef(cityBuilderMode);
   cityBuilderModeRef.current = cityBuilderMode;
+
+  const loadStateGeo = async (slug: string) => {
+    if (!stateGeoCacheRef.current[slug]) {
+      try {
+        const res = await fetch(`./data/geo/states/${slug}.geojson`);
+        stateGeoCacheRef.current[slug] = await res.json();
+      } catch (err) {
+        console.error('Failed to load state GeoJSON', err);
+      }
+    }
+    return stateGeoCacheRef.current[slug];
+  };
+
+  /** The outlines of a telecaller's districts, from the state files, which hold every district */
+  const loadOwnFeatures = async (): Promise<any[]> => {
+    const slugs = Array.from(new Set(districts.map((d) => (d as any).stateSlug as string)));
+    const files = await Promise.all(slugs.map(loadStateGeo));
+    return files.flatMap((geo, i) => {
+      const own = new Map(districts.filter((d) => (d as any).stateSlug === slugs[i]).map((d) => [d.name.toLowerCase(), d]));
+      return (geo?.features || []).flatMap((f: any) => {
+        const d = own.get(String(f.properties.district || f.properties.dt_nm || '').toLowerCase());
+        return d ? [{ ...f, properties: { ...f.properties, st_nm: d.stateName, district: d.name } }] : [];
+      });
+    });
+  };
+
+  const ownKey = ownOnly ? districts.map((d) => d.id).join() : '';
+  const ownShape = useMemo(
+    () => (ownOnly ? setOwnShapes(loadOwnFeatures().then((list) => list.map((f) => f.geometry))) : 0),
+    [ownOnly, ownKey]
+  );
+  const homeBox = useMemo(() => (ownOnly ? boundsOfDistricts(districts) : null), [ownOnly, ownKey]);
+  const homeBounds: [[number, number], [number, number]] = homeBox
+    ? [[homeBox[0], homeBox[1]], [homeBox[2], homeBox[3]]]
+    : INDIA_FIT_BOUNDS;
 
   const callbacksRef = useRef({
     onSelectState,
@@ -247,14 +285,6 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
 
     const dZones = new Map<string, ZoneComputed[]>();
     computedZones.forEach((cz) => {
-      const distOwner = aMap.get(cz.zone.districtId) || cz.zone.managedBy;
-      if (
-        myAssignedOnly &&
-        cz.zone.managedBy.toLowerCase() !== currentUserName.toLowerCase() &&
-        distOwner.toLowerCase() !== currentUserName.toLowerCase()
-      ) {
-        return;
-      }
       const arr = dZones.get(cz.zone.districtId) || [];
       arr.push(cz);
       dZones.set(cz.zone.districtId, arr);
@@ -302,7 +332,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
     });
 
     return { districtStatusMap: dStatus, stateStatusMap: sStatus, assignedMap: aMap };
-  }, [computedZones, districts, states, assignments, filterStatus, myAssignedOnly, currentUserName]);
+  }, [computedZones, districts, states, assignments, filterStatus]);
 
   const clearMarkers = () => {
     markersRef.current.forEach((m) => m.remove());
@@ -314,8 +344,8 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
 
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: getRasterStyle(theme, showPlaceLabels),
-      bounds: INDIA_FIT_BOUNDS,
+      style: getRasterStyle(theme, showPlaceLabels, ownShape),
+      bounds: homeBounds,
       fitBoundsOptions: { padding: getResponsivePadding() },
       minZoom: 1.5,
       maxZoom: 16,
@@ -431,11 +461,12 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
     const map = mapRef.current;
     if (!map || !mapReady) return;
     const src = map.getSource('basemap') as maplibregl.RasterTileSource | undefined;
-    const nextStyle = getRasterStyle(theme, showPlaceLabels);
+    const nextStyle = getRasterStyle(theme, showPlaceLabels, ownShape);
     const nextTiles = (nextStyle.sources.basemap as any).tiles;
     const basemap = nextStyle.layers.find((l) => l.id === 'basemap-layer') as any;
     if (src && typeof (src as any).setTiles === 'function') {
       (src as any).setTiles(nextTiles);
+      if (ownOnly) (map.getSource('hybridLabels') as any)?.setTiles((nextStyle.sources.hybridLabels as any).tiles);
       map.setLayoutProperty('basemap-layer', 'visibility', basemap.layout.visibility);
       Object.entries(basemap.paint).forEach(([key, value]) => map.setPaintProperty('basemap-layer', key as any, value as any));
       Object.entries(FILL_LAYERS).forEach(([id, prop]) => {
@@ -448,7 +479,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
     } else {
       map.setStyle(nextStyle);
     }
-  }, [theme, showPlaceLabels, mapReady]);
+  }, [theme, showPlaceLabels, mapReady, ownShape]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -500,7 +531,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
 
       const pad = getResponsivePadding();
       // Fresh data redraws the layers but leaves the camera where the user moved it
-      const place = [level, selectedState?.id, selectedDistrict?.id, selectedZone?.zone.id, selectedCity?.id, selectedPincode?.code].join('|');
+      const place = [level, level === 'india' ? ownKey : '', selectedState?.id, selectedDistrict?.id, selectedZone?.zone.id, selectedCity?.id, selectedPincode?.code].join('|');
       const moveCamera = (kind: 'fitBounds' | 'flyTo', ...args: any[]) => {
         if (shownPlaceRef.current === place) return;
         shownPlaceRef.current = place;
@@ -509,12 +540,14 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
 
       // ================= LEVEL 1: INDIA MAP (EACH STATE IN ITS OWN COLOUR) =================
       if (level === 'india' && overviewGeoRef.current) {
+        const shownFeatures = ownOnly ? await loadOwnFeatures() : overviewGeoRef.current.features;
+        if (cancelled) return;
         const stateLookupByName = new Map(states.map((s) => [s.name.toLowerCase(), s]));
         const distLookupByKey = new Map(
           districts.map((d) => [`${d.stateName.toLowerCase()}::${d.name.toLowerCase()}`, d])
         );
 
-        const enrichedFeatures = overviewGeoRef.current.features.map((f: any) => {
+        const enrichedFeatures = shownFeatures.map((f: any) => {
           const stName = String(f.properties.st_nm || '');
           const dtName = String(f.properties.district || '');
           const stObj = stateLookupByName.get(stName.toLowerCase());
@@ -593,7 +626,9 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
             )
           );
           const tcTag =
-            stTelecallers.length === 1
+            ownOnly
+              ? ''
+              : stTelecallers.length === 1
               ? `\n${stTelecallers[0]}`
               : stTelecallers.length === 2
                 ? `\n${stTelecallers.join(', ')}`
@@ -633,7 +668,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
           },
         });
 
-        moveCamera('fitBounds', INDIA_FIT_BOUNDS, { padding: pad, pitch: 0, bearing: 0, duration: 900 });
+        moveCamera('fitBounds', homeBounds, { padding: pad, pitch: 0, bearing: 0, duration: 900 });
         return;
       }
 
@@ -642,20 +677,18 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
       // ================= LEVEL 2: STATE MAP (DISTRICTS COLORED BY STATUS + WHITE BORDERS) =================
       if (selectedState) {
         const slug = (selectedState as any).slug;
-        let stateGeo = stateGeoCacheRef.current[slug];
-        if (!stateGeo) {
-          try {
-            const res = await fetch(`./data/geo/states/${slug}.geojson`);
-            stateGeo = await res.json();
-            stateGeoCacheRef.current[slug] = stateGeo;
-          } catch (err) {
-            console.error('Failed to load state GeoJSON', err);
-          }
-        }
-        if (cancelled || !stateGeo) return;
+        const wholeState = await loadStateGeo(slug);
+        if (cancelled || !wholeState) return;
 
         const stateDistricts = districts.filter((d) => d.stateId === selectedState.id);
         const byGeoName = new Map(stateDistricts.map((d) => [d.name.toLowerCase(), d]));
+        const stateGeo = ownOnly
+          ? {
+              features: wholeState.features.filter((f: any) =>
+                byGeoName.has(String(f.properties.district || f.properties.dt_nm || '').toLowerCase())
+              ),
+            }
+          : wholeState;
 
         const featuresToShow =
           level === 'state'
@@ -756,7 +789,8 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
         if (level === 'state') {
           const distLabels = stateDistricts.map((d) => {
             const mgr = assignedMap.get(d.id) || d.managedBy || 'Unassigned';
-            const isAssigned = mgr && mgr !== 'Unassigned';
+            // On a telecaller's own map the name would only repeat
+            const isAssigned = !ownOnly && mgr && mgr !== 'Unassigned';
             return {
               type: 'Feature',
               geometry: { type: 'Point', coordinates: d.center },
@@ -810,8 +844,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
 
         const distZones = computedZones.filter(
           (cz) =>
-            cz.zone.districtId === selectedDistrict.id &&
-            (!myAssignedOnly || cz.zone.managedBy.toLowerCase() === currentUserName.toLowerCase())
+            cz.zone.districtId === selectedDistrict.id
         );
 
         // Fallback ring only used if a user creates a custom city not found in real LGD boundaries
@@ -1832,8 +1865,7 @@ export const IndiaMap3D: React.FC<IndiaMap3DProps> = ({
     assignedMap,
     filterStatus,
     whitespaceMode,
-    myAssignedOnly,
-    currentUserName,
+    ownOnly,
     cityBuilderMode,
     selectedBuilderCityIds,
   ]);

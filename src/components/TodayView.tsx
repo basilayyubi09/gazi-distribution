@@ -19,7 +19,6 @@ export interface CallRow {
   /** Zones that need a renewal, the most urgent first */
   zones: ZoneComputed[];
   expired: boolean;
-  mine: boolean;
 }
 
 /** Expired first (longest ago on top, no order at all last), then the ones that end soonest. */
@@ -28,8 +27,7 @@ const urgency = (cz: ZoneComputed): string => {
   return cz.zone.activeOrder?.endDate ? `0${cz.zone.activeOrder.endDate}` : '1';
 };
 
-export function buildCallList(zones: ZoneComputed[], userName: string): CallRow[] {
-  const me = userName.trim().toLowerCase();
+export function buildCallList(zones: ZoneComputed[]): CallRow[] {
   const groups = new Map<string, ZoneComputed[]>();
   for (const cz of zones) {
     const dist = cz.zone.distributor;
@@ -46,7 +44,6 @@ export function buildCallList(zones: ZoneComputed[], userName: string): CallRow[
         key,
         zones: sorted,
         expired: sorted[0].status === 'expired',
-        mine: list.some((c) => (c.zone.managedBy || '').trim().toLowerCase() === me),
       };
     })
     .sort((a, b) => urgency(a.zones[0]).localeCompare(urgency(b.zones[0])));
@@ -90,16 +87,9 @@ export const TodayView: React.FC<TodayViewProps> = ({
   const today = todayISO();
   const [allOrders, setAllOrders] = useState(false);
 
-  const calls = useMemo(() => buildCallList(computedZones, currentUserName), [computedZones, currentUserName]);
-  const own = canEdit ? calls : calls.filter((c) => c.mine);
-  const others = canEdit ? [] : calls.filter((c) => !c.mine);
+  const own = useMemo(() => buildCallList(computedZones), [computedZones]);
   const noDistributors = useMemo(() => !computedZones.some((c) => c.zone.distributor), [computedZones]);
-  const openZones = useMemo(() => {
-    const me = currentUserName.trim().toLowerCase();
-    return computedZones.filter(
-      (c) => c.status === 'available' && (canEdit || (c.zone.managedBy || '').trim().toLowerCase() === me)
-    ).length;
-  }, [computedZones, canEdit, currentUserName]);
+  const openZones = useMemo(() => computedZones.filter((c) => c.status === 'available').length, [computedZones]);
   const expired = own.filter((c) => c.expired).length;
   const ending = own.length - expired;
 
@@ -184,20 +174,6 @@ export const TodayView: React.FC<TodayViewProps> = ({
               onOpenDistributorModal={onOpenDistributorModal}
               onOpenZone={onOpenZone}
             />
-            )}
-            {others.length > 0 && (
-              <section aria-label="Zones of other telecallers">
-                <h2 className="mb-3 text-base font-semibold text-ink">
-                  Other telecallers’ zones <span className="font-normal text-muted">· {formatIN(others.length)}</span>
-                </h2>
-                <CallList
-                  rows={others}
-                  canEdit={canEdit}
-                  emptyText=""
-                  onOpenDistributorModal={onOpenDistributorModal}
-                  onOpenZone={onOpenZone}
-                />
-              </section>
             )}
           </div>
 

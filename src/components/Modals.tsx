@@ -35,7 +35,9 @@ interface LoginGateProps {
   devices: ApprovedDevice[];
   onLoginSuccess: (user: UserAccount) => void;
   onRegisterPendingDevice: (user: UserAccount) => void;
-  onResetSuperAdminPassword?: (userId: string, newPassword: string) => void;
+  /** Why the last session ended here, if it did not end by signing out */
+  notice?: string;
+  onResetSuperAdminPassword?: (userId: string, newPassword: string, savedInSheet: boolean) => void;
 }
 
 export const LoginGate: React.FC<LoginGateProps> = ({
@@ -45,6 +47,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({
   devices,
   onLoginSuccess,
   onRegisterPendingDevice,
+  notice,
   onResetSuperAdminPassword,
 }) => {
   const [username, setUsername] = useState('');
@@ -87,12 +90,12 @@ export const LoginGate: React.FC<LoginGateProps> = ({
         const matchedUser = users.find((u) => u.username.toLowerCase() === username.trim().toLowerCase());
         if (matchedUser) onRegisterPendingDevice(matchedUser);
         setPendingMsg(
-          `Device ${deviceId} is registered as Pending. Ask Super Admin to approve this Device ID in Command Center → Devices & Users.`
+          `Request sent. You can sign in after the Super Admin approves this device (${deviceId}).`
         );
         return;
       }
       if (res.code === 'DEVICE_REVOKED') {
-        setError(`This device (${deviceId}) was revoked by Super Admin.`);
+        setError(`The Super Admin rejected this device (${deviceId}). Ask them to approve it again.`);
         return;
       }
       // The Sheet's answer is final. Only an unreachable Sheet falls back to the accounts on this device.
@@ -124,7 +127,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({
     }
 
     if (matchDev && matchDev.status === 'revoked') {
-      setError(`This device (${deviceId}) was revoked by Super Admin.`);
+      setError(`The Super Admin rejected this device (${deviceId}). Connect to the internet and sign in to ask again.`);
       return;
     }
 
@@ -168,7 +171,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({
       });
       if (res.ok) {
         setLoading(false);
-        onResetSuperAdminPassword?.(target.id, newSaPass);
+        onResetSuperAdminPassword?.(target.id, newSaPass, true);
         setSuccessMsg('SuperAdmin password reset successfully! Sign in with your new password.');
         setUsername(target.username);
         setPassword('');
@@ -190,7 +193,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({
       setError('Invalid Master Recovery Key.');
       return;
     }
-    onResetSuperAdminPassword?.(target.id, newSaPass);
+    onResetSuperAdminPassword?.(target.id, newSaPass, false);
     setSuccessMsg('SuperAdmin password reset successfully! Sign in with your new password.');
     setUsername(target.username);
     setPassword('');
@@ -391,6 +394,11 @@ export const LoginGate: React.FC<LoginGateProps> = ({
         {error && (
           <div className="p-2.5 rounded-md bg-expired-tint border border-expired-line text-expired text-xs flex items-center gap-2">
             <ShieldAlert className="w-4 h-4 shrink-0" /> {error}
+          </div>
+        )}
+        {notice && !error && !pendingMsg && !successMsg && (
+          <div className="p-2.5 rounded-md bg-expired-tint border border-expired-line text-expired text-xs flex items-center gap-2">
+            <ShieldAlert className="w-4 h-4 shrink-0" /> {notice}
           </div>
         )}
         {pendingMsg && (

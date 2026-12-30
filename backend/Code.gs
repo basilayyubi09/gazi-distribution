@@ -16,7 +16,7 @@ const SHEETS = {
 };
 
 // Bump when the client needs to know what this script supports (returned by ping and bootstrap)
-const API_VERSION = 2;
+const API_VERSION = 3;
 const SCHEMA_VERSION = '2';
 const MAX_CELL_CHARS = 50000;
 
@@ -289,6 +289,21 @@ function doGet(e) {
   if (action === 'init') {
     return jsonResponse(runLocked(setupSheets));
   }
+  // A small answer the open app asks for every minute, so a rejected device stops at once
+  if (action === 'access') {
+    const deviceId = String(e.parameter.deviceId || '').trim();
+    const userId = String(e.parameter.userId || '').trim();
+    const user = sheetToObjects(SHEETS.USERS).find((u) => String(u.id).trim() === userId);
+    const device = sheetToObjects(SHEETS.DEVICES).find(
+      (d) => String(d.deviceId).trim() === deviceId && String(d.userId).trim() === userId
+    );
+    return jsonResponse({
+      ok: true,
+      active: Boolean(user) && (user.active === true || String(user.active).toUpperCase() === 'TRUE'),
+      status: device ? String(device.status || 'pending').trim().toLowerCase() : 'unknown',
+      districts: sheetToObjects(SHEETS.ASSIGNMENTS).filter((a) => String(a.telecallerId).trim() === userId).map((a) => String(a.districtId)),
+    });
+  }
   if (action === 'bootstrap') {
     if (needsSetup()) {
       const setup = runLocked(() => (needsSetup() ? setupSheets() : { ok: true }));
@@ -361,7 +376,11 @@ function verifyDeviceAndRole(username, password, deviceId, deviceLabel) {
 
   const normalizedStatus = String(existing.status || '').trim().toLowerCase();
   if (normalizedStatus !== 'approved') {
-    return { ok: false, code: normalizedStatus === 'revoked' ? 'DEVICE_REVOKED' : 'DEVICE_PENDING', deviceId, error: `Device status: ${normalizedStatus}` };
+    // Signing in on a rejected device sends a new request
+    if (normalizedStatus !== 'pending') {
+      upsertDeviceRow({ ...existing, status: 'pending', requestedAt: new Date().toISOString(), approvedAt: '' });
+    }
+    return { ok: false, code: 'DEVICE_PENDING', deviceId, error: 'Device not authorized. Pending Super Admin approval.' };
   }
 
   return {
@@ -433,6 +452,12 @@ function handlePost(body) {
   // Server-side guard: Telecaller is strictly 100% View-Only
   if (actorRole === 'telecaller') {
     return { ok: false, error: 'Permission denied: Telecaller is 100% View-Only.' };
+  }
+
+  // A rejected device cannot save, even while the app is still open on it
+  const ownRows = sheetToObjects(SHEETS.DEVICES).filter((d) => String(d.deviceId).trim() === String(actorDeviceId || '').trim());
+  if (ownRows.length > 0 && !ownRows.some((d) => String(d.status).trim().toLowerCase() === 'approved')) {
+    return { ok: false, code: 'DEVICE_REVOKED', error: 'This device is not approved. Sign in again to send a request.' };
   }
 
   if (action === 'setSuperAdminRecoveryKey') {

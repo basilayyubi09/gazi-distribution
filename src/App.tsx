@@ -38,6 +38,7 @@ import {
 } from './services/pendingWrites';
 import {
   getSavedSessionUser,
+  fetchAccess,
   getSheetApiVersion,
   getSheetsApiUrl,
   isSameSale,
@@ -66,6 +67,7 @@ import type {
   ZoneRecord,
   ZoneStatus,
 } from './types';
+import { limitToUser } from './utils/telecallerScope';
 import {
   applyDistrictOwners,
   applySharedZones,
@@ -115,7 +117,13 @@ export function App() {
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
   const [db, setDb] = useState<AppDbState>(() => loadLocalDb());
-  const [currentUser, setCurrentUser] = useState<UserAccount | null>(() => getSavedSessionUser());
+  const [sessionUser, setSessionUser] = useState<UserAccount | null>(() => getSavedSessionUser());
+  // Name and role come from the Sheet's present list, not from the day this person signed in
+  const currentUser = useMemo<UserAccount | null>(() => {
+    const now = sessionUser && db.users.find((u) => u.id === sessionUser.id);
+    return now ? { ...sessionUser, name: now.name, username: now.username, role: now.role, active: now.active } : sessionUser;
+  }, [sessionUser, db.users]);
+  const [loginNotice, setLoginNotice] = useState('');
   const [deviceId] = useState(() => getOrCreateDeviceId());
   const [deviceLabel] = useState(() => detectDeviceLabel());
 
@@ -135,13 +143,25 @@ export function App() {
   const viewMode: 'map' | 'dashboard' = section === 'map' ? 'map' : 'dashboard';
   // The next person on this device starts at Today, not in the last person's section
   const handleSignOut = () => {
-    setCurrentUser(null);
+    setSessionUser(null);
     saveSessionUser(null);
     setSection('today');
+    handleResetIndia();
+    setFilterStatus('all');
+    setWhitespaceMode(false);
+    setSearchQuery('');
+    setMobileSearchOpen(false);
+    setCityBuilderMode(false);
+    setSelectedBuilderCityIds([]);
+    setDistModalState(null);
+    setQuickAddOpen(false);
+    setPosterDistrict(null);
+    setTerritoryZone(null);
+    setTerritoryAllottedZones(null);
+    setStudioDistrict(null);
   };
   const [filterStatus, setFilterStatus] = useState<ZoneStatus | 'all'>('all');
   const [whitespaceMode, setWhitespaceMode] = useState(false);
-  const [myAssignedOnly, setMyAssignedOnly] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
@@ -169,7 +189,9 @@ export function App() {
   const [retrying, setRetrying] = useState(false);
 
   // Sends queued edits, then loads the Sheet. Edits the Sheet does not have yet stay as they are here.
-  const syncNow = async (url: string): Promise<{ ok: boolean; error?: string }> => {
+  // In the background an editor gets only the accounts and devices, so an open form or map is not disturbed.
+  const syncNow = async (url: string, background = false): Promise<{ ok: boolean; error?: string }> => {
+    lastSyncAt.current = Date.now();
     await flushPendingWrites();
     const startedAt = Date.now();
     const res = await syncFromGoogleSheets(url);
@@ -179,8 +201,14 @@ export function App() {
       (u) => u.username.trim().toLowerCase() === 'osama' && u.role === 'super_admin'
     );
     if (!sheetHasNewUsers) return { ok: false, error: 'This Google Sheet has no Super Admin account.' };
+    if (background && res.unchanged) return { ok: true };
     setDb((prev) => {
       const merged = mergeSyncedDb(prev, res, getUnsavedKeys(startedAt));
+      if (background && userRef.current?.role !== 'telecaller') {
+        const next = { ...prev, users: merged.users, devices: merged.devices };
+        saveLocalDb(next);
+        return next;
+      }
       // Populations are refreshed here, so the map is not drawn a second time for them
       const known = catalogRef.current?.districts;
       const next = known ? { ...merged, zones: refreshZonePopulations(merged.zones, known) } : merged;
@@ -207,6 +235,75 @@ export function App() {
     showToast(res.ok ? 'Unsaved changes discarded.' : `Could not load the Google Sheet: ${res.error}`);
   };
 
+  const lastSyncAt = useRef(0);
+  const userRef = useRef(currentUser);
+  userRef.current = currentUser;
+  const dbRef = useRef(db);
+  dbRef.current = db;
+
+  // An app left open asks again and again whether this device and account may still be used
+  useEffect(() => {
+    if (!sessionUser) return;
+    let busy = false;
+    const check = async (cameBack: boolean) => {
+      if (busy || document.visibilityState !== 'visible' || !navigator.onLine) return;
+      busy = true;
+      try {
+        const age = Date.now() - lastSyncAt.current;
+        const access = await fetchAccess(sessionUser.id, deviceId);
+        if (!access) {
+          // The older Sheet script has no small answer, so the whole Sheet is loaded, but less often
+          if (age > (cameBack ? 5 : 15) * 60_000) await syncNow(getSheetsApiUrl(), true);
+          return;
+        }
+        // Only an approved device goes on. A row that is gone from the Sheet waits for approval like a new one.
+        const status = access.status === 'approved' || access.status === 'revoked' ? access.status : 'pending';
+        const isThis = (d: { deviceId: string; userId: string }) => d.deviceId === deviceId && d.userId === sessionUser.id;
+        const local = dbRef.current;
+        if (
+          local.users.some((u) => u.id === sessionUser.id && u.active !== access.active) ||
+          local.devices.some((d) => isThis(d) && d.status !== status)
+        ) {
+          updateDb((prev) => ({
+            ...prev,
+            users: prev.users.map((u) => (u.id === sessionUser.id ? { ...u, active: access.active } : u)),
+            devices: prev.devices.map((d) => (isThis(d) ? { ...d, status } : d)),
+          }));
+        }
+        if (!access.active || status !== 'approved') return;
+        const known = dbRef.current.assignments.filter((a) => a.telecallerId === sessionUser.id).map((a) => a.districtId);
+        const newDistricts =
+          userRef.current?.role === 'telecaller' && [...known].sort().join() !== [...access.districts].sort().join();
+        if (newDistricts || (cameBack && age > 30 * 60_000)) await syncNow(getSheetsApiUrl(), true);
+      } finally {
+        busy = false;
+      }
+    };
+    const onReturn = () => void check(true);
+    const timer = setInterval(() => void check(false), 60_000);
+    document.addEventListener('visibilitychange', onReturn);
+    window.addEventListener('online', onReturn);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onReturn);
+      window.removeEventListener('online', onReturn);
+    };
+  }, [sessionUser, deviceId]);
+
+  // A rejected device or a disabled account ends the session here, so the next visit starts with a new request
+  const endedBecause = !sessionUser
+    ? ''
+    : db.users.some((u) => u.id === sessionUser.id && !u.active)
+      ? 'Your account was disabled by the Super Admin.'
+      : db.devices.some((d) => d.deviceId === deviceId && d.userId === sessionUser.id && d.status === 'revoked')
+        ? 'The Super Admin rejected this device. Sign in to send a new request.'
+        : '';
+  useEffect(() => {
+    if (!endedBecause) return;
+    setLoginNotice(endedBecause);
+    handleSignOut();
+  }, [endedBecause]);
+
   // Load All-India Catalog JSON
   useEffect(() => {
     fetch('./data/india-catalog.json')
@@ -231,8 +328,7 @@ export function App() {
     return match?.status === 'approved';
   }, [currentUser, db.devices, db.users, deviceId]);
 
-  const districts = useMemo(() => applySharedZones(catalog?.districts || [], db.zones), [catalog, db.zones]);
-  const states = catalog?.states || [];
+  const allDistricts = useMemo(() => applySharedZones(catalog?.districts || [], db.zones), [catalog, db.zones]);
 
   // Zones saved with older population figures show the catalog's present ones
   useEffect(() => {
@@ -241,14 +337,42 @@ export function App() {
   }, [catalog, db.zones]);
 
   // Computed Zone Metrics across India
-  const computedZones = useMemo(() => {
-    const distPopMap = new Map(districts.map((d) => [d.id, d.population]));
+  const allComputedZones = useMemo(() => {
+    const distPopMap = new Map(allDistricts.map((d) => [d.id, d.population]));
     return db.zones.map((z) => computeZoneMetrics(z, distPopMap.get(z.districtId) || z.population));
-  }, [db.zones, districts]);
+  }, [db.zones, allDistricts]);
+
+  // Every screen below shows only this. `db` keeps the full lists, for saving and for the next person on this device.
+  const visible = useMemo(
+    () =>
+      limitToUser(currentUser, {
+        states: catalog?.states || [],
+        districts: allDistricts,
+        computedZones: allComputedZones,
+        orders: db.orders || [],
+        assignments: db.assignments,
+        users: db.users,
+      }),
+    [currentUser, catalog, allDistricts, allComputedZones, db.orders, db.assignments, db.users]
+  );
+  const { states, districts, computedZones } = visible;
+  const ownOnly = currentUser?.role === 'telecaller';
+  const nothingAssigned = ownOnly && catalog !== null && districts.length === 0;
+  // With districts in one state only, the map starts at that state
+  const homeStateId = ownOnly && states.length === 1 ? states[0].id : null;
+  useEffect(() => {
+    if (homeStateId && level === 'india') handleSelectState(homeStateId);
+  }, [homeStateId, level]);
+  useEffect(() => {
+    if (!ownOnly || !catalog) return;
+    const gone =
+      (districtId && !districts.some((d) => d.id === districtId)) || (stateId && !states.some((s) => s.id === stateId));
+    if (gone) handleResetIndia();
+  }, [ownOnly, catalog, districts, states, districtId, stateId]);
 
   // Live Status Counts for Bottom-Left Summary Dock
   const summaryCounts = useMemo(() => {
-    const zonedDistrictIds = new Set(db.zones.map((z) => z.districtId));
+    const zonedDistrictIds = new Set(computedZones.map((c) => c.zone.districtId));
     return {
       green: computedZones.filter((c) => c.status === 'green').length,
       orange: computedZones.filter((c) => c.status === 'orange').length,
@@ -257,7 +381,7 @@ export function App() {
       available: computedZones.filter((c) => c.status === 'available').length,
       plain: districts.filter((d) => d.cities.length > 0 && !zonedDistrictIds.has(d.id)).length,
     };
-  }, [computedZones, db.zones, districts]);
+  }, [computedZones, districts]);
 
   const selectedState = useMemo(() => states.find((s) => s.id === stateId) || null, [states, stateId]);
   const selectedDistrict = useMemo(() => districts.find((d) => d.id === districtId) || null, [districts, districtId]);
@@ -296,13 +420,13 @@ export function App() {
 
   const assignedTelecaller = useMemo(() => {
     if (!selectedDistrict) return 'Unassigned';
-    const explicit = db.assignments.find((a) => a.districtId === selectedDistrict.id)?.telecallerName;
+    const explicit = visible.assignments.find((a) => a.districtId === selectedDistrict.id)?.telecallerName;
     if (explicit) return explicit;
-    const zoneFallback = db.zones.find(
-      (z) => z.districtId === selectedDistrict.id && z.managedBy && z.managedBy !== 'Unassigned'
-    )?.managedBy;
+    const zoneFallback = computedZones.find(
+      ({ zone: z }) => z.districtId === selectedDistrict.id && z.managedBy && z.managedBy !== 'Unassigned'
+    )?.zone.managedBy;
     return zoneFallback || 'Unassigned';
-  }, [selectedDistrict, db.assignments, db.zones]);
+  }, [selectedDistrict, visible.assignments, computedZones]);
 
   // Global Instant Search across States, 737 Districts, Zones, Cities & Pincodes
   const searchResults: SearchHit[] = useMemo(() => {
@@ -454,7 +578,7 @@ export function App() {
 
   const handleSelectZone = (id: string) => {
     const z = db.zones.find((x) => x.id === id);
-    if (!z) return;
+    if (!z || (ownOnly && !computedZones.some((c) => c.zone.id === id))) return;
     setStateId(z.stateId);
     setDistrictId(z.districtId);
     setZoneId(z.id);
@@ -1230,11 +1354,16 @@ export function App() {
         devices={db.devices}
         onLoginSuccess={(u) => {
           updateDb((prev) => {
+            // The answer to this sign-in is newer than the list on this device
+            const users = prev.users.some((x) => x.id === u.id)
+              ? prev.users.map((x) => (x.id === u.id ? { ...x, name: u.name, username: u.username, role: u.role, active: true } : x))
+              : [...prev.users, { ...u, active: true }];
             const hasDev = prev.devices.some((d) => d.deviceId === deviceId && d.userId === u.id && d.status === 'approved');
-            if (hasDev) return prev;
+            if (hasDev) return { ...prev, users };
             const others = prev.devices.filter((d) => !(d.deviceId === deviceId && d.userId === u.id));
             return {
               ...prev,
+              users,
               devices: [
                 ...others,
                 {
@@ -1250,16 +1379,17 @@ export function App() {
               ],
             };
           });
-          setCurrentUser(u);
+          setLoginNotice('');
+          setSessionUser(u);
           saveSessionUser(u);
+          void syncNow(getSheetsApiUrl());
         }}
         onRegisterPendingDevice={(u) => {
           updateDb((prev) => {
-            if (prev.devices.some((d) => d.deviceId === deviceId && d.userId === u.id)) return prev;
             return {
               ...prev,
               devices: [
-                ...prev.devices,
+                ...prev.devices.filter((d) => !(d.deviceId === deviceId && d.userId === u.id)),
                 {
                   deviceId,
                   userId: u.id,
@@ -1273,7 +1403,8 @@ export function App() {
             };
           });
         }}
-        onResetSuperAdminPassword={async (userId, newPassword) => {
+        notice={loginNotice || endedBecause || (currentUser ? 'This device is waiting for the Super Admin to approve it.' : '')}
+        onResetSuperAdminPassword={async (userId, newPassword, savedInSheet) => {
           let updatedUser: UserAccount | null = null;
           updateDb((prev) => ({
             ...prev,
@@ -1285,7 +1416,7 @@ export function App() {
               return u;
             }),
           }));
-          if (updatedUser) {
+          if (updatedUser && !savedInSheet) {
             await saveToSheet({
               action: 'saveUser',
               payload: updatedUser,
@@ -1303,13 +1434,21 @@ export function App() {
     <div className="relative w-screen h-[100dvh] overflow-hidden bg-white select-none">
       {/* MAIN WORKSPACE: EITHER 3D MAP OR EASY FULL-SCREEN DASHBOARD & DATA ENTRY */}
       <main className="absolute inset-x-0 top-0 bottom-[var(--bar)]">
-      {section === 'map' ? (
+      {nothingAssigned && (section === 'map' || section === 'today' || section === 'distributors') ? (
+        <div className="w-full h-full bg-ground pt-20 px-4 sm:px-6">
+          <div className="max-w-6xl mx-auto">
+            <h1 className="text-2xl font-semibold text-ink">No district assigned to you yet</h1>
+            <p className="mt-2 text-sm text-muted">Ask your admin to give you a district. Its zones will then show up here.</p>
+          </div>
+        </div>
+      ) : section === 'map' ? (
         <IndiaMap3D
+          ownOnly={ownOnly}
           theme={theme}
           level={level}
           states={states}
           districts={districts}
-          assignments={db.assignments}
+          assignments={visible.assignments}
           computedZones={computedZones}
           selectedState={selectedState}
           selectedDistrict={selectedDistrict}
@@ -1318,9 +1457,7 @@ export function App() {
           selectedPincode={selectedPincode}
           filterStatus={filterStatus}
           whitespaceMode={whitespaceMode}
-          myAssignedOnly={myAssignedOnly}
           showPlaceLabels={showPlaceLabels}
-          currentUserName={currentUser.name}
           cityBuilderMode={cityBuilderMode}
           selectedBuilderCityIds={selectedBuilderCityIds}
           onToggleBuilderCity={(cId) =>
@@ -1339,7 +1476,7 @@ export function App() {
           role={currentUser.role}
           currentUserName={currentUser.name}
           computedZones={computedZones}
-          orders={db.orders || []}
+          orders={visible.orders}
           onNewOrder={() => setQuickAddOpen(true)}
           onOpenDistributorModal={(z, mode) => setDistModalState({ zone: z, mode })}
           onOpenZone={(z) => {
@@ -1356,13 +1493,13 @@ export function App() {
           role={currentUser.role}
           currentUserName={currentUser.name}
           currentDeviceId={deviceId}
-          users={db.users}
+          users={visible.users}
           devices={db.devices}
           states={states}
           districts={districts}
-          assignments={db.assignments}
+          assignments={visible.assignments}
           computedZones={computedZones}
-          orders={db.orders || []}
+          orders={visible.orders}
           onSaveOrder={handleSaveOrder}
           onUpdateOrderStatus={handleUpdateOrderStatus}
           onDeleteOrder={handleDeleteOrder}
@@ -1404,7 +1541,7 @@ export function App() {
                 d.deviceId === devId && (!uId || d.userId === uId) ? { ...d, status: 'revoked' } : d
               ),
             }));
-            await save('revokeDevice', { deviceId: devId, userId: uId }, [`v:${devId}`], `Device ${devId} revoked.`);
+            await save('revokeDevice', { deviceId: devId, userId: uId }, [`v:${devId}`], `Device ${devId} rejected.`);
           }}
           onAddUser={async (u) => {
             updateDb((prev) => ({ ...prev, users: [...prev.users, u] }));
@@ -1560,7 +1697,7 @@ export function App() {
 
           {/* Breadcrumb + Back */}
           <div className="flex items-center gap-1.5 flex-wrap px-1">
-            {level !== 'india' && (
+            {level !== 'india' && !(level === 'state' && homeStateId) && (
               <button
                 onClick={handleBack}
                 className="panel rounded-md px-2.5 py-1 text-xs font-semibold text-ink hover:bg-ground flex items-center gap-1 cursor-pointer"
@@ -1569,12 +1706,15 @@ export function App() {
               </button>
             )}
             <div className="panel rounded-md px-3 py-1 text-xs flex items-center gap-1 text-muted">
-              <button onClick={handleResetIndia} className={`hover:text-ink cursor-pointer ${level === 'india' ? 'text-brand font-semibold' : ''}`}>
-                India{level === 'india' && ` (${formatLakhs(catalog?.india.population || 0)} · ${formatIN(catalog?.india.areaKm2 || 3287263)} km²)`}
+              <button onClick={handleResetIndia} className={`hover:text-ink cursor-pointer ${level === 'india' ? 'text-brand font-semibold' : ''} ${homeStateId ? 'hidden' : ''}`}>
+                {ownOnly ? 'My districts' : 'India'}
+                {level === 'india' &&
+                  !ownOnly &&
+                  ` (${formatLakhs(catalog?.india.population || 0)} · ${formatIN(catalog?.india.areaKm2 || 3287263)} km²)`}
               </button>
               {selectedState && (
                 <>
-                  <ChevronRight className="w-3 h-3 text-muted" />
+                  {!homeStateId && <ChevronRight className="w-3 h-3 text-muted" />}
                   <button onClick={() => handleSelectState(selectedState.id)} className={`hover:text-ink cursor-pointer ${level === 'state' ? 'text-brand font-semibold' : ''}`}>
                     {selectedState.name}
                   </button>
@@ -1651,16 +1791,6 @@ export function App() {
           <div className="hidden lg:block">
             <InstallAppButton />
           </div>
-          {viewMode === 'map' && currentUser.role === 'telecaller' && (
-            <button
-              onClick={() => setMyAssignedOnly((v) => !v)}
-              className={`px-3 py-2 rounded-md font-semibold flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer ${
-                myAssignedOnly ? 'bg-brand text-white' : 'bg-white text-ink hover:bg-ground'
-              }`}
-            >
-              <UserCheck className="w-3.5 h-3.5" /> My Zones
-            </button>
-          )}
           <div className="text-right">
             <div className="font-semibold text-ink leading-tight">{currentUser.name}</div>
             <div className="text-xs text-muted leading-tight">{roleLabel(currentUser.role)}</div>

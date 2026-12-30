@@ -350,12 +350,39 @@ export function saveSessionUser(user: UserAccount | null): void {
   }
 }
 
-export async function syncFromGoogleSheets(apiUrl: string): Promise<Partial<AppDbState> & { ok: boolean; error?: string }> {
+export interface AccessState {
+  active: boolean;
+  status: string;
+  /** Districts assigned to this user in the Sheet */
+  districts: string[];
+}
+
+/** Asks the Sheet whether this device may still be used. Null when there is no answer, or the script is older. */
+export async function fetchAccess(userId: string, deviceId: string): Promise<AccessState | null> {
+  const apiUrl = getSheetsApiUrl();
+  if (!apiUrl || getSheetApiVersion() < 3) return null;
+  try {
+    const query = new URLSearchParams({ action: 'access', userId, deviceId });
+    const data = await (await fetch(`${apiUrl}?${query}`)).json();
+    return data.ok ? { active: data.active, status: data.status, districts: data.districts || [] } : null;
+  } catch {
+    return null;
+  }
+}
+
+let lastSheetText = '';
+
+export async function syncFromGoogleSheets(
+  apiUrl: string
+): Promise<Partial<AppDbState> & { ok: boolean; error?: string; unchanged?: boolean }> {
   if (!apiUrl) return { ok: false, error: 'No Web App URL configured' };
   try {
     const res = await fetch(`${apiUrl}?action=bootstrap`);
-    const data = await res.json();
+    const text = await res.text();
+    const data = JSON.parse(text);
     if (!data.ok) return { ok: false, error: data.error || 'Sync failed' };
+    const unchanged = text === lastSheetText;
+    lastSheetText = text;
     safeSetItem(STORAGE_KEYS.API_VERSION, String(Number(data.apiVersion) || 1));
 
     const distMap = new Map<string, any>();
@@ -484,6 +511,7 @@ export async function syncFromGoogleSheets(apiUrl: string): Promise<Partial<AppD
 
     return {
       ok: true,
+      unchanged,
       users,
       devices,
       assignments,
